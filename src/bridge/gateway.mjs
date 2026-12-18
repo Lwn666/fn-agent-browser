@@ -134,7 +134,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 200, { authorizedUids: uids });
     }
 
-    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab)$/.exec(pathname);
+    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab|viewport)$/.exec(pathname);
     if (!spaceMatch) return sendJson(res, 404, { error: "not found" });
     const spaceId = Number(spaceMatch[1]);
     const action = spaceMatch[2];
@@ -174,6 +174,11 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     }
     if (action === "input") {
       const result = await viewer.input(spaceId, body);
+      if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+    if (action === "viewport") {
+      const result = await viewer.setViewport(spaceId, body);
       if (result.error) return sendJson(res, result.status || 400, { error: result.error });
       return sendJson(res, 200, result);
     }

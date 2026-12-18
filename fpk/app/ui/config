@@ -13,7 +13,7 @@
       "url": "/app/fn-agent-browser/",
       "feature": {
         "app": {
-          "navigationStyle": "custom",
+          "navigationStyle": "default",
           "navigationBarTextStyle": "auto",
           "navigationBarBackgroundColor": "161d27",
           "statusBarStyle": "default",
