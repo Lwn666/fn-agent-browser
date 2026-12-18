@@ -1,0 +1,63 @@
+diff --git a/package/ego-browser/src/driver/page-keyboard.ts b/package/ego-browser/src/driver/page-keyboard.ts
+index 62ae5ae..db5fda8 100644
+--- a/package/ego-browser/src/driver/page-keyboard.ts
++++ b/package/ego-browser/src/driver/page-keyboard.ts
+@@ -146,6 +146,14 @@ export class PageKeyboardController {
+ 
+   async paste(content: PageClipboardContent): Promise<unknown> {
+     assertClipboardContent(content);
++    if (
++      this.#services.platform !== "darwin" &&
++      this.#services.platform !== "win32"
++    ) {
++      return this.#runObserved((sessionId) =>
++        this.#pasteWithoutNativeClipboard(sessionId, content),
++      );
++    }
+     return this.#runObserved((sessionId) =>
+       this.#services.withTemporaryClipboardText(content, () =>
+         this.pressInSession(sessionId, "ControlOrMeta+V"),
+@@ -153,6 +161,43 @@ export class PageKeyboardController {
+     );
+   }
+ 
++  async #pasteWithoutNativeClipboard(
++    sessionId: string,
++    content: PageClipboardContent,
++  ): Promise<void> {
++    const text = typeof content === "string" ? content : content.text;
++    const html = typeof content === "string" ? null : content.html ?? null;
++    const expression = `(function (text, html) {
++      const el = document.activeElement;
++      if (!el) return false;
++      if (el.isContentEditable) {
++        if (html) return document.execCommand("insertHTML", false, html);
++        return document.execCommand("insertText", false, text);
++      }
++      const tag = el.tagName;
++      if (tag === "TEXTAREA" || tag === "INPUT") {
++        if (document.execCommand("insertText", false, text)) return true;
++        const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
++        const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
++        const start = el.selectionStart ?? el.value.length;
++        const end = el.selectionEnd ?? el.value.length;
++        setter.call(el, el.value.slice(0, start) + text + el.value.slice(end));
++        el.selectionStart = el.selectionEnd = start + text.length;
++        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
++        return true;
++      }
++      return false;
++    })(${JSON.stringify(text)}, ${JSON.stringify(html)})`;
++    const result = await this.#services.cdp(
++      "Runtime.evaluate",
++      { expression, returnByValue: true },
++      sessionId,
++    );
++    if (!result?.result?.value) {
++      throw new Error("page.keyboard.paste: no editable element is focused");
++    }
++  }
++
+   async insertText(text: string): Promise<unknown> {
+     assertText(text, "page.keyboard.insertText");
+     return this.#run((sessionId) => this.#insertText(sessionId, text));

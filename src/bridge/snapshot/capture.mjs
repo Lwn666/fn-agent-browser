@@ -78,13 +78,13 @@ async function filterToViewport(cdp, session, root) {
     const evaluated = await cdp.send(
       "Runtime.evaluate",
       {
-        expression:
-          "JSON.stringify({x: window.scrollX, y: window.scrollY, w: window.innerWidth, h: window.innerHeight})",
+        expression: "JSON.stringify({w: window.innerWidth, h: window.innerHeight})",
         returnByValue: true,
       },
       session,
     );
-    viewport = JSON.parse(evaluated.result.value);
+    const size = JSON.parse(evaluated.result.value);
+    viewport = size ? { x: 0, y: 0, w: size.w, h: size.h } : null;
   } catch {
     return root;
   }
@@ -116,7 +116,12 @@ async function filterToViewport(cdp, session, root) {
 
   async function annotate(node, parentVisible) {
     let visible = parentVisible;
-    if (node.role !== "text" && node.role !== "root" && node.backendNodeId !== undefined) {
+    if (
+      node.role !== "text" &&
+      node.role !== "root" &&
+      node.backendNodeId !== undefined &&
+      node.frameId === undefined
+    ) {
       const box = await boxOf(node.backendNodeId);
       if (box) {
         visible =
@@ -131,15 +136,15 @@ async function filterToViewport(cdp, session, root) {
   }
   await annotate(root, true);
 
-  function prune(node) {
-    const children = node.children.map(prune).filter(Boolean);
-    if (node.visible || node.role === "root" || children.length > 0) {
+  function prune(node, isRoot) {
+    const children = node.children.map((child) => prune(child, false)).filter(Boolean);
+    if (node.visible || isRoot || children.length > 0) {
       node.children = children;
       return node;
     }
     return null;
   }
-  return prune(root) || root;
+  return prune(root, true) || root;
 }
 
 export async function captureSnapshot({ cdp, targetId, options = {} }) {

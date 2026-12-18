@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const SDK_PATH = path.join(root, "vendor/ego-sdk/index.js");
 export const BIN_PATH = path.join(root, "bin/fn-agent-browser");
-export const CHROMIUM_BIN = path.join(root, "vendor/chromium/chrome-headless-shell");
+export const CHROMIUM_BIN = path.join(root, "vendor/chromium/chrome");
 
 export async function makeHome() {
   return mkdtemp(path.join(os.tmpdir(), "fnb-home-"));

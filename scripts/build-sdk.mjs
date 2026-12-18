@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,6 +32,21 @@ async function main() {
   }
   if (head() !== EGO_LITE_COMMIT) {
     throw new Error(`ego-lite is at ${head()}, expected ${EGO_LITE_COMMIT}`);
+  }
+
+  const patchesDir = path.resolve(here, "../patches");
+  const patchFiles = existsSync(patchesDir)
+    ? readdirSync(patchesDir).filter((f) => f.endsWith(".patch")).sort()
+    : [];
+  for (const file of patchFiles) {
+    const patchPath = path.join(patchesDir, file);
+    try {
+      execFileSync(git, ["-C", cloneDir, "apply", "--reverse", "--check", patchPath], { stdio: "pipe" });
+      continue; // already applied
+    } catch {
+      // not applied yet
+    }
+    run(git, ["-C", cloneDir, "apply", patchPath]);
   }
 
   const nodeDir = path.dirname(process.execPath);

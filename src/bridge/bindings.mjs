@@ -32,12 +32,25 @@ function fail(message, code) {
 export function createBindings({ state, cdp, chrome }) {
   let sdkWired = false;
   let sendToHost = null;
+  const automationSuppressed = new Set();
 
   function wireSdk(ctx) {
     if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
     if (sdkWired) return;
     sdkWired = true;
     cdp.onSdkMessage((message) => {
+      try {
+        const parsed = JSON.parse(message);
+        if (
+          parsed.method === "Runtime.consoleAPICalled" &&
+          parsed.sessionId &&
+          automationSuppressed.has(parsed.sessionId)
+        ) {
+          return;
+        }
+      } catch {
+        // forward as-is
+      }
       if (sendToHost) sendToHost({ type: "cdpEvent", message });
     });
     cdp.onSdkSendError((message, code) => {
@@ -85,6 +98,21 @@ export function createBindings({ state, cdp, chrome }) {
     }
     if (!msg || typeof msg !== "object" || typeof msg.method !== "string") {
       sendError("Invalid CDP message", "EGO_INVALID_ARGUMENT");
+      return { ok: true, value: null };
+    }
+    if (msg.method.startsWith("egoAutomated.")) {
+      const send = (ctx && ctx.sendToHost) || sendToHost;
+      const key = msg.sessionId || "browser";
+      let result = {};
+      if (msg.method === "egoAutomated.ping") result = { result: "pong" };
+      else if (msg.method === "egoAutomated.enable") automationSuppressed.add(key);
+      else if (msg.method === "egoAutomated.disable") automationSuppressed.delete(key);
+      if (send && msg.id !== undefined) {
+        send({
+          type: "cdpEvent",
+          message: JSON.stringify({ id: msg.id, ...(msg.sessionId ? { sessionId: msg.sessionId } : {}), result }),
+        });
+      }
       return { ok: true, value: null };
     }
     const params = msg.params || {};
@@ -227,6 +255,19 @@ export function createBindings({ state, cdp, chrome }) {
         const infos = await targetInfos();
         const byId = new Map(infos.map((t) => [t.targetId, t]));
         space.tabs = space.tabs.filter((id) => byId.has(id));
+        let grown = true;
+        while (grown) {
+          grown = false;
+          const known = new Set(space.tabs);
+          for (const info of infos) {
+            if (info.type !== "page" || known.has(info.targetId)) continue;
+            if (info.openerId && known.has(info.openerId)) {
+              space.tabs.push(info.targetId);
+              known.add(info.targetId);
+              grown = true;
+            }
+          }
+        }
         if (!space.tabs.includes(space.activeTargetId)) {
           space.activeTargetId = space.tabs[0] || null;
         }
@@ -235,13 +276,15 @@ export function createBindings({ state, cdp, chrome }) {
           value: {
             tabs: space.tabs.map((targetId, index) => {
               const info = byId.get(targetId);
-              return {
+              const tab = {
                 index,
                 targetId,
                 url: info?.url || "",
                 title: info?.title || "",
                 active: targetId === space.activeTargetId,
               };
+              if (info?.openerId) tab.openerId = info.openerId;
+              return tab;
             }),
           },
         };

@@ -40,6 +40,7 @@ function renderLine(node, includeStableLocator) {
   if (node.refId !== undefined) {
     line += ` [ref=${node.refId}`;
     if (includeStableLocator && node.loc) line += `, loc=${node.loc}`;
+    if (node.href) line += `, url=${node.href}`;
     line += "]";
   }
   return line;
@@ -76,6 +77,7 @@ export function renderAxTree(nodes, options = {}) {
         backendNodeId: raw.backendNodeId,
         frameId: raw.frameId,
         loc: raw.loc,
+        href: raw.href,
         interactive: raw.interactive,
         children: kids,
       };

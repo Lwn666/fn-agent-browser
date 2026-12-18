@@ -43,6 +43,7 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
   await mkdir(userDataDir, { recursive: true });
   await clearStaleProfileState(userDataDir);
   const args = [
+    "--headless=new",
     "--remote-debugging-port=0",
     `--user-data-dir=${userDataDir}`,
     "--no-sandbox",

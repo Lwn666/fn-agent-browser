@@ -13,7 +13,7 @@ import { createState } from "./state.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const hostScript = path.resolve(here, "../host/main.mjs");
-const chromiumBinary = path.join(root, "vendor/chromium/chrome-headless-shell");
+const chromiumBinary = path.join(root, "vendor/chromium/chrome");
 
 function anotherBridgeAlive() {
   return new Promise((resolve) => {
