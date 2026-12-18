@@ -12,13 +12,57 @@ const KEY_CODES = {
   Delete: { code: "Delete", vk: 46 },
   Home: { code: "Home", vk: 36 },
   End: { code: "End", vk: 35 },
+  PageUp: { code: "PageUp", vk: 33 },
+  PageDown: { code: "PageDown", vk: 34 },
 };
+
+const SCREENCAST_QUALITY = 62;
+const SCREENCAST_MAX_WIDTH = 1280;
+const SCREENCAST_MAX_HEIGHT = 800;
 
 export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
   const sessions = new Map();
   const attaching = new Map();
   const layouts = new Map();
   const policyApplied = new Set();
+  const sessionBySid = new Map();
+
+  // Downloads are denied by design: the browser must not write files to the NAS.
+  cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+
+  cdp.onEvent((msg) => {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.method === "Page.screencastFrame") {
+      const entry = msg.sessionId ? sessionBySid.get(msg.sessionId) : null;
+      if (!entry) return;
+      const params = msg.params || {};
+      const meta = params.metadata || {};
+      entry.seq += 1;
+      entry.frame = {
+        jpeg: params.data || "",
+        width: Math.round(meta.deviceWidth || entry.width || 1280),
+        height: Math.round(meta.deviceHeight || entry.height || 800),
+        targetId: entry.targetId,
+        seq: entry.seq,
+      };
+      entry.width = entry.frame.width;
+      entry.height = entry.frame.height;
+      const waiters = [...entry.waiters];
+      entry.waiters.clear();
+      for (const resolve of waiters) resolve(entry.frame);
+      cdp
+        .send("Page.screencastFrameAck", { sessionId: params.sessionId }, msg.sessionId)
+        .catch(() => {});
+      return;
+    }
+    if (msg.method === "Target.detachedFromTarget") {
+      const sid = msg.params && msg.params.sessionId;
+      if (sid) {
+        const entry = sessionBySid.get(sid);
+        if (entry) forget(entry.targetId);
+      }
+    }
+  });
 
   async function attach(targetId) {
     const existing = sessions.get(targetId);
@@ -26,20 +70,59 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
     if (attaching.has(targetId)) return attaching.get(targetId);
     const task = (async () => {
       const res = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-      const entry = { sessionId: res.sessionId };
+      const entry = {
+        targetId,
+        sessionId: res.sessionId,
+        seq: 0,
+        frame: null,
+        width: 1280,
+        height: 800,
+        waiters: new Set(),
+        screencasting: false,
+      };
       sessions.set(targetId, entry);
+      sessionBySid.set(entry.sessionId, entry);
       cdp.send("Page.enable", {}, entry.sessionId).catch(() => {});
       if (!isLoopbackAllowed()) {
         policyApplied.add(entry.sessionId);
         cdp.send("Fetch.enable", { patterns: fetchPatterns() }, entry.sessionId).catch(() => {});
       }
+      await startScreencast(entry).catch(() => {});
       return entry;
     })().finally(() => attaching.delete(targetId));
     attaching.set(targetId, task);
     return task;
   }
 
+  async function startScreencast(entry) {
+    if (entry.screencasting) return;
+    entry.screencasting = true;
+    await cdp.send(
+      "Page.startScreencast",
+      {
+        format: "jpeg",
+        quality: SCREENCAST_QUALITY,
+        maxWidth: SCREENCAST_MAX_WIDTH,
+        maxHeight: SCREENCAST_MAX_HEIGHT,
+        everyNthFrame: 1,
+      },
+      entry.sessionId,
+    );
+  }
+
+  async function restartScreencast(entry) {
+    entry.screencasting = false;
+    await cdp.send("Page.stopScreencast", {}, entry.sessionId).catch(() => {});
+    await startScreencast(entry).catch(() => {});
+  }
+
   function forget(targetId) {
+    const entry = sessions.get(targetId);
+    if (entry) {
+      sessionBySid.delete(entry.sessionId);
+      for (const resolve of entry.waiters) resolve(null);
+      entry.waiters.clear();
+    }
     sessions.delete(targetId);
     layouts.delete(targetId);
   }
@@ -54,41 +137,73 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
     const metrics = await cdp.send("Page.getLayoutMetrics", {}, entry.sessionId).catch(() => null);
     const vp = metrics && metrics.cssLayoutViewport;
     const layout = {
-      width: (vp && vp.clientWidth) || 1280,
-      height: (vp && vp.clientHeight) || 800,
+      width: (vp && vp.clientWidth) || entry.width || 1280,
+      height: (vp && vp.clientHeight) || entry.height || 800,
     };
     layouts.set(targetId, layout);
     return layout;
   }
 
-  async function captureFrame(spaceId) {
+  // Long-poll: waits up to `waitMs` for a frame newer than `since`.
+  async function captureFrame(spaceId, { since = -1, waitMs = 0 } = {}) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let entry;
+    try {
+      entry = await attach(targetId);
+    } catch (error) {
+      forget(targetId);
+      return { error: `frame capture failed: ${(error && error.message) || error}`, status: 502 };
+    }
+    if (!entry.frame && !entry.screencasting) {
+      await restartScreencast(entry).catch(() => {});
+    }
+    const fresh = () => entry.frame && entry.frame.seq > since;
+    if (!fresh() && waitMs > 0) {
+      const cap = Math.min(Number(waitMs) || 0, 30000);
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          entry.waiters.delete(finish);
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, cap);
+        entry.waiters.add(finish);
+      });
+    }
+    const frame = entry.frame;
+    if (!frame) {
+      // The tab may still be starting; fall back to a one-shot capture.
       try {
-        const entry = await attach(targetId);
         const shot = await cdp.send(
           "Page.captureScreenshot",
-          { format: "jpeg", quality: 60, fromSurface: true },
+          { format: "jpeg", quality: SCREENCAST_QUALITY, fromSurface: true },
           entry.sessionId,
         );
         const layout = await layoutFor(targetId, entry);
         return {
+          seq: entry.seq,
           jpeg: shot.data,
           width: layout.width,
           height: layout.height,
           targetId,
         };
       } catch (error) {
-        forget(targetId);
-        if (attempt === 1) {
-          return { error: `frame capture failed: ${(error && error.message) || error}`, status: 502 };
-        }
+        return { error: `frame capture failed: ${(error && error.message) || error}`, status: 502 };
       }
     }
-    return { error: "frame capture failed", status: 502 };
+    return {
+      seq: frame.seq,
+      jpeg: frame.jpeg,
+      width: frame.width,
+      height: frame.height,
+      targetId,
+    };
   }
 
   async function input(spaceId, event) {
@@ -130,12 +245,14 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
           return { ok: true };
         }
         case "wheel": {
+          const x = event.x === undefined ? layout.width / 2 : px(event.x);
+          const y = event.y === undefined ? layout.height / 2 : py(event.y);
           await cdp.send(
             "Input.dispatchMouseEvent",
             {
               type: "mouseWheel",
-              x: layout.width / 2,
-              y: layout.height / 2,
+              x,
+              y,
               deltaX: Number(event.dx) || 0,
               deltaY: Number(event.dy) || 0,
             },
@@ -186,6 +303,116 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
     }
   }
 
+  // Whether the remote page currently has an editable element focused; the
+  // phone raises its keyboard only when this is true after a tap.
+  async function focusState(spaceId) {
+    const space = state.getSpace(spaceId);
+    if (!space) return { error: "space not found", status: 404 };
+    const targetId = activeTarget(space);
+    if (!targetId) return { error: "no active tab", status: 404 };
+    try {
+      const entry = await attach(targetId);
+      const expression = `(function(){
+        var e = document.activeElement;
+        if (!e) return false;
+        if (e.isContentEditable) return true;
+        var t = e.tagName;
+        if (t === 'TEXTAREA') return true;
+        if (t === 'INPUT') {
+          var k = (e.type || 'text').toLowerCase();
+          return ['text','search','email','password','tel','url','number'].indexOf(k) >= 0;
+        }
+        return false;
+      })()`;
+      const result = await cdp.send(
+        "Runtime.evaluate",
+        { expression, returnByValue: true },
+        entry.sessionId,
+      );
+      return { editable: !!(result && result.result && result.result.value) };
+    } catch (error) {
+      forget(targetId);
+      return { error: `focus check failed: ${(error && error.message) || error}`, status: 502 };
+    }
+  }
+
+  // Select text between two normalized points and return the selected string.
+  async function selectText(spaceId, points) {
+    const space = state.getSpace(spaceId);
+    if (!space) return { error: "space not found", status: 404 };
+    if (space.control !== "user") {
+      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    }
+    const targetId = activeTarget(space);
+    if (!targetId) return { error: "no active tab", status: 404 };
+    try {
+      const entry = await attach(targetId);
+      const layout = await layoutFor(targetId, entry);
+      const x1 = Math.max(0, Math.min(layout.width - 1, Number(points.x1) * layout.width));
+      const y1 = Math.max(0, Math.min(layout.height - 1, Number(points.y1) * layout.height));
+      const x2 = Math.max(0, Math.min(layout.width - 1, Number(points.x2) * layout.width));
+      const y2 = Math.max(0, Math.min(layout.height - 1, Number(points.y2) * layout.height));
+      const expression = `(function(x1,y1,x2,y2){
+        function pos(x,y){
+          if (document.caretPositionFromPoint) { var p = document.caretPositionFromPoint(x,y); if (p) return {n:p.offsetNode, o:p.offset}; }
+          if (document.caretRangeFromPoint) { var r = document.caretRangeFromPoint(x,y); if (r) return {n:r.startContainer, o:r.startOffset}; }
+          return null;
+        }
+        var a = pos(x1,y1), b = pos(x2,y2);
+        if (!a || !b) return "";
+        try {
+          if (a.n === b.n) { if (a.o > b.o) { var t = a; a = b; b = t; } }
+          else if (a.n.compareDocumentPosition(b.n) & 2) { var u = a; a = b; b = u; }
+          function word(ch){ return /[A-Za-z0-9_]/.test(ch); }
+          try {
+            if (a.n.nodeType === 3) { var ta = a.n.data; while (a.o > 0 && word(ta.charAt(a.o-1))) a.o--; }
+            if (b.n.nodeType === 3) { var tb = b.n.data; while (b.o < tb.length && word(tb.charAt(b.o))) b.o++; }
+          } catch (e) {}
+          var range = document.createRange();
+          range.setStart(a.n, a.o); range.setEnd(b.n, b.o);
+          var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+          return sel.toString();
+        } catch (e) { return ""; }
+      })(${x1},${y1},${x2},${y2})`;
+      const result = await cdp.send(
+        "Runtime.evaluate",
+        { expression, returnByValue: true },
+        entry.sessionId,
+      );
+      const text = result && result.result ? String(result.result.value || "") : "";
+      return { ok: true, text };
+    } catch (error) {
+      forget(targetId);
+      return { error: `selection failed: ${(error && error.message) || error}`, status: 502 };
+    }
+  }
+
+  async function navigate(spaceId, action) {
+    const space = state.getSpace(spaceId);
+    if (!space) return { error: "space not found", status: 404 };
+    if (space.control !== "user") {
+      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    }
+    const targetId = activeTarget(space);
+    if (!targetId) return { error: "no active tab", status: 404 };
+    const script = {
+      back: "history.back()",
+      forward: "history.forward()",
+      reload: "location.reload()",
+      top: "window.scrollTo(0, 0)",
+    }[action];
+    if (!script) return { error: `unsupported navigation action: ${action}`, status: 400 };
+    try {
+      const entry = await attach(targetId);
+      await cdp.send("Runtime.evaluate", { expression: script }, entry.sessionId);
+      layouts.delete(targetId);
+      return { ok: true };
+    } catch (error) {
+      forget(targetId);
+      return { error: `navigation failed: ${(error && error.message) || error}`, status: 502 };
+    }
+  }
+
   async function activateTab(spaceId, targetId) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
@@ -198,8 +425,28 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
       // activation is best-effort for screenshots
     }
     space.activeTargetId = targetId;
+    const previous = sessions.get(targetId);
+    if (previous) {
+      layouts.delete(targetId);
+      restartScreencast(previous).catch(() => {});
+    }
     return { ok: true };
   }
 
-  return { captureFrame, input, activateTab };
+  function refreshNetworkPolicy() {
+    for (const entry of sessions.values()) {
+      const sid = entry.sessionId;
+      if (isLoopbackAllowed()) {
+        if (policyApplied.has(sid)) {
+          policyApplied.delete(sid);
+          cdp.send("Fetch.disable", {}, sid).catch(() => {});
+        }
+      } else if (!policyApplied.has(sid)) {
+        policyApplied.add(sid);
+        cdp.send("Fetch.enable", { patterns: fetchPatterns() }, sid).catch(() => {});
+      }
+    }
+  }
+
+  return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy };
 }

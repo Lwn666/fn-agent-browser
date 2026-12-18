@@ -100,8 +100,14 @@ test("gateway serves spaces, frames, and forwards takeover input", async (t) => 
   const cy = (m.q.y + m.q.h / 2) / m.vh;
   const click = await api(port, "POST", `/api/space/${space.id}/input`, { type: "click", x: cx, y: cy });
   assert.equal(click.status, 200);
+  const focus = await api(port, "POST", `/api/space/${space.id}/focus`, {});
+  assert.equal(focus.status, 200);
+  assert.equal(focus.data.editable, true);
   const typed = await api(port, "POST", `/api/space/${space.id}/input`, { type: "text", text: "网关输入" });
   assert.equal(typed.status, 200);
+  const newer = await api(port, "GET", `/api/space/${space.id}/frame?since=${frame.data.seq}&wait=2000`);
+  assert.equal(newer.status, 200);
+  assert.ok(newer.data.seq > frame.data.seq, "typing should produce a newer screencast frame");
 
   const back = await api(port, "POST", `/api/space/${space.id}/hand-back`, {});
   assert.equal(back.status, 200);

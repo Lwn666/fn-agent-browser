@@ -178,7 +178,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 200, { ok: true, tokens: state.tokens() });
     }
 
-    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab)$/.exec(pathname);
+    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab|focus|select|nav)$/.exec(pathname);
     if (!spaceMatch) return sendJson(res, 404, { error: "not found" });
     const spaceId = Number(spaceMatch[1]);
     const action = spaceMatch[2];
@@ -186,7 +186,18 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     if (!space) return sendJson(res, 404, { error: "space not found" });
 
     if (req.method === "GET" && action === "frame") {
-      const frame = await viewer.captureFrame(spaceId);
+      let query;
+      try {
+        query = new URL(req.url, "http://gateway").searchParams;
+      } catch {
+        query = new URLSearchParams();
+      }
+      const since = Number(query.get("since"));
+      const waitMs = Number(query.get("wait"));
+      const frame = await viewer.captureFrame(spaceId, {
+        since: Number.isFinite(since) ? since : -1,
+        waitMs: Number.isFinite(waitMs) ? waitMs : 0,
+      });
       if (frame.error) return sendJson(res, frame.status || 500, { error: frame.error });
       return sendJson(res, 200, frame);
     }
@@ -220,6 +231,21 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     }
     if (action === "input") {
       const result = await viewer.input(spaceId, body);
+      if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+    if (action === "focus") {
+      const result = await viewer.focusState(spaceId);
+      if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+    if (action === "select") {
+      const result = await viewer.selectText(spaceId, body);
+      if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+    if (action === "nav") {
+      const result = await viewer.navigate(spaceId, String(body.action || ""));
       if (result.error) return sendJson(res, result.status || 400, { error: result.error });
       return sendJson(res, 200, result);
     }
