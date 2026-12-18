@@ -1,4 +1,5 @@
 import { createSpace } from "./state.mjs";
+import { captureSnapshot } from "./snapshot/capture.mjs";
 
 const GATED_METHODS = new Set([
   "listTabs",
@@ -251,6 +252,20 @@ export function createBindings({ state, cdp, chrome }) {
         space.tabs.push(created.targetId);
         if (!space.activeTargetId) space.activeTargetId = created.targetId;
         return { ok: true, value: { targetId: created.targetId } };
+      }
+
+      case "snapshot": {
+        const targetId = space.activeTargetId;
+        if (!targetId) return fail("No active tab in task space", "EGO_WEB_CONTENTS_UNAVAILABLE");
+        try {
+          const value = await captureSnapshot({ cdp, targetId, options: args[0] || {} });
+          return { ok: true, value };
+        } catch (error) {
+          return fail(
+            (error && error.message) || String(error),
+            (error && error.code) || "EGO_SNAPSHOT_FAILED",
+          );
+        }
       }
 
       default:
