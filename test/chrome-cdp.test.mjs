@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { CHROMIUM_BIN } from "./helpers.mjs";
+import { launchChromium } from "../src/bridge/chrome.mjs";
+import { CdpConnection } from "../src/bridge/cdp.mjs";
+
+test("launches headless shell, speaks CDP, and restores SDK message ids", async (t) => {
+  const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-chrome-"));
+  const chrome = await launchChromium({ binaryPath: CHROMIUM_BIN, userDataDir });
+  const cdp = await CdpConnection.connect(chrome.wsUrl);
+  t.after(async () => {
+    try {
+      cdp.close();
+    } catch {}
+    await chrome.close();
+    await rm(userDataDir, { recursive: true, force: true });
+  });
+
+  const version = await cdp.send("Browser.getVersion");
+  assert.match(version.product, /159\.0\.8154\.112/);
+
+  const created = await cdp.send("Target.createTarget", { url: "about:blank" });
+  assert.ok(created.targetId);
+
+  const got = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("no response for forwarded message")), 5000);
+    cdp.onSdkMessage((raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.id === 7) {
+        clearTimeout(timer);
+        resolve(msg);
+      }
+    });
+    cdp.forwardSdkMessage(JSON.stringify({ id: 7, method: "Browser.getVersion" }));
+  });
+  assert.equal(got.id, 7);
+  assert.ok(got.result.product);
+});
