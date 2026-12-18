@@ -116,10 +116,11 @@ test("spaces are isolated per caller identity", async (t) => {
       const all = await listTaskSpaces();
       console.log("A_SEES=" + all.map(s => s.name).join(","));
       try { await claimTaskSpace(all[0].id + 1); console.log("CLAIM=unexpected"); }
-      catch (e) { console.log("CLAIM_ERR=" + (e.code || e.message)); }
+      catch (e) { console.log("CLAIM_ERR=" + (e.error_code || e.code || "") + " " + e.message); }
     ` },
   );
   assert.equal(steal.status, 0, steal.stdout + steal.stderr);
   assert.match(steal.stdout, /A_SEES=only-a/);
-  assert.match(steal.stdout, /CLAIM_ERR=.*task space not found/i);
+  assert.match(steal.stdout, /CLAIM_ERR=EGO_TASK_SPACE_NOT_FOUND/);
+  assert.match(steal.stdout, /was not found/i);
 });

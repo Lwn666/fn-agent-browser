@@ -34,6 +34,12 @@ if (process.env.FNAB_SHOTS_DIR) {
   globalThis.EGO_BROWSER_OUTPUT_DIR = process.env.FNAB_SHOTS_DIR;
 }
 
+// Stream console/cliLog output as the script produces it (patch 004) unless
+// explicitly disabled. FNAB_STREAM_OUTPUT=0 restores round-end buffering.
+if (process.env.FNAB_STREAM_OUTPUT === undefined) {
+  process.env.FNAB_STREAM_OUTPUT = "1";
+}
+
 const OUT_CHUNK = 64 * 1024;
 
 async function runRound({ id, sdkPath, script, caller }) {

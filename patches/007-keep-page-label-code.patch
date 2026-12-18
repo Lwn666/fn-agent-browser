@@ -1,0 +1,52 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index c97abb8..d7e5f1c 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -1608,24 +1608,38 @@ class TaskSpace {
+     ) {
+       return error;
+     }
++    // fn-agent-browser: keep the stable error_code when re-wording the message.
++    const keepCode = (wrapped: Error) => {
++      const code = (error as Error & { error_code?: unknown }).error_code;
++      if (typeof code === "string" && code) {
++        (wrapped as Error & { error_code?: string }).error_code = code;
++      }
++      return wrapped;
++    };
+     if (this.#finished) {
+-      return new Error(
+-        `${error.message}. Task space ${taskSpaceLocatorText(this)} already finished, which ended its Page labels; do not use Pages after task.finish()`,
+-        { cause: error },
++      return keepCode(
++        new Error(
++          `${error.message}. Task space ${taskSpaceLocatorText(this)} already finished, which ended its Page labels; do not use Pages after task.finish()`,
++          { cause: error },
++        ),
+       );
+     }
+     if (this.ownership !== "agent") {
+-      return new Error(
+-        `${error.message}. Task space ${taskSpaceLocatorText(this)} is owned by the user; claim it with claimTaskSpace(${taskSpaceLocatorText(this)}) before using its Pages, and only when the user continues this task`,
+-        { cause: error },
++      return keepCode(
++        new Error(
++          `${error.message}. Task space ${taskSpaceLocatorText(this)} is owned by the user; claim it with claimTaskSpace(${taskSpaceLocatorText(this)}) before using its Pages, and only when the user continues this task`,
++          { cause: error },
++        ),
+       );
+     }
+     const labels = Object.keys(
+       (await this.#services.ledger.read(this.id)).pages,
+     );
+-    return new Error(
+-      `${error.message}. Managed Pages in task space ${taskSpaceLocatorText(this)}: ${labels.join(", ") || "none"}. task.page(label) only refers to an existing Page; create one with await task.newPage()`,
+-      { cause: error },
++    return keepCode(
++      new Error(
++        `${error.message}. Managed Pages in task space ${taskSpaceLocatorText(this)}: ${labels.join(", ") || "none"}. task.page(label) only refers to an existing Page; create one with await task.newPage()`,
++        { cause: error },
++      ),
+     );
+   }
+ 

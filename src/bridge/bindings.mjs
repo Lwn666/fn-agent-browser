@@ -368,6 +368,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const resolved = resolveSpace(spaceId, ctx);
       if (resolved.error) return resolved.error;
       space = resolved.space;
+      space.lastActiveAt = new Date().toISOString();
       if (GATED_METHODS.has(method) && space.control === "user") {
         return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
       }
@@ -380,21 +381,42 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       case "getBrowserVersion":
         return { ok: true, value: { currentVersion: "0.1.0", updateAvailable: false } };
 
-      case "listTaskSpaces":
+      case "listTaskSpaces": {
+        let infos = [];
+        try {
+          infos = await targetInfos();
+        } catch {
+          // show what state knows even if the browser is briefly unavailable
+        }
+        const byTarget = new Map(infos.map((t) => [t.targetId, t]));
         return {
           ok: true,
           value: {
-            taskSpaces: state.spaces().filter((s) => visibleTo(s, ctx)).map((s) => ({
-              id: s.id,
-              taskId: s.name,
-              name: s.name,
-              createdBy: s.createdBy,
-              ownership: s.ownership,
-              profileId: s.profileId,
-              profileName: s.profileName,
-            })),
+            taskSpaces: state.spaces().filter((s) => visibleTo(s, ctx)).map((s) => {
+              const live = s.tabs.filter((id) => byTarget.has(id));
+              const active = live.includes(s.activeTargetId) ? s.activeTargetId : live[0] || null;
+              const ordered = active ? [active, ...live.filter((id) => id !== active)] : live;
+              const titles = ordered
+                .map((id) => byTarget.get(id)?.title || byTarget.get(id)?.url || "")
+                .filter(Boolean)
+                .slice(0, 5);
+              return {
+                id: s.id,
+                taskId: s.name,
+                name: s.name,
+                createdBy: s.createdBy,
+                ownership: s.ownership,
+                control: s.control,
+                profileId: s.profileId,
+                profileName: s.profileName,
+                recentTabTitles: titles,
+                tabCount: live.length,
+                lastActiveAt: s.lastActiveAt || null,
+              };
+            }),
           },
         };
+      }
 
       case "createTaskSpace": {
         const name = args[0];
@@ -573,6 +595,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         controlReason: space.controlReason,
         agentState: space.agentState,
         caller: space.caller || null,
+        lastActiveAt: space.lastActiveAt || null,
         activeTargetId: live.includes(space.activeTargetId) ? space.activeTargetId : live[0] || null,
         tabs: live.map((targetId) => {
           const info = byId.get(targetId);

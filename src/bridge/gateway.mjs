@@ -103,7 +103,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "" }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null }) {
   let server = null;
   let socketPath = null;
 
@@ -283,6 +283,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       space.controlReason = "manual_takeover";
       space.ownership = "agentDelegatedToUser";
       if (audit) audit.record({ event: "takeover.hand-off", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
+      if (onControlChange) onControlChange(space, "user", space.controlReason);
       return sendJson(res, 200, { ok: true, control: space.control });
     }
     if (action === "hand-back") {
@@ -290,6 +291,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       space.controlReason = null;
       space.ownership = "agent";
       if (audit) audit.record({ event: "takeover.hand-back", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
+      if (onControlChange) onControlChange(space, "agent", null);
       return sendJson(res, 200, { ok: true, control: space.control });
     }
     if (action === "activate-tab") {

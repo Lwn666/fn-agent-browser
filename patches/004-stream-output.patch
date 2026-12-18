@@ -1,0 +1,50 @@
+diff --git a/package/ego-browser/src/output-sink.ts b/package/ego-browser/src/output-sink.ts
+index 90eb25e..e80ae84 100644
+--- a/package/ego-browser/src/output-sink.ts
++++ b/package/ego-browser/src/output-sink.ts
+@@ -33,9 +33,23 @@ let flushed = false;
+ let lifecycleHooked = false;
+ let finalizing = false;
+ let hardStopsSuppressed = 0;
++// fn-agent-browser: when set, round output is written through immediately so
++// remote agents see progress while a long script is still running. Buffered
++// hard-stop suppression no longer applies in this mode (lines already sent
++// cannot be recalled); the hard-stop guidance is still appended on flush.
++let liveOutput: WritableLike | null = null;
++
++/** fn-agent-browser: switch round output between buffered and streaming mode. */
++export function setLiveOutput(stream: WritableLike | null): void {
++  liveOutput = stream;
++}
+ 
+ /** Buffer one already-formatted cliLog chunk (the trailing newline is included). */
+ export function bufferOutput(chunk: string): void {
++  if (liveOutput) {
++    liveOutput.write(chunk);
++    return;
++  }
+   buffer.push(chunk);
+ }
+ 
+diff --git a/package/ego-browser/src/run.ts b/package/ego-browser/src/run.ts
+index a789496..82216cc 100644
+--- a/package/ego-browser/src/run.ts
++++ b/package/ego-browser/src/run.ts
+@@ -14,6 +14,7 @@ import {
+   finalizeRoundStatus,
+   flushSink,
+   resetSink,
++  setLiveOutput,
+ } from "./output-sink.js";
+ 
+ type WritableLike = {
+@@ -88,6 +89,9 @@ export async function runMain(options: RunMainOptions = {}) {
+ 
+ async function execute(code: string, stdout: WritableLike) {
+   resetSink();
++  // fn-agent-browser: FNAB_STREAM_OUTPUT=1 streams console output as it is
++  // produced instead of buffering the whole round.
++  setLiveOutput(process.env.FNAB_STREAM_OUTPUT === "1" ? stdout : null);
+   const context = await executionContext();
+   // Helpers remain globally visible for loaded agent modules, but console is a
+   // lexical round parameter so the CLI never replaces Node's process console.

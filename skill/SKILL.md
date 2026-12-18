@@ -47,6 +47,23 @@ JS
 - Port 18770 is the remote port (set by the app). It is plain TCP: expose it only on
   LAN / Tailscale / a WireGuard tunnel, or forward it over SSH.
 
+### Output, navigation result and spaces
+
+- `console.log()` / `cliLog()` lines are streamed to your output as they happen
+  (set `FNAB_STREAM_OUTPUT=0` to buffer until the script ends). Long scripts show
+  progress immediately.
+- `await page.goto(url)` resolves to `{ url, title, status }` (the landing URL,
+  document title and HTTP status) plus any `popups`/`dialog` receipt fields.
+- `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
+  (`"agent"` or `"user"`), `recentTabTitles` (most recent tabs first),
+  `tabCount` and `lastActiveAt` — enough to recognize a space when resuming work.
+- Errors carry a stable `error_code`: `EGO_TASK_SPACE_NOT_FOUND` (unknown space
+  for `useTaskSpace`/`claimTaskSpace`/`completeTaskSpace`),
+  `EGO_TASK_SPACE_USER_IN_CONTROL`, `EGO_PAGE_LABEL_NOT_FOUND`,
+  `EGO_ACTION_TIMEOUT` / `EGO_ELEMENT_NOT_FOUND` (click/fill/wait targets),
+  `EGO_NAVIGATION_TIMEOUT` / `EGO_NAVIGATION_FAILED` (goto). Branch on
+  `err.error_code`, not on the message text.
+
 ### Screenshots for remote callers
 
 `page.screenshot()` writes a PNG on the NAS and returns its path, which a remote
@@ -67,7 +84,10 @@ also work. File uploads and downloads are not supported in this build: `page.set
   shows a login form and a human is expected to take over.
 - Takeover: the phone viewer can take control of a TaskSpace at any time. While a human
   holds it, state-changing calls fail with `EGO_TASK_SPACE_USER_IN_CONTROL`; stop and
-  wait for the human to hand it back.
+  wait for the human to hand it back. A running remote script also receives an immediate
+  notice line on stderr (`[fn-agent-browser] "<name>" (id N): user took control ...`),
+  and `await waitForAgentControl(spaceName)` / `task.waitForControl()` block until the
+  human hands control back.
 - Not supported in this version: downloads and file uploads. Do not call
   `waitForDownload`, `setInputFiles` or `waitForFileChooser`.
 - Only one TaskSpace per task; name spaces so they are easy to recognize in the phone UI.

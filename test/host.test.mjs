@@ -167,3 +167,25 @@ test("task space selection does not carry over to the next round", async () => {
     host.kill();
   }
 });
+
+test("console output streams before the round finishes", async () => {
+  const host = startHost(defaultEgo);
+  try {
+    const id = nextId++;
+    host.send({
+      type: "round",
+      id,
+      sdkPath,
+      script: 'console.log("early"); await new Promise((r) => setTimeout(r, 800)); console.log("late");',
+    });
+    await host.waitFor((m) => m.type === "out" && m.id === id && /early/.test(m.chunk), 8000);
+    const doneYet = host.frames.some((m) => m.type === "done" && m.id === id);
+    assert.equal(doneYet, false, "early output must arrive before the round ends");
+    const done = await host.waitFor((m) => m.type === "done" && m.id === id, 10000);
+    assert.equal(done.code, 0);
+    const all = host.frames.filter((m) => m.type === "out" && m.id === id).map((m) => m.chunk).join("");
+    assert.match(all, /late/);
+  } finally {
+    host.kill();
+  }
+});

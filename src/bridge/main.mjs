@@ -148,6 +148,7 @@ async function main() {
         remotePort,
         audit,
         version: await readVersion(),
+        onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
     }

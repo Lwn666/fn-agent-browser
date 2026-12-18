@@ -138,5 +138,6 @@ export function createSpace({ id, name, profileId, profileName, tabs }) {
     control: "agent",
     controlReason: null,
     agentState: "",
+    lastActiveAt: new Date().toISOString(),
   };
 }

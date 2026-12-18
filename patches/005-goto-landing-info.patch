@@ -1,0 +1,59 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index d5ba479..c97abb8 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -610,6 +610,10 @@ export type TabInventoryItem = {
+ export type PageActionReceipt = {
+   popups?: Array<{ label: string; targetId: string }>;
+   dialog?: Record<string, unknown>;
++  /** fn-agent-browser: Page.goto reports where it landed. */
++  url?: string;
++  title?: string;
++  status?: number | null;
+ };
+ 
+ export class PageEvaluationTimeoutError extends Error {
+@@ -2196,7 +2200,7 @@ class Page {
+     const deadline = startedAt + timeoutMs;
+     const host = navigationTimeoutHost(url);
+     try {
+-      const { receipt } = await this.#runActionBoundary(
++      const { value: landing, receipt } = await this.#runActionBoundary(
+         page,
+         async (sessionId) => {
+           await navigateInPage(this.#services, sessionId, url, {
+@@ -2206,6 +2210,23 @@ class Page {
+             deadline,
+             startedAt,
+           });
++          // fn-agent-browser: return { url, title, status } with the receipt so
++          // one goto() call tells the agent where it landed.
++          try {
++            const expression =
++              "JSON.stringify({url:location.href,title:document.title,status:(performance.getEntriesByType('navigation')[0]||{}).responseStatus ?? null})";
++            const response = await this.#services.cdp(
++              "Runtime.evaluate",
++              { expression, returnByValue: true },
++              sessionId,
++              2_000,
++            );
++            const parsed = JSON.parse(runtimeValue(response, expression));
++            if (parsed && typeof parsed === "object") return parsed;
++          } catch {
++            // the landing info is best-effort; the navigation itself succeeded
++          }
++          return undefined;
+         },
+         { inputAction: false, sessionTimeoutMs: timeoutMs },
+       );
+@@ -2216,7 +2237,9 @@ class Page {
+           host,
+         );
+       }
+-      return receipt;
++      return landing && typeof landing === "object"
++        ? { ...receipt, ...landing }
++        : receipt;
+     } catch (error) {
+       if (
+         host &&

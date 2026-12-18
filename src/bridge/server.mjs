@@ -234,5 +234,25 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       const first = entries.values().next().value;
       return first ? first.host.send(msg) : false;
     },
+    notifyControl(space, control, reason) {
+      // Push a takeover notice to the caller currently connected for this space
+      // so a running remote script sees it immediately instead of only when its
+      // next browser call fails with EGO_TASK_SPACE_USER_IN_CONTROL.
+      const targets = space && space.caller ? [entries.get(space.caller)] : [...entries.values()];
+      const name = space && space.name ? `"${space.name}"` : "space";
+      const id = space && space.id !== undefined ? ` (id ${space.id})` : "";
+      const text =
+        control === "user"
+          ? `[fn-agent-browser] ${name}${id}: user took control (${reason || "manual_takeover"}). Browser operations will fail with EGO_TASK_SPACE_USER_IN_CONTROL until control is handed back.\n`
+          : `[fn-agent-browser] ${name}${id}: control handed back to the agent.\n`;
+      let sent = 0;
+      for (const entry of targets) {
+        if (entry && entry.conn && !entry.conn.destroyed) {
+          writeJsonLine(entry.conn, { type: "out", stream: "stderr", chunk: text });
+          sent += 1;
+        }
+      }
+      return sent;
+    },
   };
 }

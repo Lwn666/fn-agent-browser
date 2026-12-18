@@ -1,0 +1,127 @@
+diff --git a/package/ego-browser/src/driver/page-waits.ts b/package/ego-browser/src/driver/page-waits.ts
+index 4b8d882..23ffdf5 100644
+--- a/package/ego-browser/src/driver/page-waits.ts
++++ b/package/ego-browser/src/driver/page-waits.ts
+@@ -105,6 +105,7 @@ export type PageWaitForURLHooks = {
+ 
+ export class PageNavigationTimeoutError extends Error {
+   readonly code = "EGO_NAVIGATION_TIMEOUT";
++  readonly error_code = "EGO_NAVIGATION_TIMEOUT";
+   readonly committed: boolean;
+   /**
+    * The Page did not answer at the deadline, so the harness sent
+@@ -509,10 +510,16 @@ export async function navigateInPage(
+     );
+     navigation = response?.result || response || {};
+     if (navigation.errorText) {
+-      throw new Error(`page.goto failed: ${navigation.errorText}`);
++      throw Object.assign(
++        new Error(`page.goto failed: ${navigation.errorText}`),
++        { error_code: "EGO_NAVIGATION_FAILED" },
++      );
+     }
+     if (navigation.isDownload === true) {
+-      throw new Error("page.goto failed: navigation started a download");
++      throw Object.assign(
++        new Error("page.goto failed: navigation started a download"),
++        { error_code: "EGO_NAVIGATION_FAILED" },
++      );
+     }
+ 
+     await waitForNavigationCommit(
+diff --git a/package/ego-browser/src/element-resolver.ts b/package/ego-browser/src/element-resolver.ts
+index 36d5c2c..7efdb92 100644
+--- a/package/ego-browser/src/element-resolver.ts
++++ b/package/ego-browser/src/element-resolver.ts
+@@ -28,10 +28,14 @@ let snapshotLocatorBatchSequence = 0;
+ 
+ export class ElementResolutionError extends Error {
+   kind: "transient" | "permanent";
++  error_code: string;
+   constructor(message: string, kind: "transient" | "permanent") {
+     super(message);
+     this.name = "ElementResolutionError";
+     this.kind = kind;
++    // fn-agent-browser: stable codes so agents can branch on timeout vs missing target.
++    this.error_code =
++      kind === "permanent" ? "EGO_ELEMENT_NOT_FOUND" : "EGO_ACTION_TIMEOUT";
+   }
+ }
+ 
+diff --git a/package/ego-browser/src/helpers.ts b/package/ego-browser/src/helpers.ts
+index 2aeea25..75efb26 100644
+--- a/package/ego-browser/src/helpers.ts
++++ b/package/ego-browser/src/helpers.ts
+@@ -241,7 +241,13 @@ async function resolveTaskSpace(
+   const existing = findMatchingTaskSpace(spaces, nameOrId);
+   if (!existing) {
+     if (typeof nameOrId === "number") {
+-      throw new Error(`task space not found: ${nameOrId}`);
++      throw buildEgoError(
++        {
++          error: `Task space ${nameOrId} was not found (it may have been closed or deleted). Call listTaskSpaces() to see the open spaces.`,
++          error_code: "EGO_TASK_SPACE_NOT_FOUND",
++        },
++        op,
++      );
+     }
+     return createTaskSpaceResolution(nameOrId, undefined, {
+       select: options.select,
+@@ -549,7 +555,13 @@ export async function completeTaskSpace(
+   const spaces = await listTaskSpaces();
+   const match = findMatchingTaskSpace(spaces, nameOrId);
+   if (!match) {
+-    throw new Error(`task space not found: ${nameOrId}`);
++    throw buildEgoError(
++      {
++        error: `Task space ${describeLocator(nameOrId)} was not found (it may have been closed or deleted). Call listTaskSpaces() to see the open spaces.`,
++        error_code: "EGO_TASK_SPACE_NOT_FOUND",
++      },
++      "completeTaskSpace",
++    );
+   }
+   if (options.keep) {
+     if (match.ownership === "user") {
+@@ -710,7 +722,26 @@ async function findTaskSpace(nameOrId, op: string) {
+   assertTaskSpaceLocator(op, nameOrId);
+   const spaces = await listTaskSpaces();
+   const match = findMatchingTaskSpace(spaces, nameOrId);
+-  if (!match) throw new Error(`task space not found: ${nameOrId}`);
++  if (!match) {
++    // fn-agent-browser: same stable code and guidance as useTaskSpace so agents
++    // can branch on EGO_TASK_SPACE_NOT_FOUND instead of parsing prose.
++    const openNames = spaces
++      .filter((space) => isAgentOwned(space.ownership) && space.name)
++      .map((space) => JSON.stringify(space.name));
++    const available =
++      openNames.length > 0
++        ? ` Open Agent task spaces: ${openNames.join(", ")}.`
++        : "";
++    throw buildEgoError(
++      {
++        error:
++          `Task space ${describeLocator(nameOrId)} was not found (it may have been closed or deleted).${available} ` +
++          `${op}() needs an existing space; call listTaskSpaces() to see the open spaces.`,
++        error_code: "EGO_TASK_SPACE_NOT_FOUND",
++      },
++      op,
++    );
++  }
+   return match;
+ }
+ 
+diff --git a/package/ego-browser/src/page-ledger.ts b/package/ego-browser/src/page-ledger.ts
+index 06d3ee1..051c5d7 100644
+--- a/package/ego-browser/src/page-ledger.ts
++++ b/package/ego-browser/src/page-ledger.ts
+@@ -248,7 +248,9 @@ export class PageLedgerStore {
+     if (ledger.usedLabels.includes(label)) {
+       throw new Error(`page ${label} was closed`);
+     }
+-    throw new Error(`page label not found: ${label}`);
++    throw Object.assign(new Error(`page label not found: ${label}`), {
++      error_code: "EGO_PAGE_LABEL_NOT_FOUND",
++    });
+   }
+ 
+   async addPage(
