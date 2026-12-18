@@ -23,6 +23,16 @@ function isInteractive(node) {
   return node.interactive === true || INTERACTIVE_ROLES.has(node.role);
 }
 
+export function isRefNode(node) {
+  return (
+    !node.ignored &&
+    node.role !== "root" &&
+    node.role !== "text" &&
+    node.role !== "container" &&
+    node.backendNodeId !== undefined
+  );
+}
+
 function renderLine(node, includeStableLocator) {
   if (node.role === "root") return "root";
   let line = node.role;
@@ -90,12 +100,7 @@ export function renderAxTree(nodes, options = {}) {
   let nextRefId = startRefId;
 
   function walk(node, depth) {
-    if (
-      node.role !== "root" &&
-      node.role !== "text" &&
-      node.role !== "container" &&
-      node.backendNodeId !== undefined
-    ) {
+    if (isRefNode(node)) {
       node.refId = nextRefId++;
       const ref = {
         refId: node.refId,

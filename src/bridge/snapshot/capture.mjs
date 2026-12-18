@@ -1,4 +1,4 @@
-import { INTERACTIVE_ROLES, renderAxTree } from "./tree.mjs";
+import { INTERACTIVE_ROLES, isRefNode, renderAxTree } from "./tree.mjs";
 
 const sessionCache = new Map();
 
@@ -6,7 +6,6 @@ const ROLE_MAP = new Map([
   ["RootWebArea", "root"],
   ["WebArea", "root"],
   ["StaticText", "text"],
-  ["InLineTextBox", null],
   ["InlineTextBox", null],
   ["Iframe", "iframe"],
   ["SvgRoot", "svg_root"],
@@ -20,6 +19,10 @@ const ROLE_MAP = new Map([
   ["article", "container"],
   ["region", "container"],
 ]);
+
+function snapshotError(message, code = "EGO_SNAPSHOT_FAILED") {
+  return Object.assign(new Error(message), { code });
+}
 
 async function ensureSession(cdp, targetId) {
   let sessionId = sessionCache.get(targetId);
@@ -36,37 +39,37 @@ function mapRole(axRole) {
   return axRole;
 }
 
-function axTreeToNodes(nodes, frameId) {
-  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
-  const rootAx = nodes.find((n) => n.parentId === undefined || n.parentId === null);
-  if (!rootAx) throw new Error("accessibility tree has no root");
-
-  function convert(node) {
-    const role = mapRole(node.role && node.role.value);
-    if (role === null) return [];
-    const children = [];
-    for (const childId of node.childIds || []) {
-      const child = byId.get(childId);
-      if (!child) continue;
-      children.push(...convert(child));
+function assignLocators(root) {
+  const roleNameCount = new Map();
+  const hrefCount = new Map();
+  const count = (node) => {
+    if (isRefNode(node)) {
+      if (node.role && node.name) {
+        const key = `${node.role}\u0000${node.name}`;
+        roleNameCount.set(key, (roleNameCount.get(key) || 0) + 1);
+      }
+      if (node.role === "link" && node.href) {
+        hrefCount.set(node.href, (hrefCount.get(node.href) || 0) + 1);
+      }
     }
-    const item = {
-      role: node.ignored ? "container" : role,
-      name: (node.name && node.name.value) || "",
-      backendNodeId: node.backendDOMNodeId,
-      ignored: Boolean(node.ignored),
-      interactive: INTERACTIVE_ROLES.has(role),
-      children,
-    };
-    return [item];
-  }
+    for (const child of node.children) count(child);
+  };
+  count(root);
 
-  const converted = convert(rootAx);
-  const root = converted[0];
-  if (!root) throw new Error("accessibility tree produced no nodes");
-  root.role = "root";
-  root.ignored = false;
-  return root;
+  const assign = (node) => {
+    if (isRefNode(node)) {
+      if (node.role === "link" && node.href && hrefCount.get(node.href) === 1) {
+        node.loc = `href:${node.href}`;
+      } else if (node.name) {
+        const key = `${node.role}\u0000${node.name}`;
+        if (roleNameCount.get(key) === 1) {
+          node.loc = `role:${node.role}[name=${JSON.stringify(node.name)}]`;
+        }
+      }
+    }
+    for (const child of node.children) assign(child);
+  };
+  assign(root);
 }
 
 async function filterToViewport(cdp, session, root) {
@@ -87,7 +90,6 @@ async function filterToViewport(cdp, session, root) {
   }
   if (!viewport || !(viewport.w > 0) || !(viewport.h > 0)) return root;
 
-  await cdp.send("DOM.getDocument", { depth: 0 }, session).catch(() => {});
   const boxCache = new Map();
   async function boxOf(backendNodeId) {
     if (boxCache.has(backendNodeId)) return boxCache.get(backendNodeId);
@@ -114,7 +116,7 @@ async function filterToViewport(cdp, session, root) {
 
   async function annotate(node, parentVisible) {
     let visible = parentVisible;
-    if (node.role !== "text" && node.backendNodeId !== undefined) {
+    if (node.role !== "text" && node.role !== "root" && node.backendNodeId !== undefined) {
       const box = await boxOf(node.backendNodeId);
       if (box) {
         visible =
@@ -142,34 +144,153 @@ async function filterToViewport(cdp, session, root) {
 
 export async function captureSnapshot({ cdp, targetId, options = {} }) {
   const scope = options.scope || "full_page";
-  if (scope === "subtree" || options.root !== undefined) {
-    const error = new Error("subtree scope not implemented");
-    error.code = "EGO_SNAPSHOT_FAILED";
-    throw error;
-  }
 
   let session;
   try {
     session = await ensureSession(cdp, targetId);
   } catch (error) {
-    const wrapped = new Error(`Target attach failed: ${error.message}`);
-    wrapped.code = "EGO_WEB_CONTENTS_UNAVAILABLE";
-    throw wrapped;
+    throw snapshotError(`Target attach failed: ${error.message}`, "EGO_WEB_CONTENTS_UNAVAILABLE");
   }
 
   await cdp.send("Accessibility.enable", {}, session).catch(() => {});
-  const { frameTree } = await cdp.send("Page.getFrameTree", {}, session);
-  const mainFrameId = frameTree.frame.id;
-  const { nodes } = await cdp.send("Accessibility.getFullAXTree", { frameId: mainFrameId }, session);
+  await cdp.send("DOM.enable", {}, session).catch(() => {});
+  await cdp.send("DOM.getDocument", { depth: 0 }, session).catch(() => {});
 
-  let root = axTreeToNodes(nodes, undefined);
-  if (scope === "only_within_viewport") {
-    root = await filterToViewport(cdp, session, root);
+  const { frameTree } = await cdp.send("Page.getFrameTree", {}, session);
+  const frames = new Map();
+  const walkFrames = (node, parentId) => {
+    const frame = node.frame;
+    frames.set(frame.id, { frameId: frame.id, parentFrameId: parentId, url: frame.url });
+    for (const child of node.childFrames || []) walkFrames(child, frame.id);
+  };
+  walkFrames(frameTree, undefined);
+  const mainFrameId = frameTree.frame.id;
+
+  const describeCache = new Map();
+  async function describe(backendNodeId) {
+    if (describeCache.has(backendNodeId)) return describeCache.get(backendNodeId);
+    let node = null;
+    try {
+      node = (await cdp.send("DOM.describeNode", { backendNodeId }, session)).node;
+    } catch {
+      node = null;
+    }
+    describeCache.set(backendNodeId, node);
+    return node;
   }
 
-  return renderAxTree([root], {
+  async function hrefOf(backendNodeId) {
+    const node = await describe(backendNodeId);
+    const attrs = node && node.attributes;
+    if (Array.isArray(attrs)) {
+      for (let i = 0; i + 1 < attrs.length; i += 2) {
+        if (attrs[i] === "href") return attrs[i + 1];
+      }
+    }
+    return undefined;
+  }
+
+  async function childFrameIdOf(backendNodeId) {
+    const node = await describe(backendNodeId);
+    if (node && node.frameId && frames.has(node.frameId)) return node.frameId;
+    return undefined;
+  }
+
+  async function buildFrame(frameId, frameIdForNodes, stack) {
+    if (stack.has(frameId)) return null;
+    stack.add(frameId);
+    try {
+      const { nodes } = await cdp.send("Accessibility.getFullAXTree", { frameId }, session);
+      const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+      const rootAx = nodes.find((n) => n.parentId === undefined || n.parentId === null);
+      if (!rootAx) return null;
+
+      const convert = async (node) => {
+        const role = mapRole(node.role && node.role.value);
+        if (role === null) return [];
+        const children = [];
+        for (const childId of node.childIds || []) {
+          const child = byId.get(childId);
+          if (!child) continue;
+          children.push(...(await convert(child)));
+        }
+        let childFrameRoot = null;
+        if (role === "iframe" && node.backendDOMNodeId !== undefined) {
+          const childFrameId = await childFrameIdOf(node.backendDOMNodeId);
+          if (childFrameId) {
+            childFrameRoot = await buildFrame(childFrameId, childFrameId, stack);
+          }
+        }
+        const item = {
+          role: node.ignored ? "container" : role,
+          name: (node.name && node.name.value) || "",
+          backendNodeId: node.backendDOMNodeId,
+          ignored: Boolean(node.ignored),
+          frameId: frameIdForNodes,
+          interactive: INTERACTIVE_ROLES.has(role),
+          children: childFrameRoot ? [childFrameRoot] : children,
+        };
+        if (!node.ignored && role === "link" && node.backendDOMNodeId !== undefined) {
+          item.href = await hrefOf(node.backendDOMNodeId);
+        }
+        return [item];
+      };
+
+      const converted = await convert(rootAx);
+      const root = converted[0];
+      if (!root) return null;
+      if (frameId === mainFrameId) {
+        root.role = "root";
+        root.ignored = false;
+        return root;
+      }
+      return { role: "root", name: "", ignored: false, children: root.children };
+    } finally {
+      stack.delete(frameId);
+    }
+  }
+
+  const root = await buildFrame(mainFrameId, undefined, new Set());
+  if (!root) throw snapshotError("accessibility tree produced no nodes");
+
+  if (options.includeStableLocator !== false) assignLocators(root);
+
+  const renderOptions = {
     interactiveOnly: Boolean(options.interactiveOnly),
     includeStableLocator: options.includeStableLocator !== false,
     maxResultLength: Number(options.maxResultLength) || 0,
-  });
+  };
+
+  if (scope === "subtree") {
+    const rootId = options.root;
+    if (typeof rootId !== "number") {
+      throw snapshotError("subtree scope requires a numeric root");
+    }
+    const matches = [];
+    const find = (node) => {
+      if (node.backendNodeId === rootId) matches.push(node);
+      for (const child of node.children) find(child);
+    };
+    find(root);
+    if (options.frameId !== undefined) {
+      const inFrame = matches.filter((n) => n.frameId === options.frameId);
+      if (inFrame.length === 1) {
+        return renderAxTree([inFrame[0]], renderOptions);
+      }
+      if (inFrame.length > 1) throw snapshotError(`subtree root ${rootId} is ambiguous in frame ${options.frameId}`);
+      throw snapshotError(`subtree root ${rootId} was not found`);
+    }
+    if (matches.length > 1) throw snapshotError(`subtree root ${rootId} is ambiguous across frames`);
+    if (matches.length === 0) throw snapshotError(`subtree root ${rootId} was not found`);
+    if (matches[0].frameId !== undefined) {
+      throw snapshotError(`subtree root ${rootId} is ambiguous across frames`);
+    }
+    return renderAxTree([matches[0]], renderOptions);
+  }
+
+  let tree = root;
+  if (scope === "only_within_viewport") {
+    tree = await filterToViewport(cdp, session, root);
+  }
+  return renderAxTree([tree], renderOptions);
 }
