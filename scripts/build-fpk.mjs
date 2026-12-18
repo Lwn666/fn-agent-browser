@@ -3,7 +3,7 @@
 // Staging layout mirrors the installed app directory:
 //   app/{bin,cmd? no,ui,www,src,vendor}
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +21,33 @@ function copyDir(src, dst, { hardlink = false } = {}) {
   } else {
     cpSync(src, dst, { recursive: true });
   }
+}
+
+// Keep the package small: only the UI locales fnOS users need, and drop
+// components a headless automation browser never uses.
+const KEEP_LOCALES = new Set(["zh-CN.pak", "zh-TW.pak", "en-US.pak", "en-GB.pak"]);
+const DROP_DIRS = ["WidevineCdm", "hyphen-data", "MEIPreload"];
+
+function trimChromium(dir) {
+  const locales = path.join(dir, "locales");
+  if (existsSync(locales)) {
+    for (const name of readdirSync(locales)) {
+      if (!KEEP_LOCALES.has(name)) rmSync(path.join(locales, name), { force: true });
+    }
+  }
+  for (const name of DROP_DIRS) {
+    rmSync(path.join(dir, name), { recursive: true, force: true });
+  }
+}
+
+function dirSize(dir) {
+  let total = 0;
+  for (const name of readdirSync(dir)) {
+    const p = path.join(dir, name);
+    const st = statSync(p);
+    total += st.isDirectory() ? dirSize(p) : st.size;
+  }
+  return total;
 }
 
 function main() {
@@ -52,6 +79,7 @@ function main() {
     throw new Error("vendor/chromium/chrome missing; run npm run fetch-chromium first");
   }
   copyDir(path.join(root, "vendor/chromium"), path.join(app, "vendor/chromium"), { hardlink: true });
+  trimChromium(path.join(app, "vendor/chromium"));
 
   run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin")]);
   run("chmod", ["+x", path.join(app, "bin/fn-agent-browser"), path.join(app, "src/fpk/peercred-proxy.py")]);
@@ -61,7 +89,8 @@ function main() {
   const out = path.join(root, "fn-agent-browser.fpk");
   const target = path.join(dist, `fn-agent-browser-${version}.fpk`);
   renameSync(out, target);
-  console.log(`built ${target}`);
+  const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+  console.log(`built ${target} (${mb(statSync(target).size)}; app payload ${mb(dirSize(app))})`);
 }
 
 main();

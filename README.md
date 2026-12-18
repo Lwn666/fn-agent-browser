@@ -1,0 +1,81 @@
+# Agent 浏览器（fn-agent-browser）
+
+给跑在飞牛 NAS 上、或能连到 NAS 的 AI Agent 用的真实浏览器：带持久登录态、能访问只有 NAS 够得着的内网页面；你可以在飞牛 App 里看到 Agent 正在做什么，需要登录/验证码时随时接管。
+
+## 安装
+
+1. 飞牛应用中心 → 手动安装 → 选择 `dist/fn-agent-browser-<版本>.fpk`（未签名本地包；上架版需开发者证书签名）。
+2. 安装会自动带上依赖 `nodejs_v22`。首次安装约 345MB 磁盘、158MB 包体（内含 Chrome for Testing 159，不联网下载）。
+3. 安装后在应用中心启动「Agent 浏览器」，桌面/手机打开即可。
+
+> 仅管理员可见。升级会保留已授权的 uid 与远程令牌（`state.json`），但进行中的任务空间会随重启清空。
+
+## 首次设置
+
+1. 打开应用 → 底部「授权」面板。
+2. **本机 Agent**：勾选要允许运行命令行的系统用户（例如 ClaudeCode），保存。应用自身用户和 root 始终允许。
+3. **远程 Agent**：在「远程 Agent 令牌」输入名称 → 创建令牌，复制只显示一次的 `fnab_...` 令牌和连接命令。可随时吊销。
+4. 安全开关：「允许浏览器访问本机回环地址」默认关闭；只在需要访问 NAS 本机服务时临时打开。
+
+## 怎么接入 Agent
+
+### 本机（NAS 上的任意已授权系统用户）
+
+```bash
+fn-agent-browser nodejs <<'JS'
+const task = await createTaskSpace("查一下价格");
+const page = task.page("p1");
+await page.goto("https://example.com/");
+console.log(await page.snapshot());
+JS
+```
+
+- 命令在 `/usr/local/bin/fn-agent-browser`（由应用自动链接）。
+- 脚本 API 与 ego-lite 的 ego-browser 一致：`createTaskSpace/useTaskSpace`、`page.goto/click/fill/snapshot`、弹窗、对话框、iframe 等。运行 `fn-agent-browser skill` 查看 fnOS 使用指南，`fn-agent-browser skill --sdk` 查看完整 SDK 参考。
+- 一个脚本一轮；跨轮状态靠空间名（`useTaskSpace("名字")`）保持。
+
+### 远程（另一台机器）
+
+```bash
+fn-agent-browser nodejs --remote <NAS地址>:18770 --token fnab_xxxxxxxx <<'JS'
+console.log(await listTaskSpaces());
+JS
+```
+
+- 也可用环境变量 `FNAB_REMOTE=host:port`、`FNAB_TOKEN=...`。
+- 18770 为明文 TCP，请只在局域网 / Tailscale / WireGuard 内暴露，或走 SSH 隧道。
+- 每个令牌/系统用户只能看到自己的任务空间。
+
+### 让 Agent 自己知道怎么用
+
+把 `fn-agent-browser skill` 的输出（或 `skill/SKILL.md`）放进 Agent 的系统提示/技能目录即可。
+
+## 手机端操作
+
+- 顶部：选择空间、查看状态（Agent 控制中 / 你已接管）、点「接管」或「交还」。
+- 触屏模式：单指拖动滚动（带惯性）、轻点点击、双指捏合 1×–4× 缩放、放大后单指拖动画布。
+- 「鼠标」触摸板模式：小箭头指针，滑动相对移动，轻点点击，双指滑动滚动页面。
+- 「键盘」：点页面输入框会自动弹出手机键盘并转发中文输入法；也可手动点「键盘」开关。输入法回车/退格/方向键均转发；组合输入有预览条。
+- 「选字」：在页面上拖动框选文字，弹出复制面板。
+- 「后退」「回顶」「全屏」：全屏失败时进入沉浸模式，右上角退出。
+- 观察模式下只能看；点「接管」后才能操作，此时 Agent 的调用会被暂停，交还后继续。
+
+## 打包
+
+```bash
+npm test                 # 65 项单元/集成测试
+npm run fetch-chromium   # 首次：下载 Chrome for Testing 159 到 vendor/chromium
+npm run build-sdk        # 首次：按锁定提交构建 ego-lite SDK 到 vendor/ego-sdk
+npm run build-fpk        # 生成 dist/fn-agent-browser-<version>.fpk（未签名）
+```
+
+上架签名（官方流程）：生成 CSR → 开发者中心申请并下载证书 → `fnpack cert import -key developer.key -crt developer.crt` → 用 `fnpack build -d .build/fpk` 签名打包 → 开发者中心上传、填写截图/说明、提交审核、发布上线。私钥只留本地。
+
+## 常见问题
+
+- **打开是空白/等待 Agent 任务**：还没有 Agent 创建空间，让 Agent 先 `createTaskSpace`。
+- **命令行提示 uid 未授权**：在应用「授权」面板勾选该用户或填写 uid。
+- **远程连不上**：确认端口 18770 可达、令牌未吊销；令牌只在创建时显示一次，丢了就吊销重建。
+- **页面打不开内网地址**：默认屏蔽 127.0.0.1/localhost/169.254.169.254；需要时在面板临时允许回环。
+- **手机键盘不弹**：先点「接管」，再点页面里的输入框（只有远端焦点在输入框时才弹）；或手动点「键盘」。
+- **为什么包这么大**：内嵌完整 Chrome for Testing（约 300MB 二进制），避免安装时联网下载和版本漂移。
