@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { makeHome, runCli, stopBridge, SDK_PATH } from "./helpers.mjs";
+
+test("thin CLI talks to the bridge and runs SDK scripts", async (t) => {
+  const home = await makeHome();
+  const env = { FNAB_HOME: home };
+  t.after(() => stopBridge(home));
+
+  await t.test("runs a script and exits 0", async () => {
+    const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+      input: 'console.log("hello from bridge")',
+      env,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /hello from bridge/);
+  });
+
+  await t.test("a throwing script exits 1 with the error text", async () => {
+    const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+      input: 'throw new Error("boom")',
+      env,
+    });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout + r.stderr, /boom/);
+  });
+
+  await t.test("reuses the running bridge for the next call", async () => {
+    const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+      input: 'console.log("second")',
+      env,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /second/);
+  });
+
+  await t.test("skill prints the usage guide", async () => {
+    const r = await runCli(["skill", "--sdk-path", SDK_PATH], { env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\[ego-browser:skill\] end of guide/);
+  });
+
+  await t.test("an unknown subcommand exits 2", async () => {
+    const r = await runCli(["bogus"], { env });
+    assert.equal(r.status, 2);
+  });
+});
