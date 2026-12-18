@@ -1,4 +1,10 @@
 export const BLOCKED_URL_PATTERNS = [
+  "file://*",
+  "chrome://*",
+  "chrome-untrusted://*",
+  "chrome-extension://*",
+  "devtools://*",
+  "view-source:*",
   "http://127.*",
   "https://127.*",
   "http://localhost:*",
@@ -11,14 +17,31 @@ export const BLOCKED_URL_PATTERNS = [
   "ws://localhost:*",
 ];
 
-export function isBlockedUrl(rawUrl) {
+const ALLOWED_SCHEMES = new Set(["http:", "https:", "ws:", "wss:", "about:", "data:", "blob:"]);
+
+export function isBlockedScheme(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl) return false;
-  let host;
+  let parsed;
   try {
-    host = new URL(rawUrl).hostname.toLowerCase();
+    parsed = new URL(rawUrl);
   } catch {
     return false;
   }
+  if (!ALLOWED_SCHEMES.has(parsed.protocol)) return true;
+  if (parsed.protocol === "about:" && parsed.pathname !== "blank" && parsed.pathname !== "srcdoc") return true;
+  return false;
+}
+
+export function isBlockedUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (isBlockedScheme(rawUrl)) return true;
+  const host = parsed.hostname.toLowerCase();
   const bare = host.replace(/^\[|\]$/g, "");
   if (bare === "localhost" || bare.endsWith(".localhost")) return true;
   if (bare === "::1" || bare === "0:0:0:0:0:0:0:1") return true;

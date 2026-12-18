@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const PROFILES = [{ id: "default", name: "Default", isDefault: true }];
 
@@ -33,8 +33,9 @@ export function createState({ stateFile }) {
   function persist() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, allowLoopback }));
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, allowLoopback }), { mode: 0o600 });
     renameSync(tmp, stateFile);
+    try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
 
   return {

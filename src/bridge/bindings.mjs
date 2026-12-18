@@ -1,5 +1,5 @@
 import { createSpace } from "./state.mjs";
-import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedUrl } from "./netpolicy.mjs";
+import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl } from "./netpolicy.mjs";
 import { captureSnapshot } from "./snapshot/capture.mjs";
 
 const GATED_METHODS = new Set([
@@ -305,14 +305,16 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       return { ok: true, value: null };
     }
     const params = msg.params || {};
-    if (!loopbackAllowed()) {
+    {
       const path = msg.method === "Page.navigate" ? params.url : msg.method === "Target.createTarget" ? params.url : undefined;
-      if (isBlockedUrl(path)) {
+      if (path && (isBlockedScheme(path) || (!loopbackAllowed() && isBlockedUrl(path)))) {
         const send = (ctx && ctx.sendToHost) || sendToHost;
         if (send) {
           send({
             type: "cdpSendError",
-            message: `navigation to loopback/metadata address blocked by policy: ${path}`,
+            message: isBlockedScheme(path)
+              ? `navigation to blocked scheme blocked by policy: ${path}`
+              : `navigation to loopback/metadata address blocked by policy: ${path}`,
             code: "EGO_OPERATION_FAILED",
           });
         }

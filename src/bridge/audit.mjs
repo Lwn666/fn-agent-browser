@@ -1,7 +1,19 @@
-import { appendFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, renameSync, statSync } from "node:fs";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const KEEP = 300;
+
+function localIso(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const offset = -date.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "-";
+  const abs = Math.abs(offset);
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, "0")}` +
+    `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+  );
+}
 
 export function createAuditLog({ file, maxBytes = MAX_BYTES, keep = KEEP }) {
   const recent = [];
@@ -18,7 +30,7 @@ export function createAuditLog({ file, maxBytes = MAX_BYTES, keep = KEEP }) {
 
   function write(entry) {
     const record = {
-      at: new Date().toISOString(),
+      at: localIso(),
       ...entry,
     };
     recent.push(record);
@@ -27,6 +39,7 @@ export function createAuditLog({ file, maxBytes = MAX_BYTES, keep = KEEP }) {
     try {
       rotate();
       appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+      try { chmodSync(file, 0o600); } catch { /* ignore */ }
     } catch {
       // auditing must never break a call
     }

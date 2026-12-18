@@ -92,6 +92,18 @@
   #sheetBody .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   #sheetBody .about-kv { font-size: 13px; line-height: 1.9; color: #cbd5e1; }
   #sheetBody .about-kv span { color: #64748b; display: inline-block; min-width: 92px; }
+  .sheet-close { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 50%; padding: 0; font-size: 20px; line-height: 1; background: #1e293b; border: 1px solid #334155; color: #cbd5e1; }
+  #sheetBox { position: relative; }
+  #agentsBar { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px; background: #121922; border-bottom: 1px solid #253041; scrollbar-width: none; }
+  #agentsBar::-webkit-scrollbar { display: none; }
+  #agentsBar:empty { display: none; }
+  .agent-chip { flex: none; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #334155; background: #1a2330; color: #b6c4d8; white-space: nowrap; }
+  .agent-chip.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .agent-chip .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #60a5fa; margin-right: 5px; vertical-align: 1px; }
+  .agent-chip.user .dot { background: #4ade80; }
+  #helpSheet { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
+  #helpSheet.open { display: flex; }
+  #helpBox { position: relative; background: #161d27; border: 1px solid #334155; border-radius: 12px; width: min(480px, 100%); max-height: 84vh; overflow: auto; padding: 14px; }
   #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: rgba(30, 41, 59, .96); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; }
   #panel { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
   #panel.open { display: flex; }
@@ -116,6 +128,7 @@
       <button class="primary" id="controlBtn" disabled>接管</button>
     </div>
   </header>
+  <div id="agentsBar"></div>
   <div id="takeoverBar"><span class="txt">你已接管：Agent 的调用已暂停</span><button id="barBackBtn">交还</button></div>
   <div id="tabs"></div>
   <main id="stage">
@@ -181,15 +194,21 @@
 </div>
 <div id="sheet">
   <div id="sheetBox">
+    <button class="sheet-close" id="sheetClose" aria-label="关闭">×</button>
     <div id="sheetTabs">
       <button data-tab="auth" class="active">本机授权</button>
       <button data-tab="tokens">远程令牌</button>
       <button data-tab="security">安全</button>
       <button data-tab="audit">操作日志</button>
-      <button data-tab="help">帮助</button>
       <button data-tab="about">关于</button>
     </div>
     <div id="sheetBody"></div>
+  </div>
+</div>
+<div id="helpSheet">
+  <div id="helpBox">
+    <button class="sheet-close" id="helpClose" aria-label="关闭">×</button>
+    <div id="helpBody"></div>
   </div>
 </div>
 <div id="toast"></div>
@@ -213,6 +232,14 @@
   var imeFocused = false;
   var toastTimer = 0;
 
+  function fmtTime(iso, withDate) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(11, 19);
+    function p(n) { return String(n).padStart(2, "0"); }
+    var clock = p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+    return withDate ? (p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + clock) : clock;
+  }
   function toast(text) {
     var t = $("toast");
     t.textContent = text;
@@ -316,6 +343,29 @@
     });
   }
 
+  function renderAgentsBar() {
+    var bar = $("agentsBar");
+    bar.innerHTML = "";
+    (state.spaces || []).forEach(function (s) {
+      var b = document.createElement("button");
+      b.className = "agent-chip" + (s.id === selectedId ? " active" : "") + (s.control === "user" ? " user" : "");
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      b.appendChild(dot);
+      b.appendChild(document.createTextNode((s.callerName || "Agent") + " · " + s.name + (s.control === "user" ? "（你已接管）" : "")));
+      b.addEventListener("click", function () {
+        selectedId = s.id;
+        resetView();
+        lastJpeg = "";
+        frameSeq = -1;
+        stopFramePoll();
+        renderHeader();
+        renderTabs();
+        scheduleFrame(0);
+      });
+      bar.appendChild(b);
+    });
+  }
   function renderHeader() {
     var sel = $("spaceSelect");
     sel.innerHTML = "";
@@ -326,6 +376,7 @@
       opt.textContent = s.name + (s.control === "user" ? " · 你已接管" : " · " + who + " 控制中");
       sel.appendChild(opt);
     });
+    renderAgentsBar();
     if (selectedId !== null) sel.value = String(selectedId);
     sel.disabled = state.spaces.length === 0;
     var space = selectedSpace();
@@ -966,7 +1017,7 @@
   }
   $("guideCopy").addEventListener("click", function () { copyText($("guideCmd").textContent, "接入命令已复制", this); });
   $("guideSettings").addEventListener("click", function () { openSheet("auth"); });
-  $("guideHelp").addEventListener("click", function () { openSheet("help"); });
+  $("guideHelp").addEventListener("click", openHelp);
 
   // ---- more panel ----
   function openMore() { $("morePanel").classList.add("open"); $("sheetMask").classList.add("open"); }
@@ -976,7 +1027,7 @@
   $("sheetMask").addEventListener("click", function () { closeMore(); closeSheet(); });
   $("navFwdBtn").addEventListener("click", function () { navAction("forward"); });
   $("navReloadBtn").addEventListener("click", function () { navAction("reload"); closeMore(); });
-  $("helpBtn").addEventListener("click", function () { closeMore(); openSheet("help"); });
+  $("helpBtn").addEventListener("click", function () { openHelp(); });
   $("authBtn").addEventListener("click", function () { closeMore(); openSheet("auth"); });
   $("barBackBtn").addEventListener("click", function () { $("controlBtn").click(); });
   function navAction(action) {
@@ -1005,6 +1056,31 @@
     $("sheet").classList.remove("open");
     if (!$("morePanel").classList.contains("open")) $("sheetMask").classList.remove("open");
   }
+  function openHelp() {
+    closeMore();
+    $("helpSheet").classList.add("open");
+    var box = $("helpBody");
+    box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、打包、常见问题）见应用 README。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 远程令牌」创建后得到的令牌替换）。</p>" +
+      '<pre id="helpCmd">加载中…</pre>' +
+      '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
+      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：在「远程令牌」创建令牌，创建后点「复制接入命令（含令牌）」一次复制即可。</p>";
+    loadHelp().then(function () {
+      var el = $("helpCmd");
+      if (el) el.textContent = $("guideCmd").textContent || "fn-agent-browser nodejs";
+    });
+    $("helpToTokens").addEventListener("click", function () { closeHelp(); openSheet("tokens"); });
+    $("copyHelpCmd").addEventListener("click", function () { copyText($("helpCmd").textContent, "接入命令已复制", this); });
+    $("copySkill").addEventListener("click", function () {
+      var btn = this;
+      if (helpInfo && helpInfo.skill) copyText(helpInfo.skill, "技能说明已复制", btn);
+      else loadHelp().then(function (d) { if (d && d.skill) copyText(d.skill, "技能说明已复制", btn); else toast("技能说明读取失败"); });
+    });
+  }
+  function closeHelp() { $("helpSheet").classList.remove("open"); }
+  $("helpClose").addEventListener("click", closeHelp);
+  $("helpSheet").addEventListener("click", function (e) { if (e.target === $("helpSheet")) closeHelp(); });
+  $("sheetClose").addEventListener("click", closeSheet);
+  $("sheet").addEventListener("click", function (e) { if (e.target === $("sheet")) closeSheet(); });
   Array.prototype.forEach.call(document.querySelectorAll("#sheetTabs button"), function (b) {
     b.addEventListener("click", function () {
       sheetTab = b.getAttribute("data-tab");
@@ -1033,12 +1109,13 @@
     if (sheetTab === "tokens") {
       var list = (state.tokens || []).map(function (t) {
         return '<div class="user-row"><span>' + escHtml(t.name) + '</span><span class="uid">' +
-          (t.lastUsedAt ? "最近 " + escHtml(t.lastUsedAt.slice(0, 16).replace("T", " ")) : "未使用") +
+          (t.lastUsedAt ? "最近 " + escHtml(fmtTime(t.lastUsedAt, true)) : "未使用") +
           '</span><button class="ghost" data-revoke="' + escHtml(t.id) + '" style="padding:2px 8px;font-size:12px">吊销</button></div>';
       }).join("");
       var port = state.remotePort || 18770;
       var host = (location.host || "NAS").split(":")[0];
       box.innerHTML = "<h2>远程 Agent 令牌</h2><p>远程机器用令牌通过端口 " + port + " 驱动浏览器。令牌只在创建时显示一次，服务端只存哈希。</p>" +
+        '<p style="color:#fbbf24">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份访问 NAS 上有权限的文件与网络），请只发给可信的 Agent，不用时及时吊销。</p>' +
         (list || '<p style="color:#64748b">还没有令牌</p>') +
         '<div class="btn-row"><input class="field" id="tokenName" placeholder="令牌名称，如 laptop-agent" style="flex:1"><button class="primary" id="tokenCreate">创建</button></div>' +
         '<div id="tokenNew"></div>' +
@@ -1054,7 +1131,7 @@
       box.innerHTML = "<h2>安全</h2>" +
         '<label class="user-row"><input type="checkbox" id="allowLoopback"' + (state.allowLoopback ? " checked" : "") + "><span>允许浏览器访问本机回环地址（127.0.0.1 等）</span></label>" +
         "<p>默认关闭，避免 Agent 访问 NAS 上的本机服务。需要时临时打开，用完关掉。</p>" +
-        "<p>浏览器默认拒绝下载；回环、链路本地元数据地址默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
+        "<p>浏览器默认拒绝下载；回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
         '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div>';
       $("allowLoopback").addEventListener("change", toggleLoopback);
       $("openAudit").addEventListener("click", function () { openSheet("audit"); });
@@ -1062,30 +1139,16 @@
     }
     if (sheetTab === "audit") {
       var entries = state.auditTail || state.audit || [];
-      var lines = entries.slice(-60).reverse().map(function (e) {
-        var who = e.caller ? (e.caller.tokenId ? "token:" + e.caller.tokenId : e.caller.uid != null ? "uid:" + e.caller.uid : "dev") : "";
-        return (e.at || "").slice(11, 19) + "  " + (e.event || "") + " " + (e.method || "") + (e.name ? " [" + e.name + "]" : "") + (who ? "  " + who : "");
+      var lines = entries.slice(-80).reverse().map(function (e) {
+        var who = e.callerName || "";
+        var what = e.event || "";
+        if (e.method) what += " " + e.method;
+        if (e.spaceName) what += " [" + e.spaceName + "]";
+        else if (e.name) what += " [" + e.name + "]";
+        if (e.ok === false && e.code) what += " → " + e.code;
+        return fmtTime(e.at, true) + "  " + (who || "—") + "  " + what;
       }).join("\n");
       box.innerHTML = "<h2>操作日志</h2><p>最近的接入、空间与接管操作。</p><pre>" + escHtml(lines || "（暂无）") + "</pre>";
-      return;
-    }
-    if (sheetTab === "help") {
-      box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、打包、常见问题）在应用的 README 中；下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「远程令牌」页创建后得到的令牌替换）。</p>" +
-        '<pre id="helpCmd">加载中…</pre>' +
-        '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
-        "<p>本机接入：管理员在「本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：在「远程令牌」创建令牌，创建后点「复制接入命令（含令牌）」一次复制即可。</p>";
-      $("helpToTokens").addEventListener("click", function () { openSheet("tokens"); });
-      loadHelp().then(function (data) {
-        var cmd = $("guideCmd") ? $("guideCmd").textContent : "";
-        var el = $("helpCmd");
-        if (el) el.textContent = cmd || "fn-agent-browser nodejs";
-      });
-      $("copyHelpCmd").addEventListener("click", function () { copyText($("helpCmd").textContent, "接入命令已复制", this); });
-      $("copySkill").addEventListener("click", function () {
-        var btn = this;
-        if (helpInfo && helpInfo.skill) copyText(helpInfo.skill, "技能说明已复制", btn);
-        else loadHelp().then(function (d) { if (d && d.skill) copyText(d.skill, "技能说明已复制", btn); else toast("技能说明读取失败"); });
-      });
       return;
     }
     if (sheetTab === "about") {

@@ -30,11 +30,21 @@ function loadSdk(requested) {
   return sdkCache.get(sdkPath);
 }
 
-async function runRound({ id, sdkPath, script }) {
+if (process.env.FNAB_SHOTS_DIR) {
+  globalThis.EGO_BROWSER_OUTPUT_DIR = process.env.FNAB_SHOTS_DIR;
+}
+
+const OUT_CHUNK = 64 * 1024;
+
+async function runRound({ id, sdkPath, script, caller }) {
   setSpaceId(null);
+  globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = !!(caller && caller.kind === "remote");
   const writer = (stream) => ({
     write(chunk) {
-      writeJsonLine(process.stdout, { type: "out", id, stream, chunk: String(chunk) });
+      const text = String(chunk);
+      for (let i = 0; i < text.length; i += OUT_CHUNK) {
+        writeJsonLine(process.stdout, { type: "out", id, stream, chunk: text.slice(i, i + OUT_CHUNK) });
+      }
     },
   });
   const stdout = writer("stdout");
@@ -42,7 +52,8 @@ async function runRound({ id, sdkPath, script }) {
   let code = 0;
   try {
     const mod = await loadSdk(sdkPath);
-    await mod.runMain({ argv: [], stdinText: script, stdout, stderr });
+    const result = await mod.runMain({ argv: [], stdinText: script, stdout, stderr });
+    if (typeof result === "number" && result !== 0) code = result;
   } catch (error) {
     code = 1;
     writeJsonLine(process.stdout, {
@@ -53,6 +64,7 @@ async function runRound({ id, sdkPath, script }) {
     });
   } finally {
     setSpaceId(null);
+    globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = false;
   }
   writeJsonLine(process.stdout, { type: "done", id, code });
 }

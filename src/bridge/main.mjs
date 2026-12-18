@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,23 @@ async function readVersion() {
   return "";
 }
 
+async function cleanupShots(dir, maxAgeMs = 24 * 3600 * 1000) {
+  try {
+    const now = Date.now();
+    for (const name of await readdir(dir)) {
+      const p = path.join(dir, name);
+      try {
+        const st = await stat(p);
+        if (st.isFile() && now - st.mtimeMs > maxAgeMs) await unlink(p);
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function main() {
   await mkdir(fnbHome(), { recursive: true, mode: 0o700 });
   await chmod(fnbHome(), 0o700).catch(() => {});
@@ -50,9 +67,15 @@ async function main() {
     process.exit(0);
   }
 
-  if (!process.env.EGO_BROWSER_STATE_DIR) {
-    process.env.EGO_BROWSER_STATE_DIR = path.join(fnbHome(), "ego-state");
-  }
+  const egoStateBase = process.env.EGO_BROWSER_STATE_DIR || path.join(fnbHome(), "ego-state");
+  process.env.EGO_BROWSER_STATE_DIR = egoStateBase;
+  const shotsDir = process.env.FNAB_SHOTS_DIR || path.join(fnbHome(), "shots");
+  process.env.FNAB_SHOTS_DIR = shotsDir;
+  await mkdir(shotsDir, { recursive: true }).catch(() => {});
+  await cleanupShots(shotsDir);
+  const shotsTimer = setInterval(() => cleanupShots(shotsDir), 3600 * 1000);
+  shotsTimer.unref?.();
+  await cleanupShots("/tmp", 24 * 3600 * 1000).catch(() => {});
   const chrome = await launchChromium({
     binaryPath: chromiumBinary,
     userDataDir: chromeProfileDir(),
@@ -85,6 +108,9 @@ async function main() {
       authorizePeer,
       remote: { verifyToken: (token) => state.verifyToken(token) },
       audit,
+      stateDirForCaller: (key) => ({
+        EGO_BROWSER_STATE_DIR: path.join(egoStateBase, key.replace(/[^a-zA-Z0-9._-]/g, "_")),
+      }),
     });
     await bridge.listen();
     if (remotePort) {

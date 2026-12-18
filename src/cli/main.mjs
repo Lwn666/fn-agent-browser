@@ -15,9 +15,11 @@ const USAGE = `fn-agent-browser — drive a headless browser on fnOS from an age
 
 Usage:
   fn-agent-browser nodejs [--sdk-path <bundle>]   run the script on stdin
+  fn-agent-browser nodejs -e "<script>" | <file>  run inline code or a file
   fn-agent-browser nodejs --remote host:port --token <token>
   fn-agent-browser skill [--sdk] [--sdk-path <bundle>]
                                                   print the fnOS usage guide (--sdk: full API)
+  fn-agent-browser --version                      print the CLI version
   fn-agent-browser help                           show this text
 
 Remote agents need a token created on the app page (授权 → 远程 Agent 令牌).
@@ -116,21 +118,51 @@ async function connectRemote(addr, token) {
   });
 }
 
+async function readVersion() {
+  for (const file of [path.join(root, "version.txt"), path.join(root, "fpk/manifest")]) {
+    try {
+      const text = await readFile(file, "utf8");
+      const m = text.match(/^version\s*=\s*(\S+)/m) || text.match(/^v?(\d+\.\d+\.\d+\S*)$/m);
+      if (m) return m[1];
+    } catch {
+      // next
+    }
+  }
+  return "unknown";
+}
+
 async function runNodejs(args) {
   let remote = process.env.FNAB_REMOTE || "";
   let token = process.env.FNAB_TOKEN || "";
+  let evalCode = null;
+  let scriptFile = null;
   const rest = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--remote" && i + 1 < args.length) remote = args[++i];
     else if (args[i] === "--token" && i + 1 < args.length) token = args[++i];
-    else rest.push(args[i]);
+    else if ((args[i] === "-e" || args[i] === "--eval") && i + 1 < args.length) evalCode = args[++i];
+    else if (args[i] === "--sdk-path" && i + 1 < args.length) rest.push(args[i], args[++i]);
+    else if (args[i].startsWith("-")) { process.stderr.write(USAGE); return 2; }
+    else if (scriptFile === null) scriptFile = args[i];
+    else { process.stderr.write(USAGE); return 2; }
   }
   const parsed = parseSdkPathArgs(rest);
   if (parsed.error) {
     process.stderr.write(USAGE);
     return 2;
   }
-  const script = await readStdin();
+  let script;
+  if (evalCode !== null) script = evalCode;
+  else if (scriptFile !== null) {
+    try { script = await readFile(path.resolve(scriptFile), "utf8"); }
+    catch (error) { process.stderr.write(`cannot read script file: ${error.message}\n`); return 2; }
+  } else {
+    script = await readStdin();
+  }
+  if (!script.trim()) {
+    process.stderr.write("no script given (use stdin, -e \"<code>\" or a script file)\n");
+    return 2;
+  }
   // In remote mode an explicit --sdk-path refers to a file on THIS machine,
   // so without one we send null and let the host use its bundled SDK.
   const sdkPath = parsed.sdkPath || (remote ? null : defaultSdkPath);
@@ -160,19 +192,29 @@ async function runNodejs(args) {
     }
   }
   return await new Promise((resolve) => {
-    createJsonLineReader(socket, (msg) => {
-      if (msg.type === "out") {
-        (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
-      } else if (msg.type === "done") {
-        socket.end();
-        resolve(msg.code);
-      } else if (msg.type === "fatal") {
-        process.stderr.write(`${msg.message}\n`);
-        socket.end();
-        resolve(1);
-      }
-    });
-    socket.on("close", () => resolve(1));
+    let invalid = false;
+    createJsonLineReader(
+      socket,
+      (msg) => {
+        if (msg.type === "out") {
+          (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
+        } else if (msg.type === "done") {
+          socket.end();
+          resolve(invalid ? 1 : msg.code);
+        } else if (msg.type === "fatal") {
+          process.stderr.write(`${msg.message}\n`);
+          socket.end();
+          resolve(1);
+        }
+      },
+      (info) => {
+        if (info && info.overflow) {
+          invalid = true;
+          process.stderr.write(`protocol error: ${info.message}\n`);
+        }
+      },
+    );
+    socket.on("close", () => resolve(invalid ? 1 : 1));
     writeJsonLine(socket, { type: "run", sdkPath, script });
   });
 }
@@ -213,6 +255,10 @@ async function runSkill(args) {
 
 export async function main(argv) {
   const [cmd, ...rest] = argv;
+  if (cmd === "--version" || cmd === "-v") {
+    process.stdout.write(`${await readVersion()}\n`);
+    return 0;
+  }
   if (!cmd || cmd === "help" || cmd === "-h" || cmd === "--help") {
     process.stdout.write(USAGE);
     return 0;

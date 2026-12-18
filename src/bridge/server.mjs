@@ -3,143 +3,188 @@ import { chmod, rm } from "node:fs/promises";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 import { createHostLink } from "./host-link.mjs";
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, remote, audit }) {
+function callerKey(caller) {
+  if (caller.tokenId) return `token:${caller.tokenId}`;
+  if (Number.isInteger(caller.uid)) return `uid:${caller.uid}`;
+  return "dev";
+}
+
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, remote, audit, stateDirForCaller }) {
   let server = null;
-  let conn = null;
-  let currentCaller = null;
   let roundSeq = 0;
-  let runChain = Promise.resolve();
-  const pendingRounds = new Map();
+  const entries = new Map();
+  let remoteServer = null;
+  let remotePort = null;
+  const roundTimeoutMs = Number(process.env.FNAB_ROUND_TIMEOUT_MS) || 0;
 
-  function currentSend(obj) {
-    if (conn && !conn.destroyed) writeJsonLine(conn, obj);
+  function getEntry(caller) {
+    const key = callerKey(caller);
+    let entry = entries.get(key);
+    if (entry) return entry;
+    entry = {
+      key,
+      chain: Promise.resolve(),
+      conn: null,
+      currentCaller: null,
+      pendingRounds: new Map(),
+      host: null,
+    };
+    entry.host = createHostLink({
+      hostScript,
+      env: stateDirForCaller ? stateDirForCaller(key) : undefined,
+      onExit() {
+        for (const [id, resolve] of [...entry.pendingRounds.entries()]) {
+          entry.pendingRounds.delete(id);
+          if (entry.conn && !entry.conn.destroyed) writeJsonLine(entry.conn, { type: "done", code: 1 });
+          if (audit) audit.record({ event: "round.end", caller: entry.currentCaller, round: id, code: 1, reason: "host-exit" });
+          resolve();
+        }
+      },
+      onMessage(msg) {
+        if (msg.type === "egoCall") {
+          const ctx = { sendToHost: (m) => entry.host.send(m), caller: entry.currentCaller };
+          Promise.resolve()
+            .then(() => handleEgoCall({ method: msg.method, args: msg.args, spaceId: msg.spaceId }, ctx))
+            .then((result) => {
+              if (msg.callId !== null && msg.callId !== undefined) {
+                entry.host.send({
+                  type: "egoResult",
+                  callId: msg.callId,
+                  ...(result || { ok: false, message: "no result", code: "EGO_OPERATION_FAILED" }),
+                });
+              }
+            })
+            .catch((error) => {
+              if (msg.callId !== null && msg.callId !== undefined) {
+                entry.host.send({
+                  type: "egoResult",
+                  callId: msg.callId,
+                  ok: false,
+                  message: String((error && error.message) || error),
+                  code: "EGO_OPERATION_FAILED",
+                });
+              }
+            });
+          return;
+        }
+        if (msg.type === "out") {
+          if (entry.conn && !entry.conn.destroyed) {
+            writeJsonLine(entry.conn, { type: "out", stream: msg.stream, chunk: msg.chunk });
+          }
+          return;
+        }
+        if (msg.type === "done") {
+          if (entry.conn && !entry.conn.destroyed) writeJsonLine(entry.conn, { type: "done", code: msg.code });
+          const pending = entry.pendingRounds.get(msg.id);
+          entry.pendingRounds.delete(msg.id);
+          if (audit) audit.record({ event: "round.end", caller: entry.currentCaller, round: msg.id, code: msg.code });
+          if (pending) {
+            clearTimeout(pending.timer);
+            pending.resolve();
+          }
+        }
+      },
+    });
+    entries.set(key, entry);
+    return entry;
   }
-
-  const host = createHostLink({
-    hostScript,
-    onExit() {
-      for (const [id, resolve] of [...pendingRounds.entries()]) {
-        pendingRounds.delete(id);
-        currentSend({ type: "done", code: 1 });
-        resolve();
-      }
-    },
-    onMessage(msg) {
-      if (msg.type === "egoCall") {
-        const ctx = { sendToHost: (m) => host.send(m), caller: currentCaller };
-        Promise.resolve()
-          .then(() =>
-            handleEgoCall({ method: msg.method, args: msg.args, spaceId: msg.spaceId }, ctx),
-          )
-          .then((result) => {
-            if (msg.callId !== null && msg.callId !== undefined) {
-              host.send({
-                type: "egoResult",
-                callId: msg.callId,
-                ...(result || { ok: false, message: "no result", code: "EGO_OPERATION_FAILED" }),
-              });
-            }
-          })
-          .catch((error) => {
-            if (msg.callId !== null && msg.callId !== undefined) {
-              host.send({
-                type: "egoResult",
-                callId: msg.callId,
-                ok: false,
-                message: String((error && error.message) || error),
-                code: "EGO_OPERATION_FAILED",
-              });
-            }
-          });
-        return;
-      }
-      if (msg.type === "out") {
-        currentSend({ type: "out", stream: msg.stream, chunk: msg.chunk });
-        return;
-      }
-      if (msg.type === "done") {
-        currentSend({ type: "done", code: msg.code });
-        const resolve = pendingRounds.get(msg.id);
-        pendingRounds.delete(msg.id);
-        if (audit) audit.record({ event: "round.end", caller: currentCaller, round: msg.id, code: msg.code });
-        if (resolve) resolve();
-      }
-    },
-  });
 
   function handleConnection(socket, mode = "local") {
     let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
     const caller = { kind: mode, uid: null, tokenId: null, tokenName: null };
-    createJsonLineReader(socket, (msg) => {
-      if (peerState === "remote") {
-        if (msg.type !== "auth" || typeof msg.token !== "string") {
-          writeJsonLine(socket, { type: "fatal", message: "authentication required: send {type:'auth',token}" });
-          socket.end();
+    createJsonLineReader(
+      socket,
+      (msg) => {
+        if (peerState === "remote") {
+          if (msg.type !== "auth" || typeof msg.token !== "string") {
+            writeJsonLine(socket, { type: "fatal", message: "authentication required: send {type:'auth',token}" });
+            socket.end();
+            return;
+          }
+          const identity = remote && remote.verifyToken ? remote.verifyToken(msg.token) : null;
+          if (!identity) {
+            writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
+            socket.end();
+            return;
+          }
+          peerState = "trusted";
+          caller.tokenId = identity.id;
+          caller.tokenName = identity.name;
+          writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
           return;
         }
-        const identity = remote && remote.verifyToken ? remote.verifyToken(msg.token) : null;
-        if (!identity) {
-          writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
-          socket.end();
+        if (peerState === "pending") {
+          if (msg.type !== "peer" || !Number.isInteger(msg.uid)) {
+            writeJsonLine(socket, { type: "fatal", message: "missing peer credentials" });
+            socket.end();
+            return;
+          }
+          if (!authorizePeer(msg.uid)) {
+            writeJsonLine(socket, {
+              type: "fatal",
+              message: `caller uid ${msg.uid} is not authorized to drive the browser`,
+            });
+            socket.end();
+            return;
+          }
+          peerState = "trusted";
+          caller.uid = msg.uid;
           return;
         }
-        peerState = "trusted";
-        caller.tokenId = identity.id;
-        caller.tokenName = identity.name;
-        writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
-        return;
-      }
-      if (peerState === "pending") {
-        if (msg.type !== "peer" || !Number.isInteger(msg.uid)) {
-          writeJsonLine(socket, { type: "fatal", message: "missing peer credentials" });
-          socket.end();
+        if (msg.type === "ping") {
+          writeJsonLine(socket, { type: "pong" });
           return;
         }
-        if (!authorizePeer(msg.uid)) {
-          writeJsonLine(socket, {
-            type: "fatal",
-            message: `caller uid ${msg.uid} is not authorized to drive the browser`,
-          });
-          socket.end();
-          return;
-        }
-        peerState = "trusted";
-        caller.uid = msg.uid;
-        return;
-      }
-      if (msg.type === "ping") {
-        writeJsonLine(socket, { type: "pong" });
-        return;
-      }
-      if (msg.type === "run") {
-        runChain = runChain.then(
-          () =>
-            new Promise((resolve) => {
-              conn = socket;
-              currentCaller = { ...caller };
-              const id = ++roundSeq;
-              if (audit) audit.record({ event: "round.start", caller: currentCaller, round: id });
-              pendingRounds.set(id, () => {
-                if (conn === socket) conn = null;
-                resolve();
-              });
-              socket.once("close", () => {
-                if (pendingRounds.has(id)) {
-                  host.kill();
-                  pendingRounds.delete(id);
+        if (msg.type === "run") {
+          const entry = getEntry(caller);
+          entry.chain = entry.chain.then(
+            () =>
+              new Promise((resolve) => {
+                entry.conn = socket;
+                entry.currentCaller = { ...caller };
+                const id = ++roundSeq;
+                if (audit) audit.record({ event: "round.start", caller: entry.currentCaller, round: id });
+                let settled = false;
+                const finish = () => {
+                  if (settled) return;
+                  settled = true;
+                  if (entry.pendingRounds.get(id) === pending) entry.pendingRounds.delete(id);
+                  if (entry.conn === socket) entry.conn = null;
                   resolve();
+                };
+                const pending = { resolve: finish, timer: null };
+                if (roundTimeoutMs > 0) {
+                  pending.timer = setTimeout(() => {
+                    if (settled) return;
+                    if (audit) audit.record({ event: "round.timeout", caller: entry.currentCaller, round: id });
+                    try { entry.host.kill(); } catch { /* ignore */ }
+                    if (socket && !socket.destroyed) {
+                      writeJsonLine(socket, { type: "out", stream: "stderr", chunk: `round timed out after ${roundTimeoutMs}ms\n` });
+                      writeJsonLine(socket, { type: "done", code: 1 });
+                    }
+                    finish();
+                  }, roundTimeoutMs);
+                  pending.timer.unref?.();
                 }
-              });
-              host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller });
-            }),
-        );
-      }
-    });
+                entry.pendingRounds.set(id, pending);
+                socket.once("close", () => {
+                  if (entry.pendingRounds.has(id)) {
+                    entry.host.kill();
+                    entry.pendingRounds.delete(id);
+                    finish();
+                  }
+                });
+                entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller });
+              }),
+          );
+        }
+      },
+      (line) => {
+        // invalid JSON line: ignore (must not crash)
+      },
+    );
     socket.on("error", () => {});
   }
-
-  let remoteServer = null;
-  let remotePort = null;
 
   return {
     async listen() {
@@ -171,8 +216,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       return remotePort ? { port: remotePort } : null;
     },
     async close() {
-      host.kill();
-      if (conn) conn.destroy();
+      for (const entry of entries.values()) {
+        entry.host.kill();
+        if (entry.conn) entry.conn.destroy();
+      }
+      entries.clear();
       if (remoteServer) {
         const closing = remoteServer;
         remoteServer = null;
@@ -182,7 +230,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       await rm(socketPath, { force: true });
     },
     sendToHost(msg) {
-      return host.send(msg);
+      // legacy hook: route to the first entry if any
+      const first = entries.values().next().value;
+      return first ? first.host.send(msg) : false;
     },
   };
 }

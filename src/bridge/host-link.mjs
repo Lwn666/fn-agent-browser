@@ -1,16 +1,19 @@
 import { spawn } from "node:child_process";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 
-export function createHostLink({ hostScript, onMessage, onExit }) {
+export function createHostLink({ hostScript, onMessage, onExit, env }) {
   let proc = null;
 
   function ensure() {
     if (proc && proc.exitCode === null && !proc.killed) return proc;
     const child = spawn(process.execPath, [hostScript], {
       stdio: ["pipe", "pipe", "pipe"],
+      env: env ? { ...process.env, ...env } : process.env,
     });
     proc = child;
-    createJsonLineReader(child.stdout, onMessage);
+    createJsonLineReader(child.stdout, onMessage, (info) => {
+      if (info && info.overflow) process.stderr.write(`host output overflow: ${info.message}\n`);
+    });
     child.stderr.on("data", (chunk) => process.stderr.write(chunk));
     child.on("exit", (code, signal) => {
       if (proc === child) proc = null;

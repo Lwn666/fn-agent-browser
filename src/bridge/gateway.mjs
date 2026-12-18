@@ -76,6 +76,27 @@ async function readSystemUsers() {
   }
 }
 
+function decorateAudit(entry, tokenName, passwd, spaces) {
+  const out = { ...entry };
+  const caller = entry.caller;
+  if (caller && typeof caller === "object") {
+    if (caller.tokenName) out.callerName = caller.tokenName;
+    else if (caller.tokenId) out.callerName = tokenName.get(caller.tokenId) || "已吊销令牌";
+    else if (Number.isInteger(caller.uid)) {
+      out.callerName = passwd.get(caller.uid) ? `${passwd.get(caller.uid)} (uid ${caller.uid})` : `uid ${caller.uid}`;
+    } else out.callerName = "本机";
+  }
+  if (!out.callerName && entry.user !== undefined && entry.user !== "") {
+    const uid = Number(entry.user);
+    out.callerName = Number.isInteger(uid) && passwd.get(uid) ? `${passwd.get(uid)} (uid ${uid})` : `飞牛用户 ${entry.user}`;
+  }
+  if (out.space !== undefined && out.space !== null && Array.isArray(spaces)) {
+    const space = spaces.find((s) => s.id === out.space);
+    if (space) out.spaceName = space.name;
+  }
+  return out;
+}
+
 function stripPrefix(urlPath) {
   if (urlPath === PREFIX) return "/";
   if (urlPath.startsWith(`${PREFIX}/`)) return urlPath.slice(PREFIX.length);
@@ -146,6 +167,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         }
         return { ...s, callerName };
       });
+      const decorate = (entry) => decorateAudit(entry, tokenName, passwd, spaces);
       return sendJson(res, 200, {
         spaces,
         users,
@@ -155,8 +177,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         remotePort: remotePort || null,
         allowLoopback: state.allowLoopback(),
         version,
-        audit: audit ? audit.recent(50) : [],
-        auditTail: audit ? audit.recent(100) : [],
+        audit: audit ? audit.recent(50).map(decorate) : [],
+        auditTail: audit ? audit.recent(100).map(decorate) : [],
       });
     }
 
@@ -200,7 +222,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     }
 
     if (req.method === "GET" && pathname === "/api/audit") {
-      return sendJson(res, 200, { audit: audit ? audit.recent(200) : [] });
+      const passwd = await readPasswdNames();
+      const tokenName = new Map(state.tokens().map((t) => [t.id, t.name]));
+      const spaces = state.spaces().map((s) => ({ id: s.id, name: s.name }));
+      return sendJson(res, 200, { audit: audit ? audit.recent(200).map((e) => decorateAudit(e, tokenName, passwd, spaces)) : [] });
     }
 
     if (req.method === "POST" && pathname === "/api/tokens") {

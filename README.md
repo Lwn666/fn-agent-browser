@@ -46,6 +46,7 @@ JS
 - 远端机器不需要安装整个仓库：拷贝仓库根目录的 `remote-client.mjs`，`node remote-client.mjs --remote host:18770 --token fnab_... < script.js` 即可（Node ≥18，无依赖）。
 - 远程取截图用 `page.screenshot({ encoding: "base64" })` 拿 base64 PNG（默认不带此参数仍返回 NAS 上的文件路径）。
 - 18770 为明文 TCP，请只在局域网 / Tailscale / WireGuard 内暴露，或走 SSH 隧道。
+- 安全提示：持有令牌的远程 Agent 可以在 NAS 上以 `fn-agent-browser` 用户身份运行任意 Node 脚本（受该用户文件权限限制），请只发给可信的 Agent，用完及时吊销。
 - 每个令牌/系统用户只能看到自己的任务空间。
 
 ### 让 Agent 自己知道怎么用

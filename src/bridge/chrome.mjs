@@ -64,6 +64,9 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     "--hide-scrollbars",
     "--mute-audio",
     "--site-per-process",
+    "--lang=zh-CN",
+    "--accept-lang=zh-CN,zh,en-US,en",
+    "--disable-blink-features=AutomationControlled",
     ...extraArgs,
   ];
   const proc = spawn(binaryPath, args, { stdio: ["ignore", "ignore", "pipe"] });

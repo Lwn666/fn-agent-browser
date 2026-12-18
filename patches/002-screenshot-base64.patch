@@ -1,5 +1,5 @@
 diff --git a/package/ego-browser/src/driver/observe.ts b/package/ego-browser/src/driver/observe.ts
-index 5d178ab..be2b18c 100644
+index 5d178ab..68c94ea 100644
 --- a/package/ego-browser/src/driver/observe.ts
 +++ b/package/ego-browser/src/driver/observe.ts
 @@ -49,6 +49,7 @@ export type CaptureScreenshotOptions = {
@@ -10,11 +10,15 @@ index 5d178ab..be2b18c 100644
  };
  
  export async function drainEvents() {
-@@ -212,6 +213,9 @@ export async function captureScreenshotForSession(
+@@ -212,6 +213,13 @@ export async function captureScreenshotForSession(
      }
    }
    const result = await cdp("Page.captureScreenshot", params, sessionId);
-+  if (options.encoding === "base64") {
++  if (
++    options.encoding === "base64" ||
++    (options.encoding === undefined &&
++      Boolean((globalThis as { FNAB_SCREENSHOT_BASE64_DEFAULT?: unknown }).FNAB_SCREENSHOT_BASE64_DEFAULT))
++  ) {
 +    return result.data;
 +  }
    await mkdir(dirname(outputPath), { recursive: true });

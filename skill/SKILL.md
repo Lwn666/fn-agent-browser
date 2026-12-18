@@ -50,8 +50,9 @@ JS
 ### Screenshots for remote callers
 
 `page.screenshot()` writes a PNG on the NAS and returns its path, which a remote
-caller cannot read. Use `page.screenshot({ encoding: "base64" })` to get the PNG
-as a base64 string instead (also supports `fullPage` and `clip`).
+caller cannot read. Remote callers get base64 PNG by default; local callers can
+pass `page.screenshot({ encoding: "base64" })` to get the same (also supports
+`fullPage` and `clip`).
 
 `page.fetch()` runs inside the page and obeys browser CORS. For cross-origin data
 call Node's global `fetch()` directly in the script (the script runs on the NAS, so

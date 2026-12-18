@@ -120,3 +120,24 @@ test("the admin panel switch toggles loopback access live", async (t) => {
   const after = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: script("after") });
   assert.match(after.stdout, /OK_after=false/);
 });
+
+test("file:// and chrome:// navigations are blocked", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env: { FNAB_HOME: home, FNAB_ALLOW_LOOPBACK: "1" },
+    input: `
+      const task = await taskSpace("blocked-schemes");
+      const page = task.page("p1");
+      for (const url of ["file:///etc/passwd", "chrome://version", "view-source:https://example.com/"]) {
+        let blocked = false;
+        try { await page.goto(url); } catch { blocked = true; }
+        console.log("BLOCKED=" + url + ":" + blocked);
+      }
+    `,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /BLOCKED=file:\/\/\/etc\/passwd:true/);
+  assert.match(r.stdout, /BLOCKED=chrome:\/\/version:true/);
+  assert.match(r.stdout, /BLOCKED=view-source:https:\/\/example\.com\/:true/);
+});
