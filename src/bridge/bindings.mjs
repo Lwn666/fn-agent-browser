@@ -1,0 +1,218 @@
+import { createSpace } from "./state.mjs";
+
+const GATED_METHODS = new Set([
+  "listTabs",
+  "createTab",
+  "snapshot",
+  "closeTaskSpace",
+  "completeTaskSpace",
+  "setAgentTaskState",
+  "animationHighlightMouseToPosition",
+  "sendCDPMessage",
+]);
+
+const TASK_SCOPED = new Set([
+  "listTabs",
+  "createTab",
+  "snapshot",
+  "closeTaskSpace",
+  "completeTaskSpace",
+  "handOffTaskSpace",
+  "takeOverTaskSpace",
+  "setAgentTaskState",
+  "animationHighlightMouseToPosition",
+  "sendCDPMessage",
+]);
+
+function fail(message, code) {
+  return { ok: false, message, code };
+}
+
+export function createBindings({ state, cdp, chrome }) {
+  let sdkWired = false;
+  let sendToHost = null;
+
+  function wireSdk(ctx) {
+    if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
+    if (sdkWired) return;
+    sdkWired = true;
+    cdp.onSdkMessage((message) => {
+      if (sendToHost) sendToHost({ type: "cdpEvent", message });
+    });
+    cdp.onSdkSendError((message, code) => {
+      if (sendToHost) sendToHost({ type: "cdpSendError", message, code });
+    });
+  }
+
+  function resolveSpace(spaceId) {
+    if (spaceId === null || spaceId === undefined) {
+      return { error: fail("Task space not selected", "EGO_TASK_SPACE_NOT_SELECTED") };
+    }
+    const space = state.getSpace(spaceId);
+    if (!space) {
+      return { error: fail(`Task space not found: ${spaceId}`, "EGO_TASK_SPACE_NOT_FOUND") };
+    }
+    return { space };
+  }
+
+  async function targetInfos() {
+    const result = await cdp.send("Target.getTargets");
+    return result.targetInfos || [];
+  }
+
+  async function handleEgoCall({ method, args, spaceId }, ctx) {
+    wireSdk(ctx);
+    const isTaskScoped = TASK_SCOPED.has(method);
+    let space = null;
+    if (isTaskScoped) {
+      const resolved = resolveSpace(spaceId);
+      if (resolved.error) return resolved.error;
+      space = resolved.space;
+      if (GATED_METHODS.has(method) && space.control === "user") {
+        return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+      }
+    }
+
+    switch (method) {
+      case "listProfiles":
+        return { ok: true, value: { profiles: state.profiles() } };
+
+      case "getBrowserVersion":
+        return { ok: true, value: { currentVersion: "0.1.0", updateAvailable: false } };
+
+      case "listTaskSpaces":
+        return {
+          ok: true,
+          value: {
+            taskSpaces: state.spaces().map((s) => ({
+              id: s.id,
+              taskId: s.name,
+              name: s.name,
+              createdBy: s.createdBy,
+              ownership: s.ownership,
+              profileId: s.profileId,
+              profileName: s.profileName,
+            })),
+          },
+        };
+
+      case "createTaskSpace": {
+        const name = args[0];
+        const requestedProfile = args[1];
+        let profileId = "default";
+        if (requestedProfile !== undefined && requestedProfile !== "" && requestedProfile !== "default") {
+          const match = state.profiles().find((p) => p.id === requestedProfile);
+          if (!match) return fail("Profile not found", "EGO_PROFILE_NOT_FOUND");
+          profileId = match.id;
+        }
+        const profile = state.profiles().find((p) => p.id === profileId);
+        if (state.findByName(name)) {
+          return fail(`A task space named "${name}" already exists`, "EGO_TASK_SPACE_NAME_IN_USE");
+        }
+        const created = await cdp.send("Target.createTarget", { url: "about:blank" });
+        const id = state.allocateSpaceId();
+        const newSpace = createSpace({
+          id,
+          name,
+          profileId: profile.id,
+          profileName: profile.name,
+          tabs: [created.targetId],
+        });
+        state.addSpace(newSpace);
+        return { ok: true, value: { taskId: name, id, name } };
+      }
+
+      case "claimTaskSpace": {
+        const id = args[0];
+        const target = state.getSpace(id);
+        if (!target) return fail(`Task space not found: ${id}`, "EGO_TASK_SPACE_NOT_FOUND");
+        target.ownership = "agent";
+        target.control = "agent";
+        target.controlReason = null;
+        if (typeof args[1] === "string") {
+          target.name = args[1];
+          target.taskId = args[1];
+        }
+        return { ok: true, value: { taskId: target.name, id: target.id, name: target.name } };
+      }
+
+      case "closeTaskSpace": {
+        const infos = await targetInfos();
+        const live = new Set(infos.map((t) => t.targetId));
+        for (const targetId of space.tabs) {
+          if (live.has(targetId)) {
+            await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+          }
+        }
+        const id = space.id;
+        state.removeSpace(id);
+        return { ok: true, value: `${id} task space closed.` };
+      }
+
+      case "completeTaskSpace": {
+        space.ownership = "user";
+        space.control = "user";
+        space.controlReason = "manual_takeover";
+        return { ok: true, value: `${space.id} task space completed.` };
+      }
+
+      case "handOffTaskSpace": {
+        space.control = "user";
+        space.controlReason = "manual_takeover";
+        return { ok: true, value: `${space.id} has been handed off to the user.` };
+      }
+
+      case "takeOverTaskSpace": {
+        space.control = "agent";
+        space.controlReason = null;
+        space.ownership = "agent";
+        return { ok: true, value: `${space.id} has been taken over by the agent.` };
+      }
+
+      case "setAgentTaskState": {
+        space.agentState = args[0];
+        return { ok: true, value: `${space.id} state updated.` };
+      }
+
+      case "animationHighlightMouseToPosition":
+        return { ok: true, value: `${space.id} mouse highlight shown.` };
+
+      case "listTabs": {
+        const infos = await targetInfos();
+        const byId = new Map(infos.map((t) => [t.targetId, t]));
+        space.tabs = space.tabs.filter((id) => byId.has(id));
+        if (!space.tabs.includes(space.activeTargetId)) {
+          space.activeTargetId = space.tabs[0] || null;
+        }
+        return {
+          ok: true,
+          value: {
+            tabs: space.tabs.map((targetId, index) => {
+              const info = byId.get(targetId);
+              return {
+                index,
+                targetId,
+                url: info?.url || "",
+                title: info?.title || "",
+                active: targetId === space.activeTargetId,
+              };
+            }),
+          },
+        };
+      }
+
+      case "createTab": {
+        const url = args[0] || "about:blank";
+        const created = await cdp.send("Target.createTarget", { url });
+        space.tabs.push(created.targetId);
+        if (!space.activeTargetId) space.activeTargetId = created.targetId;
+        return { ok: true, value: { targetId: created.targetId } };
+      }
+
+      default:
+        return fail(`Unknown method: ${method}`, "EGO_OPERATION_FAILED");
+    }
+  }
+
+  return { handleEgoCall };
+}
