@@ -74,7 +74,12 @@ JS
   Remote callers cannot dump the whole cookie jar (`Network.getAllCookies`,
   `Storage.getCookies` are refused); read `document.cookie` on the page instead.
 - Loopback blocking resolves hostnames: names like `localtest.me` or `0` that
-  resolve to 127.0.0.1 are blocked just like `127.0.0.1` itself.
+  resolve to 127.0.0.1 are blocked just like `127.0.0.1` itself. A blocked
+  subresource (image, script) simply fails to load; only a blocked document
+  load reports an error.
+- Downloads stay disabled for scripts: `Page.setDownloadBehavior` and
+  `Browser.setDownloadBehavior` are refused. `Target.attachToTarget` must use
+  `flatten: true`.
 
 ### Screenshots for remote callers
 

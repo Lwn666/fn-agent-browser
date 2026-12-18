@@ -38,7 +38,6 @@ const BROWSER_LEVEL_ALLOWED = new Set([
   "Target.closeTarget",
   "Target.createTarget",
   "Browser.getVersion",
-  "Browser.setDownloadBehavior",
   "Browser.cancelDownload",
   "Browser.grantPermissions",
   "Browser.resetPermissions",
@@ -73,8 +72,72 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   let fetchWired = false;
   const policyApplied = new Set();
 
+  // Every caller has its own host process; CDP responses, events and policy
+  // errors must go back to the caller that produced or owns them.
+  const hostSenders = new Map();
+  let fallbackSender = null;
+
+  function rememberSender(ctx) {
+    if (!ctx || typeof ctx.sendToHost !== "function") return;
+    hostSenders.set(callerKey(ctx), ctx.sendToHost);
+    fallbackSender = ctx.sendToHost;
+  }
+
+  function sendToCaller(key, payload) {
+    const sender = key ? hostSenders.get(key) : null;
+    if (sender) {
+      sender(payload);
+      return true;
+    }
+    if (!key && hostSenders.size > 1) return false; // ambiguous: don't leak
+    if (fallbackSender) {
+      fallbackSender(payload);
+      return true;
+    }
+    return false;
+  }
+
+  /** Which caller owns the space that contains this target (if any). */
+  function ownerOfTarget(targetId) {
+    if (!targetId) return null;
+    for (const space of state.spaces()) {
+      if (space.tabs.includes(targetId)) return space.caller || null;
+    }
+    return null;
+  }
+
+  /**
+   * Map a CDP event to its owning caller key. Session-scoped events resolve
+   * through the session's target; target-scoped browser events through the
+   * target's space. Anything else returns null (broadcast to all callers).
+   */
+  function resolveEventOwner(msg) {
+    if (!msg || typeof msg !== "object") return null;
+    if (msg.sessionId) {
+      const targetId = sessionToTarget.get(msg.sessionId);
+      const owner = ownerOfTarget(targetId);
+      if (owner) return owner;
+      return null;
+    }
+    if (msg.params && typeof msg.params.sessionId === "string") {
+      const owner = ownerOfTarget(sessionToTarget.get(msg.params.sessionId));
+      if (owner) return owner;
+    }
+    const info = msg.params && msg.params.targetInfo;
+    if (info && typeof info.targetId === "string") {
+      const direct = ownerOfTarget(info.targetId);
+      if (direct) return direct;
+      if (typeof info.openerId === "string") return ownerOfTarget(info.openerId);
+      return null;
+    }
+    if (msg.params && typeof msg.params.targetId === "string") {
+      return ownerOfTarget(msg.params.targetId);
+    }
+    return null;
+  }
+
   function wireFetch(ctx) {
-    if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
+    rememberSender(ctx);
     if (fetchWired) return;
     fetchWired = true;
     cdp.onEvent((msg) => {
@@ -89,8 +152,12 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         }
         if (blocked) {
           cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }, msg.sessionId).catch(() => {});
-          if (sendToHost) {
-            sendToHost({
+          // Only a blocked document load is reported: a blocked image or script
+          // must not abort the caller's pending calls (and the error goes to the
+          // caller whose page made the request, never to a third party).
+          const resourceType = msg.params && msg.params.resourceType;
+          if (resourceType === "Document") {
+            sendToCaller(resolveEventOwner(msg), {
               type: "cdpSendError",
               message: `request to loopback address blocked by policy: ${url}`,
               code: "EGO_OPERATION_FAILED",
@@ -121,16 +188,15 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       }
     }
   }
-  let sendToHost = null;
   const automationSuppressed = new Set();
   const sessionToTarget = new Map();
 
   function wireSdk(ctx) {
-    if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
+    rememberSender(ctx);
     if (sdkWired) return;
     sdkWired = true;
     wireFetch(ctx);
-    cdp.onSdkMessage((message) => {
+    cdp.onSdkMessage((message, owner) => {
       try {
         const parsed = JSON.parse(message);
         if (parsed.method === "Target.attachedToTarget") {
@@ -158,10 +224,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       } catch {
         // forward as-is
       }
-      if (sendToHost) sendToHost({ type: "cdpEvent", message });
+      sendToCaller(owner || null, { type: "cdpEvent", message });
     });
     cdp.onSdkSendError((message, code) => {
-      if (sendToHost) sendToHost({ type: "cdpSendError", message, code });
+      sendToCaller(null, { type: "cdpSendError", message, code });
     });
     cdp.onSdkResponse((meta, response) => {
       if (meta.method === "Target.attachToTarget" && response.result && response.result.sessionId) {
@@ -236,7 +302,21 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     "Storage.clearDataForOrigin",
     "Storage.clearCookies",
   ]);
-  const REMOTE_DENIED_METHODS = new Set(["Network.getAllCookies", "Storage.getCookies"]);
+  const REMOTE_DENIED_METHODS = new Set([
+    "Network.getAllCookies",
+    "Network.getCookies",
+    "Network.setCookie",
+    "Network.setCookies",
+    "Network.clearBrowserCookies",
+    "Network.clearBrowserCache",
+    "Storage.getCookies",
+    "Storage.setCookies",
+    "Storage.clearDataForOrigin",
+    "Storage.clearDataForStorageKey",
+  ]);
+  // Downloads stay disabled for scripts: a caller must not be able to turn the
+  // default-deny policy back on for the whole browser context.
+  const DOWNLOAD_POLICY_METHODS = new Set(["Page.setDownloadBehavior", "Browser.setDownloadBehavior"]);
 
   async function authorizeSdkCdp(msg, space, ctx) {
     const params = msg.params || {};
@@ -270,18 +350,21 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       if (SESSION_DENIED_DOMAINS.some((prefix) => method.startsWith(prefix))) {
         return `CDP method ${method} is not allowed on a page session; use task.cdp() for browser-level commands`;
       }
-      if (SESSION_DENIED_METHODS.has(method)) {
+      if (SESSION_DENIED_METHODS.has(method) || DOWNLOAD_POLICY_METHODS.has(method)) {
         return `CDP method ${method} is not allowed`;
       }
     } else {
       if (!BROWSER_LEVEL_ALLOWED.has(method)) {
         return `CDP method ${method} is not allowed`;
       }
-      if (method.startsWith("Fetch.")) {
+      if (method.startsWith("Fetch.") || DOWNLOAD_POLICY_METHODS.has(method)) {
         return `CDP method ${method} is not allowed`;
       }
     }
 
+    if (method === "Target.attachToTarget" && params.flatten !== true) {
+      return "Target.attachToTarget requires { flatten: true } so the session stays tracked";
+    }
     if (TARGET_ADDRESSED.has(method)) {
       if (typeof params.targetId === "string") {
         const verdict = await classifyTarget(space, params.targetId, await loadInfos());
@@ -307,7 +390,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
   async function handleSendCdp(message, spaceId, ctx) {
     const sendError = (text, code) => {
-      const send = (ctx && ctx.sendToHost) || sendToHost;
+      const send = (ctx && ctx.sendToHost) || null;
       if (send) send({ type: "cdpSendError", message: text, code });
     };
     const resolved = resolveSpace(spaceId, ctx);
@@ -332,7 +415,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       return { ok: true, value: null };
     }
     if (msg.method.startsWith("egoAutomated.")) {
-      const send = (ctx && ctx.sendToHost) || sendToHost;
+      const send = (ctx && ctx.sendToHost) || null;
       const key = msg.sessionId || "browser";
       let result = {};
       if (msg.method === "egoAutomated.ping") result = { result: "pong" };
@@ -351,7 +434,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const path = msg.method === "Page.navigate" ? params.url : msg.method === "Target.createTarget" ? params.url : undefined;
       const blockedPath = path && !loopbackAllowed() && (isBlockedScheme(path) || isBlockedUrl(path) || (await isBlockedUrlResolved(path).catch(() => false)));
       if (path && (isBlockedScheme(path) || blockedPath)) {
-        const send = (ctx && ctx.sendToHost) || sendToHost;
+        const send = (ctx && ctx.sendToHost) || null;
         if (send) {
           send({
             type: "cdpSendError",
@@ -370,7 +453,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       return { ok: true, value: null };
     }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
-    cdp.forwardSdkMessage(message, { space });
+    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
     return { ok: true, value: null };
   }
 
@@ -653,5 +736,5 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     });
   }
 
-  return { handleEgoCall, describeSpaces, refreshNetworkPolicy };
+  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner };
 }

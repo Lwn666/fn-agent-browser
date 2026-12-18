@@ -22,6 +22,10 @@ export class CdpConnection {
   #sdkListeners = [];
   #sdkSendErrorListeners = [];
   #sdkResponseListeners = [];
+  // Resolves which caller (uid/token key) owns a CDP event, so responses and
+  // events reach the host process that produced them instead of whichever
+  // caller happened to speak last.
+  #eventOwner = null;
 
   constructor(ws) {
     this.#ws = ws;
@@ -53,16 +57,29 @@ export class CdpConnection {
         const sdkId = pendingEntry.sdkId;
         msg.id = sdkId;
         for (const fn of this.#sdkResponseListeners) fn(pendingEntry.meta, msg);
-        this.#emitSdk(JSON.stringify(msg));
+        this.#emitSdk(JSON.stringify(msg), pendingEntry.callerKey || null);
       }
       return;
     }
     for (const fn of this.#eventListeners) fn(msg);
-    this.#emitSdk(text);
+    let owner = null;
+    if (this.#eventOwner) {
+      try {
+        owner = this.#eventOwner(msg) || null;
+      } catch {
+        owner = null;
+      }
+    }
+    this.#emitSdk(text, owner);
   }
 
-  #emitSdk(text) {
-    for (const fn of this.#sdkListeners) fn(text);
+  #emitSdk(text, owner = null) {
+    for (const fn of this.#sdkListeners) fn(text, owner);
+  }
+
+  /** Set the resolver that maps a CDP event to its owning caller key. */
+  setEventOwnerResolver(fn) {
+    this.#eventOwner = typeof fn === "function" ? fn : null;
   }
 
   #emitSdkSendError(message, code) {
@@ -114,6 +131,7 @@ export class CdpConnection {
     const browserId = this.#nextSdkId++;
     this.#sdkPending.set(browserId, {
       sdkId: msg.id,
+      callerKey: context && context.callerKey ? context.callerKey : null,
       meta: { method: msg.method, params: msg.params || {}, context },
     });
     this.#ws.send(JSON.stringify({ ...msg, id: browserId }));

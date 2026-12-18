@@ -127,3 +127,46 @@ test(
     client.destroy();
   },
 );
+
+test("bridge rejects a peer that does not carry the proxy secret", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-secret-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const socketPath = path.join(dir, "internal.sock");
+  const bridge = createBridge({
+    socketPath,
+    hostScript: path.join(root, "src/host/main.mjs"),
+    handleEgoCall: async () => ({ ok: true, value: null }),
+    authorizePeer: () => true,
+    peerSecret: "s3cret",
+  });
+  await bridge.listen();
+  t.after(() => bridge.close());
+
+  const exchange = (secret) =>
+    new Promise((resolve, reject) => {
+      const socket = net.createConnection(socketPath);
+      createJsonLineReader(socket, (msg) => {
+        if (msg.type === "fatal" || msg.type === "pong") {
+          socket.end();
+          resolve(msg);
+        }
+      });
+      socket.on("error", reject);
+      socket.once("connect", () => {
+        const peer = { type: "peer", uid: 4242 };
+        if (secret !== undefined) peer.secret = secret;
+        writeJsonLine(socket, peer);
+        writeJsonLine(socket, { type: "ping" });
+      });
+    });
+
+  const forged = await exchange(undefined);
+  assert.equal(forged.type, "fatal");
+  assert.match(forged.message, /missing peer credentials/);
+
+  const wrong = await exchange("nope");
+  assert.equal(wrong.type, "fatal");
+
+  const ok = await exchange("s3cret");
+  assert.equal(ok.type, "pong");
+});

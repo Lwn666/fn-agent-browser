@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -129,11 +130,13 @@ async function main() {
     const authorizePeer = publicSocket
       ? (uid) => uid === process.getuid() || uid === 0 || state.isAuthorized(uid)
       : undefined;
+    const peerSecret = publicSocket ? randomBytes(24).toString("hex") : null;
     bridge = createBridge({
       socketPath: socketPath(),
       hostScript,
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
+      peerSecret,
       remote: { verifyToken: (token) => state.verifyToken(token) },
       audit,
       stateDirForCaller: (key) => ({
@@ -149,8 +152,10 @@ async function main() {
       await killStaleProxies(publicSocket);
       const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
       proxy = spawn("/usr/bin/python3", [proxyScript, publicSocket, socketPath()], {
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["pipe", "ignore", "pipe"],
       });
+      proxy.stdin.on("error", () => {});
+      proxy.stdin.end(`${peerSecret}\n`);
       proxy.stderr.on("data", (chunk) => process.stderr.write(`[peercred-proxy] ${chunk}`));
       for (let i = 0; i < 50; i++) {
         const ok = await new Promise((resolve) => {

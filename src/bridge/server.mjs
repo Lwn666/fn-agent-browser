@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, remote, audit, stateDirForCaller }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -115,6 +115,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         }
         if (peerState === "pending") {
           if (msg.type !== "peer" || !Number.isInteger(msg.uid)) {
+            writeJsonLine(socket, { type: "fatal", message: "missing peer credentials" });
+            socket.end();
+            return;
+          }
+          if (peerSecret && msg.secret !== peerSecret) {
             writeJsonLine(socket, { type: "fatal", message: "missing peer credentials" });
             socket.end();
             return;

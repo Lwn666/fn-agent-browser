@@ -6,6 +6,7 @@ credentials with SO_PEERCRED, then forwards the connection to the bridge's
 private internal socket prefixed with a single {"type":"peer","uid":N} line.
 The bridge checks the uid against its authorization table.
 """
+import json
 import os
 import socket
 import struct
@@ -29,6 +30,9 @@ def relay(src, dst):
         pass
 
 
+SECRET = None
+
+
 def handle(conn, internal_path):
     uid = -1
     try:
@@ -39,7 +43,10 @@ def handle(conn, internal_path):
     try:
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         upstream.connect(internal_path)
-        upstream.sendall(('{"type":"peer","uid":%d}\n' % uid).encode("utf-8"))
+        peer = {"type": "peer", "uid": uid}
+        if SECRET:
+            peer["secret"] = SECRET
+        upstream.sendall((json.dumps(peer) + "\n").encode("utf-8"))
     except OSError:
         try:
             conn.sendall(b'{"type":"fatal","message":"bridge unavailable"}\n')
@@ -62,6 +69,14 @@ def handle(conn, internal_path):
 
 
 def main():
+    global SECRET
+    if not sys.stdin.isatty():
+        try:
+            line = sys.stdin.readline().strip()
+            if line:
+                SECRET = line
+        except OSError:
+            pass
     if len(sys.argv) != 3:
         sys.stderr.write("usage: peercred-proxy.py <public-socket> <internal-socket>\n")
         return 2

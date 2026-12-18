@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 02:45（+08:00）
+更新时间：2026-12-19 07:55（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.21**，包 `dist/fn-agent-browser-1.0.21.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.22**，包 `dist/fn-agent-browser-1.0.22.fpk`（158MB），已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.21.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.22.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -44,6 +44,16 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - D3/U2 剩余错误码：EGO_NOT_SUPPORTED / EGO_ACTION_TIMEOUT(waitForSelector) / EGO_EVALUATION_FAILED / EGO_PAGE_DIALOG_OPENED（补丁 009）
 - N2 部分缓解：远程调用方禁止 getAllCookies / Storage.getCookies
 - 测试 81/81；补丁 004–009；安装版逐项实测
+
+## 1.0.22 已完成（对应 20261219-0729 报告）
+
+- M1 高危 CDP 串线：cdp.mjs 按调用方路由响应（meta.callerKey）与事件（session→target→space→caller），bindings 用 hostSenders Map 替代模块级 sendToHost；拦截错误只发给请求所属调用方
+- M2 15 秒超时：随 M1 路由修复消除
+- M3：远程调用方禁止 Network.getCookies / setCookie(s) / clearBrowserCookies / Storage.*；内部 socket 增加代理握手密钥（随机 secret 经 stdin 传给 peercred-proxy，冒充 uid 被拒）
+- M4：禁止脚本修改下载策略（Page/Browser.setDownloadBehavior 均拒绝）
+- M5：Target.attachToTarget 要求 flatten:true
+- 副作用修复：被策略拦截的子资源不再中止当前轮次（仅 Document 请求发 cdpSendError）
+- 测试 85/85；安装版实测：双调用方并发 30/30 各自正确、POLICY 全拒、冒充 uid 返回 missing peer credentials、子资源拦截后轮次继续
 
 ## 已知未完成（按报告优先级）
 
