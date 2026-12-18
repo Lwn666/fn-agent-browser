@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,19 @@ function anotherBridgeAlive() {
     });
     socket.once("error", () => resolve(false));
   });
+}
+
+async function readVersion() {
+  for (const file of [path.join(root, "version.txt"), path.join(root, "fpk/manifest")]) {
+    try {
+      const text = await readFile(file, "utf8");
+      const match = text.match(/^version\s*=\s*(\S+)/m) || text.match(/^v?(\d+\.\d+\.\d+\S*)$/m);
+      if (match) return match[1];
+    } catch {
+      // try the next location
+    }
+  }
+  return "";
 }
 
 async function main() {
@@ -108,6 +121,7 @@ async function main() {
         requireAdmin: process.env.FNAB_GATEWAY_DEV !== "1",
         remotePort,
         audit,
+        version: await readVersion(),
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
     }

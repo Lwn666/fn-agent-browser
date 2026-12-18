@@ -3,7 +3,7 @@
 // Staging layout mirrors the installed app directory:
 //   app/{bin,cmd? no,ui,www,src,vendor}
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -71,6 +71,7 @@ function main() {
   cpSync(path.join(root, "fpk/bin"), path.join(app, "bin"), { recursive: true });
   mkdirSync(path.join(app, "www"), { recursive: true });
   cpSync(path.join(root, "web/index.html"), path.join(app, "www/index.html"));
+  writeFileSync(path.join(app, "version.txt"), `${version}\n`);
   mkdirSync(path.join(app, "skill"), { recursive: true });
   cpSync(path.join(root, "skill/SKILL.md"), path.join(app, "skill/SKILL.md"));
   copyDir(path.join(root, "src"), path.join(app, "src"));

@@ -66,7 +66,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "" }) {
   let server = null;
   let socketPath = null;
 
@@ -122,6 +122,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         tokens: state.tokens(),
         remotePort: remotePort || null,
         allowLoopback: state.allowLoopback(),
+        version,
         audit: audit ? audit.recent(50) : [],
         auditTail: audit ? audit.recent(100) : [],
       });
@@ -154,6 +155,16 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         // best effort; new sessions pick up the policy on attach
       }
       return sendJson(res, 200, { allowLoopback: allow });
+    }
+
+    if (req.method === "GET" && pathname === "/api/help") {
+      let skill = "";
+      try {
+        skill = await readFile(path.resolve(wwwDir, "../skill/SKILL.md"), "utf8");
+      } catch {
+        skill = "";
+      }
+      return sendJson(res, 200, { skill, remotePort: remotePort || null, host: String(req.headers.host || "") });
     }
 
     if (req.method === "GET" && pathname === "/api/audit") {
