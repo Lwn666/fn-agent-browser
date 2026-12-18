@@ -1,7 +1,7 @@
 # 0a 桥接探针端到端验收结果
 
 日期：2026-12-18
-本仓库提交：`28221b1`（分支 `0a-bridge-probe`）
+本仓库提交：`8f722b7`（分支 `0a-bridge-probe`，含终审修复后复跑结果）
 ego-lite 提交：`aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`（MIT）
 浏览器：Google Chrome for Testing 159.0.8154.112（`chrome-linux64`，`--headless=new`）
 运行命令：`node scripts/run-e2e.mjs`；判定检查：`node scripts/check-0a.mjs`（只看必须通过的 82 个用例是否全过，退出码 0 即过）
@@ -37,6 +37,17 @@ ego-lite 提交：`aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`（MIT）
 5. **`listTabs` 会接纳带 `openerId` 指向本空间标签页的弹出页**并返回 `openerId` 字段：驱动靠它发现 `window.open` 弹窗（四个与 popup 相关的必须通过用例依赖）。
 6. **快照细节**：链接行元数据附 `url=<href>`（`pageSnapshotLocator` 依赖）；视口过滤的坐标基于视口相对坐标（`DOM.getBoxModel` 的坐标不随滚动偏移），且只对顶层框架的节点做盒子判断；视口裁剪的根判断只保留顶层 `root`；跨站 iframe（OOPIF）通过 `Target.attachToTarget` 到 iframe target 拉取无障碍树，ref 的 `frameId` 用该帧的 frame id。
 7. **启动清理**：启动前删除残留的 `DevToolsActivePort`、清理孤儿 `SingletonLock`；已有桥接服务在监听时新进程直接退出。
+
+## 终审修复后的复跑
+
+整体代码评审（独立评审者）提出 1 个严重、5 个重要问题，已全部修复并各配回归测试（`test/cdp-forward.test.mjs`、`test/bindings.test.mjs`、`test/cli-bridge.test.mjs`、`test/chrome-cdp.test.mjs`，共 50 个单元/集成测试通过）：
+
+- 原始 CDP 指令按所选空间做归属检查（会话→目标映射；`Target.*`/`Browser.*` 白名单；跨空间的 attach / 带会话指令 / 关闭浏览器被拒，返回 `EGO_OPERATION_FAILED`）。
+- `createTaskSpace` 在 await 之前先占名与编号，同名并发创建只有一个成功。
+- 宿主进程异常退出时当前轮次立即失败（退出码 1），后续轮次可继续；宿主管道错误不再崩溃桥接服务。
+- 清理残留 `SingletonLock` 前核对 `/proc/<pid>/cmdline` 确认是本配置目录的 Chrome；关闭时删除 pid 文件；启动中途失败会关闭已启动的 Chrome。
+- `bin/fn-agent-browser` 在 git 中记录为可执行（100755）；构建驱动包时附带 ego-lite 的 MIT `LICENSE` 与 `PATCHES.txt`。
+- 复跑结果：91/92 通过，必须通过 82/82，`pagePdfViewerDownload` 仍失败（不计入）。
 
 ## 逐用例结果
 
