@@ -44,6 +44,7 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
   await clearStaleProfileState(userDataDir);
   const args = [
     "--headless=new",
+    "--window-size=1280,800",
     "--remote-debugging-port=0",
     `--user-data-dir=${userDataDir}`,
     "--no-sandbox",
