@@ -1,4 +1,5 @@
 import { createSpace } from "./state.mjs";
+import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedUrl } from "./netpolicy.mjs";
 import { captureSnapshot } from "./snapshot/capture.mjs";
 
 const GATED_METHODS = new Set([
@@ -54,8 +55,64 @@ function fail(message, code) {
   return { ok: false, message, code };
 }
 
-export function createBindings({ state, cdp, chrome }) {
+const AUDITED_METHODS = new Set([
+  "createTaskSpace",
+  "claimTaskSpace",
+  "closeTaskSpace",
+  "handOffTaskSpace",
+  "takeOverTaskSpace",
+  "createTab",
+  "snapshot",
+  "sendCDPMessage",
+]);
+
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null }) {
+  const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   let sdkWired = false;
+  let fetchWired = false;
+  const policyApplied = new Set();
+
+  function wireFetch(ctx) {
+    if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
+    if (fetchWired) return;
+    fetchWired = true;
+    cdp.onEvent((msg) => {
+      if (!msg || msg.method !== "Fetch.requestPaused") return;
+      const id = msg.params && msg.params.requestId;
+      const url = msg.params && msg.params.request && msg.params.request.url;
+      if (!id) return;
+      if (!loopbackAllowed() && isBlockedUrl(url)) {
+        cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }, msg.sessionId).catch(() => {});
+        if (sendToHost) {
+          sendToHost({
+            type: "cdpSendError",
+            message: `request to loopback address blocked by policy: ${url}`,
+            code: "EGO_OPERATION_FAILED",
+          });
+        }
+      } else {
+        cdp.send("Fetch.continueRequest", { requestId: id }, msg.sessionId).catch(() => {});
+      }
+    });
+  }
+
+  function applyNetworkPolicy(sessionId) {
+    if (!sessionId || loopbackAllowed() || policyApplied.has(sessionId)) return;
+    policyApplied.add(sessionId);
+    cdp.send("Fetch.enable", { patterns: fetchPatterns() }, sessionId).catch(() => {});
+    cdp.send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, sessionId).catch(() => {});
+  }
+
+  function refreshNetworkPolicy() {
+    const blocked = !loopbackAllowed();
+    for (const sessionId of sessionToTarget.keys()) {
+      if (blocked) applyNetworkPolicy(sessionId);
+      else if (policyApplied.has(sessionId)) {
+        policyApplied.delete(sessionId);
+        cdp.send("Fetch.disable", {}, sessionId).catch(() => {});
+      }
+    }
+  }
   let sendToHost = null;
   const automationSuppressed = new Set();
   const sessionToTarget = new Map();
@@ -64,6 +121,7 @@ export function createBindings({ state, cdp, chrome }) {
     if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
     if (sdkWired) return;
     sdkWired = true;
+    wireFetch(ctx);
     cdp.onSdkMessage((message) => {
       try {
         const parsed = JSON.parse(message);
@@ -71,6 +129,7 @@ export function createBindings({ state, cdp, chrome }) {
           const sid = parsed.params && parsed.params.sessionId;
           const info = parsed.params && parsed.params.targetInfo;
           if (sid && info) {
+            applyNetworkPolicy(sid);
             const parent = parsed.sessionId ? sessionToTarget.get(parsed.sessionId) : undefined;
             sessionToTarget.set(
               sid,
@@ -101,6 +160,7 @@ export function createBindings({ state, cdp, chrome }) {
         const targetId = meta.params && meta.params.targetId;
         if (typeof targetId === "string") {
           sessionToTarget.set(response.result.sessionId, targetId);
+          applyNetworkPolicy(response.result.sessionId);
         }
       } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
         sessionToTarget.delete(meta.params.sessionId);
@@ -114,12 +174,23 @@ export function createBindings({ state, cdp, chrome }) {
     });
   }
 
-  function resolveSpace(spaceId) {
+  function callerKey(ctx) {
+    const caller = ctx && ctx.caller;
+    if (caller && caller.tokenId) return `token:${caller.tokenId}`;
+    if (caller && Number.isInteger(caller.uid)) return `uid:${caller.uid}`;
+    return "dev";
+  }
+
+  function visibleTo(space, ctx) {
+    return !space.caller || space.caller === callerKey(ctx);
+  }
+
+  function resolveSpace(spaceId, ctx) {
     if (spaceId === null || spaceId === undefined) {
       return { error: fail("Task space not selected", "EGO_TASK_SPACE_NOT_SELECTED") };
     }
     const space = state.getSpace(spaceId);
-    if (!space) {
+    if (!space || !visibleTo(space, ctx)) {
       return { error: fail(`Task space not found: ${spaceId}`, "EGO_TASK_SPACE_NOT_FOUND") };
     }
     return { space };
@@ -197,7 +268,7 @@ export function createBindings({ state, cdp, chrome }) {
       const send = (ctx && ctx.sendToHost) || sendToHost;
       if (send) send({ type: "cdpSendError", message: text, code });
     };
-    const resolved = resolveSpace(spaceId);
+    const resolved = resolveSpace(spaceId, ctx);
     if (resolved.error) {
       sendError(resolved.error.message, resolved.error.code);
       return { ok: true, value: null };
@@ -233,12 +304,26 @@ export function createBindings({ state, cdp, chrome }) {
       }
       return { ok: true, value: null };
     }
+    const params = msg.params || {};
+    if (!loopbackAllowed()) {
+      const path = msg.method === "Page.navigate" ? params.url : msg.method === "Target.createTarget" ? params.url : undefined;
+      if (isBlockedUrl(path)) {
+        const send = (ctx && ctx.sendToHost) || sendToHost;
+        if (send) {
+          send({
+            type: "cdpSendError",
+            message: `navigation to loopback/metadata address blocked by policy: ${path}`,
+            code: "EGO_OPERATION_FAILED",
+          });
+        }
+        return { ok: true, value: null };
+      }
+    }
     const denied = await authorizeSdkCdp(msg, space);
     if (denied) {
       sendError(denied, "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
     }
-    const params = msg.params || {};
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     cdp.forwardSdkMessage(message, { space });
     return { ok: true, value: null };
@@ -247,12 +332,38 @@ export function createBindings({ state, cdp, chrome }) {
   async function handleEgoCall({ method, args, spaceId }, ctx) {
     wireSdk(ctx);
     if (method === "sendCDPMessage") {
-      return handleSendCdp(args[0], spaceId, ctx);
+      const result = await handleSendCdp(args[0], spaceId, ctx);
+      if (audit) {
+        let cdpMethod = "";
+        try {
+          cdpMethod = JSON.parse(args[0]).method || "";
+        } catch {
+          cdpMethod = "invalid";
+        }
+        audit.record({ event: "cdp", caller: ctx && ctx.caller, space: spaceId, method: cdpMethod });
+      }
+      return result;
     }
+    if (audit && AUDITED_METHODS.has(method)) {
+      const result = await handleEgoCallInner({ method, args, spaceId }, ctx);
+      audit.record({
+        event: "egoCall",
+        caller: ctx && ctx.caller,
+        space: spaceId,
+        method,
+        ok: !!(result && result.ok),
+        code: result && result.code,
+      });
+      return result;
+    }
+    return handleEgoCallInner({ method, args, spaceId }, ctx);
+  }
+
+  async function handleEgoCallInner({ method, args, spaceId }, ctx) {
     const isTaskScoped = TASK_SCOPED.has(method);
     let space = null;
     if (isTaskScoped) {
-      const resolved = resolveSpace(spaceId);
+      const resolved = resolveSpace(spaceId, ctx);
       if (resolved.error) return resolved.error;
       space = resolved.space;
       if (GATED_METHODS.has(method) && space.control === "user") {
@@ -271,7 +382,7 @@ export function createBindings({ state, cdp, chrome }) {
         return {
           ok: true,
           value: {
-            taskSpaces: state.spaces().map((s) => ({
+            taskSpaces: state.spaces().filter((s) => visibleTo(s, ctx)).map((s) => ({
               id: s.id,
               taskId: s.name,
               name: s.name,
@@ -293,7 +404,8 @@ export function createBindings({ state, cdp, chrome }) {
           profileId = match.id;
         }
         const profile = state.profiles().find((p) => p.id === profileId);
-        if (state.findByName(name)) {
+        const clash = state.spaces().some((s) => visibleTo(s, ctx) && s.name === name);
+        if (clash) {
           return fail(`A task space named "${name}" already exists`, "EGO_TASK_SPACE_NAME_IN_USE");
         }
         const id = state.allocateSpaceId();
@@ -304,6 +416,7 @@ export function createBindings({ state, cdp, chrome }) {
           profileName: profile.name,
           tabs: [],
         });
+        newSpace.caller = callerKey(ctx);
         state.addSpace(newSpace);
         try {
           const created = await cdp.send("Target.createTarget", { url: "about:blank" });
@@ -319,7 +432,9 @@ export function createBindings({ state, cdp, chrome }) {
       case "claimTaskSpace": {
         const id = args[0];
         const target = state.getSpace(id);
-        if (!target) return fail(`Task space not found: ${id}`, "EGO_TASK_SPACE_NOT_FOUND");
+        if (!target || !visibleTo(target, ctx)) {
+          return fail(`Task space not found: ${id}`, "EGO_TASK_SPACE_NOT_FOUND");
+        }
         target.ownership = "agent";
         target.control = "agent";
         target.controlReason = null;
@@ -469,5 +584,5 @@ export function createBindings({ state, cdp, chrome }) {
     });
   }
 
-  return { handleEgoCall, describeSpaces };
+  return { handleEgoCall, describeSpaces, refreshNetworkPolicy };
 }

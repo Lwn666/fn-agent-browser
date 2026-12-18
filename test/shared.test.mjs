@@ -55,3 +55,19 @@ test("paths honour FNAB_HOME and FNAB_SOCKET", () => {
     else process.env.FNAB_SOCKET = prevSock;
   }
 });
+
+test("json line reader skips garbage instead of throwing", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { createJsonLineReader } = await import("../src/shared/ndjson.mjs");
+  const stream = new PassThrough();
+  const seen = [];
+  const invalid = [];
+  createJsonLineReader(stream, (msg) => seen.push(msg), (line) => invalid.push(line));
+  stream.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n');
+  stream.write('{"type":"ping"}\n');
+  stream.write('not json\n');
+  stream.write('{"type":"pong"}\n');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(seen, [{ type: "ping" }, { type: "pong" }]);
+  assert.ok(invalid.length >= 1);
+});

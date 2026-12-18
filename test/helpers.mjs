@@ -18,6 +18,7 @@ export function runCli(args, { input = "", env = {}, timeoutMs = 60000 } = {}) {
     const child = spawn(BIN_PATH, args, {
       env: {
         ...process.env,
+        FNAB_ALLOW_LOOPBACK: "1",
         PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
         ...env,
       },

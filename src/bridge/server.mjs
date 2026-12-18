@@ -3,9 +3,10 @@ import { chmod, rm } from "node:fs/promises";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 import { createHostLink } from "./host-link.mjs";
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, remote }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, remote, audit }) {
   let server = null;
   let conn = null;
+  let currentCaller = null;
   let roundSeq = 0;
   let runChain = Promise.resolve();
   const pendingRounds = new Map();
@@ -25,7 +26,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     },
     onMessage(msg) {
       if (msg.type === "egoCall") {
-        const ctx = { sendToHost: (m) => host.send(m) };
+        const ctx = { sendToHost: (m) => host.send(m), caller: currentCaller };
         Promise.resolve()
           .then(() =>
             handleEgoCall({ method: msg.method, args: msg.args, spaceId: msg.spaceId }, ctx),
@@ -60,6 +61,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         currentSend({ type: "done", code: msg.code });
         const resolve = pendingRounds.get(msg.id);
         pendingRounds.delete(msg.id);
+        if (audit) audit.record({ event: "round.end", caller: currentCaller, round: msg.id, code: msg.code });
         if (resolve) resolve();
       }
     },
@@ -67,6 +69,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
 
   function handleConnection(socket, mode = "local") {
     let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
+    const caller = { kind: mode, uid: null, tokenId: null, tokenName: null };
     createJsonLineReader(socket, (msg) => {
       if (peerState === "remote") {
         if (msg.type !== "auth" || typeof msg.token !== "string") {
@@ -81,6 +84,8 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         peerState = "trusted";
+        caller.tokenId = identity.id;
+        caller.tokenName = identity.name;
         writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
         return;
       }
@@ -99,6 +104,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         peerState = "trusted";
+        caller.uid = msg.uid;
         return;
       }
       if (msg.type === "ping") {
@@ -110,7 +116,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           () =>
             new Promise((resolve) => {
               conn = socket;
+              currentCaller = { ...caller };
               const id = ++roundSeq;
+              if (audit) audit.record({ event: "round.start", caller: currentCaller, round: id });
               pendingRounds.set(id, () => {
                 if (conn === socket) conn = null;
                 resolve();
@@ -122,7 +130,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                   resolve();
                 }
               });
-              host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script });
+              host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller });
             }),
         );
       }

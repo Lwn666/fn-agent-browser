@@ -47,6 +47,7 @@ const env = {
   EGO_BROWSER_REAL_E2E_CLI: path.join(root, "bin", "fn-agent-browser"),
   EGO_BROWSER_REAL_E2E_FORCE: "1",
   FNAB_HOME: home,
+  FNAB_ALLOW_LOOPBACK: "1",
 };
 if (only) env.EGO_BROWSER_REAL_E2E_ONLY = only;
 

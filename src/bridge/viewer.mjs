@@ -1,3 +1,5 @@
+import { fetchPatterns } from "./netpolicy.mjs";
+
 const KEY_CODES = {
   Enter: { code: "Enter", vk: 13, text: "\r" },
   Backspace: { code: "Backspace", vk: 8 },
@@ -12,10 +14,11 @@ const KEY_CODES = {
   End: { code: "End", vk: 35 },
 };
 
-export function createViewer({ cdp, state }) {
+export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
   const sessions = new Map();
   const attaching = new Map();
   const layouts = new Map();
+  const policyApplied = new Set();
 
   async function attach(targetId) {
     const existing = sessions.get(targetId);
@@ -26,6 +29,10 @@ export function createViewer({ cdp, state }) {
       const entry = { sessionId: res.sessionId };
       sessions.set(targetId, entry);
       cdp.send("Page.enable", {}, entry.sessionId).catch(() => {});
+      if (!isLoopbackAllowed()) {
+        policyApplied.add(entry.sessionId);
+        cdp.send("Fetch.enable", { patterns: fetchPatterns() }, entry.sessionId).catch(() => {});
+      }
       return entry;
     })().finally(() => attaching.delete(targetId));
     attaching.set(targetId, task);

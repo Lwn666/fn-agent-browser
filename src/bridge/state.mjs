@@ -8,6 +8,7 @@ export function createState({ stateFile }) {
   let nextSpaceId = 1;
   let authorizedUids = [];
   let remoteTokens = [];
+  let allowLoopback = false;
 
   if (stateFile && existsSync(stateFile)) {
     try {
@@ -18,6 +19,7 @@ export function createState({ stateFile }) {
       if (Array.isArray(data.authorizedUids)) {
         authorizedUids = data.authorizedUids.filter((u) => Number.isInteger(u) && u >= 0);
       }
+      if (typeof data.allowLoopback === "boolean") allowLoopback = data.allowLoopback;
       if (Array.isArray(data.remoteTokens)) {
         remoteTokens = data.remoteTokens.filter(
           (t) => t && typeof t.id === "string" && typeof t.hash === "string",
@@ -31,7 +33,7 @@ export function createState({ stateFile }) {
   function persist() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens }));
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, allowLoopback }));
     renameSync(tmp, stateFile);
   }
 
@@ -73,6 +75,14 @@ export function createState({ stateFile }) {
       authorizedUids = [...new Set(uids.filter((u) => Number.isInteger(u) && u >= 0))];
       persist();
       return [...authorizedUids];
+    },
+    allowLoopback() {
+      return allowLoopback;
+    },
+    setAllowLoopback(value) {
+      allowLoopback = !!value;
+      persist();
+      return allowLoopback;
     },
     tokens() {
       return remoteTokens.map(({ id, name, createdAt, lastUsedAt }) => ({

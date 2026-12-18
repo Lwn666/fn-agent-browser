@@ -8,6 +8,7 @@ import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../sh
 import { createBindings } from "./bindings.mjs";
 import { CdpConnection } from "./cdp.mjs";
 import { launchChromium } from "./chrome.mjs";
+import { createAuditLog } from "./audit.mjs";
 import { createGateway } from "./gateway.mjs";
 import { createBridge } from "./server.mjs";
 import { createState } from "./state.mjs";
@@ -56,7 +57,10 @@ async function main() {
   try {
     cdp = await CdpConnection.connect(chrome.wsUrl);
     const state = createState({ stateFile: stateFile() });
-    const bindings = createBindings({ state, cdp, chrome });
+    const loopbackAllowed = () =>
+      process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
+    const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
+    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit });
 
     const authorizePeer = publicSocket
       ? (uid) => uid === process.getuid() || uid === 0 || state.isAuthorized(uid)
@@ -67,6 +71,7 @@ async function main() {
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
       remote: { verifyToken: (token) => state.verifyToken(token) },
+      audit,
     });
     await bridge.listen();
     if (remotePort) {
@@ -94,7 +99,7 @@ async function main() {
     }
 
     if (gatewaySocket || gatewayPort) {
-      const viewer = createViewer({ cdp, state });
+      const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed });
       gateway = createGateway({
         state,
         bindings,
@@ -102,6 +107,7 @@ async function main() {
         wwwDir,
         requireAdmin: process.env.FNAB_GATEWAY_DEV !== "1",
         remotePort,
+        audit,
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
     }

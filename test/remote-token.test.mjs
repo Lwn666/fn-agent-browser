@@ -75,3 +75,51 @@ test("remote agents authenticate with a token over a TCP port", async (t) => {
   assert.equal(later.status, 1);
   assert.match(later.stderr, /invalid or revoked token/);
 });
+
+test("spaces are isolated per caller identity", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(() => stopBridge(home));
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+
+  const a = (await api(gatewayPort, "POST", "/api/tokens", { name: "agent-a" })).data;
+  const b = (await api(gatewayPort, "POST", "/api/tokens", { name: "agent-b" })).data;
+
+  const createA = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", a.token],
+    { input: 'await createTaskSpace("only-a"); console.log("A_CREATED=" + (await listTaskSpaces()).map(s => s.name).join(","))' },
+  );
+  assert.equal(createA.status, 0, createA.stdout + createA.stderr);
+  assert.match(createA.stdout, /A_CREATED=only-a/);
+
+  const viewB = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", b.token],
+    { input: 'const list = await listTaskSpaces(); console.log("B_SEES=" + list.length); const own = await createTaskSpace("only-b"); console.log("B_CREATED=" + own.id)' },
+  );
+  assert.equal(viewB.status, 0, viewB.stdout + viewB.stderr);
+  assert.match(viewB.stdout, /B_SEES=0/);
+
+  // Token A cannot reach token B's space by numeric id either.
+  const steal = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", a.token],
+    { input: `
+      const all = await listTaskSpaces();
+      console.log("A_SEES=" + all.map(s => s.name).join(","));
+      try { await claimTaskSpace(all[0].id + 1); console.log("CLAIM=unexpected"); }
+      catch (e) { console.log("CLAIM_ERR=" + (e.code || e.message)); }
+    ` },
+  );
+  assert.equal(steal.status, 0, steal.stdout + steal.stderr);
+  assert.match(steal.stdout, /A_SEES=only-a/);
+  assert.match(steal.stdout, /CLAIM_ERR=.*task space not found/i);
+});

@@ -110,6 +110,9 @@
       <button class="primary" id="tokenCreate">创建令牌</button>
     </div>
     <div id="tokenNew" style="display:none;margin-top:8px;padding:8px;background:#1e293b;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px;word-break:break-all;color:#fde68a"></div>
+    <label class="user-row" style="margin-top:14px;cursor:pointer"><input type="checkbox" id="allowLoopback"><span>允许浏览器访问本机回环地址（默认关闭）</span></label>
+    <h2 style="margin-top:16px">最近操作</h2>
+    <div id="auditList" style="font-family:ui-monospace,monospace;font-size:11px;line-height:1.5;color:#94a3b8;max-height:130px;overflow:auto;background:#0f141b;border-radius:6px;padding:6px 8px"></div>
     <div class="panel-actions">
       <button class="ghost" id="authCancel">取消</button>
       <button class="primary" id="authSave">保存</button>
@@ -695,10 +698,26 @@
       var extras = Array.from(authorized).filter(function (uid) { return !shown.has(uid) && uid !== state.packageUid; });
       $("extraUids").value = extras.join(",");
       $("tokenNew").style.display = "none";
+      $("allowLoopback").checked = !!state.allowLoopback;
       renderTokens();
+      renderAudit();
       $("panel").classList.add("open");
     }).catch(function (e) { toast(e.message); });
   }
+  function renderAudit() {
+    var box = $("auditList");
+    var entries = state.auditTail || state.audit || [];
+    box.textContent = entries.length ? entries.slice(-40).reverse().map(function (e) {
+      var who = e.caller ? (e.caller.tokenId ? "token:" + e.caller.tokenId : e.caller.uid != null ? "uid:" + e.caller.uid : "dev") : "";
+      return (e.at || "").slice(11, 19) + " " + (e.event || "") + " " + (e.method || "") + " " + (e.name ? "[" + e.name + "]" : "") + (who ? " " + who : "");
+    }).join("\n") : "（暂无）";
+  }
+  $("allowLoopback").addEventListener("change", function () {
+    var value = this.checked;
+    api("loopback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })
+      .then(function (d) { state.allowLoopback = d.allowLoopback; toast(d.allowLoopback ? "已允许访问回环地址" : "已屏蔽回环地址"); })
+      .catch(function (e) { toast(e.message); $("allowLoopback").checked = !value; });
+  });
   $("authBtn").addEventListener("click", openAuthPanel);
   $("authCancel").addEventListener("click", function () { $("panel").classList.remove("open"); });
   function renderTokens() {

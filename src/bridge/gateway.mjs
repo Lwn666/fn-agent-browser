@@ -66,7 +66,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0 }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null }) {
   let server = null;
   let socketPath = null;
 
@@ -121,6 +121,9 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         packageUid: process.getuid ? process.getuid() : null,
         tokens: state.tokens(),
         remotePort: remotePort || null,
+        allowLoopback: state.allowLoopback(),
+        audit: audit ? audit.recent(50) : [],
+        auditTail: audit ? audit.recent(100) : [],
       });
     }
 
@@ -134,6 +137,27 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (!Array.isArray(body.uids)) return sendJson(res, 400, { error: "uids array required" });
       const uids = state.setAuthorizedUids(body.uids.map(Number));
       return sendJson(res, 200, { authorizedUids: uids });
+    }
+
+    if (req.method === "POST" && pathname === "/api/loopback") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      const allow = state.setAllowLoopback(!!body.allow);
+      try {
+        bindings.refreshNetworkPolicy();
+        viewer.refreshNetworkPolicy();
+      } catch {
+        // best effort; new sessions pick up the policy on attach
+      }
+      return sendJson(res, 200, { allowLoopback: allow });
+    }
+
+    if (req.method === "GET" && pathname === "/api/audit") {
+      return sendJson(res, 200, { audit: audit ? audit.recent(200) : [] });
     }
 
     if (req.method === "POST" && pathname === "/api/tokens") {
@@ -179,12 +203,14 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       space.control = "user";
       space.controlReason = "manual_takeover";
       space.ownership = "agentDelegatedToUser";
+      if (audit) audit.record({ event: "takeover.hand-off", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
       return sendJson(res, 200, { ok: true, control: space.control });
     }
     if (action === "hand-back") {
       space.control = "agent";
       space.controlReason = null;
       space.ownership = "agent";
+      if (audit) audit.record({ event: "takeover.hand-back", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
       return sendJson(res, 200, { ok: true, control: space.control });
     }
     if (action === "activate-tab") {
