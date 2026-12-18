@@ -8,8 +8,10 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0f141b; color: #e8eef5; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
   #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  header { flex: none; padding: 8px 10px; background: #161d27; border-bottom: 1px solid #253041; }
+  header { flex: none; padding: 8px 10px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); background: #161d27; border-bottom: 1px solid #253041; }
   .topline { display: flex; align-items: center; gap: 8px; }
+  body.fnapp .topline { padding-right: 82px; }
+  body.fnapp header { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
   .title { font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; }
   .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #273244; color: #9fb0c7; white-space: nowrap; }
   .badge.user { background: #1f4d2e; color: #9ae6b4; }
@@ -40,7 +42,7 @@
   #controlBtn.pressed, #controlBtn:active { transform: scale(.95); filter: brightness(1.2); }
   #keys button.pressed::after { content: ""; }
   #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.01; border: 0; padding: 0; font-size: 16px; }
-  #cursor { position: absolute; width: 26px; height: 26px; margin: 0; pointer-events: none; display: none; z-index: 6; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+  #cursor { position: absolute; width: 17px; height: 17px; margin: 0; pointer-events: none; display: none; z-index: 6; filter: drop-shadow(0 1px 2px rgba(0,0,0,.75)); }
   #cursor.on { display: block; }
   #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: rgba(30, 41, 59, .96); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 20; max-width: 86vw; text-align: center; }
   #panel { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
@@ -60,7 +62,6 @@
     <div class="topline">
       <div class="title">Agent 浏览器</div>
       <span class="badge" id="modeBadge">连接中</span>
-      <button class="ghost" id="authBtn" style="padding:4px 9px;font-size:12px">授权</button>
     </div>
     <div class="controls">
       <select id="spaceSelect"></select>
@@ -87,6 +88,8 @@
       <button data-key="ArrowUp">↑</button>
       <button data-key="ArrowDown">↓</button>
       <button data-key="ArrowRight">→</button>
+      <button id="fsBtn">全屏</button>
+      <button id="authBtn">授权</button>
     </div>
     <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
   </footer>
@@ -109,6 +112,7 @@
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
+  if (/FNAppType\/|FNOS/i.test(navigator.userAgent || "")) document.body.classList.add("fnapp");
   var app = $("app"), stage = $("stage"), frame = $("frame"), ime = $("ime");
   var state = { spaces: [], users: [], authorizedUids: [], packageUid: null };
   var selectedId = null;
@@ -142,7 +146,7 @@
     });
   }
 
-  // ---- viewport sizing for iOS keyboard ----
+  // ---- viewport sizing for iOS keyboard and orientation changes ----
   function updateViewportBox() {
     var vv = window.visualViewport;
     if (vv) {
@@ -160,11 +164,20 @@
     }
     layoutFrame();
   }
+  function relayoutSoon() {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(updateViewportBox);
+    setTimeout(updateViewportBox, 120);
+    setTimeout(updateViewportBox, 350);
+  }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", updateViewportBox);
     window.visualViewport.addEventListener("scroll", updateViewportBox);
   }
-  window.addEventListener("resize", updateViewportBox);
+  window.addEventListener("resize", relayoutSoon);
+  window.addEventListener("orientationchange", relayoutSoon);
+  if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) {
+    window.screen.orientation.addEventListener("change", relayoutSoon);
+  }
 
   // ---- frame layout and transforms ----
   function layoutFrame() {
@@ -624,6 +637,18 @@
     if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
     if (document.activeElement === ime) ime.blur();
     else { ime.focus(); }
+  });
+  $("fsBtn").addEventListener("click", function () {
+    flash(this);
+    var root = document.documentElement;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen || function () {}).call(document);
+      return;
+    }
+    var req = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!req) { toast("当前环境不支持网页全屏，可在应用菜单切换桌面模式"); return; }
+    var p = req.call(root);
+    if (p && p.catch) p.catch(function () { toast("全屏被阻止；可在应用菜单切换桌面模式"); });
   });
   Array.prototype.forEach.call(document.querySelectorAll("#keys button[data-key]"), function (btn) {
     btn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); flash(btn); });

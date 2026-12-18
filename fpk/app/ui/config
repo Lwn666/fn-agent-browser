@@ -11,8 +11,18 @@
       "gatewaySocket": "app.sock",
       "gatewayPrefix": "/app/fn-agent-browser",
       "url": "/app/fn-agent-browser/",
-      "width": 1280,
-      "height": 820,
+      "feature": {
+        "app": {
+          "navigationStyle": "custom",
+          "navigationBarTextStyle": "auto",
+          "navigationBarBackgroundColor": "161d27",
+          "statusBarStyle": "default",
+          "backgroundColor": "0f141b",
+          "pageOrientation": "auto",
+          "desktopMode": "auto",
+          "hideCopyLink": true
+        }
+      },
       "control": {
         "accessPerm": "readonly",
         "portPerm": "hidden",
