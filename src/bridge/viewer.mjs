@@ -116,6 +116,12 @@ export function createViewer({ cdp, state }) {
           );
           return { ok: true };
         }
+        case "move": {
+          const x = px(event.x);
+          const y = py(event.y);
+          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
+          return { ok: true };
+        }
         case "wheel": {
           await cdp.send(
             "Input.dispatchMouseEvent",
@@ -140,11 +146,12 @@ export function createViewer({ cdp, state }) {
             windowsVirtualKeyCode: info.vk,
             nativeVirtualKeyCode: info.vk,
           };
-          await cdp.send(
-            "Input.dispatchKeyEvent",
-            { type: "rawKeyDown", ...base, ...(info.text ? { text: info.text } : {}) },
-            sid,
-          );
+          // A printable key must be sent as keyDown with text so the renderer
+          // inserts it; rawKeyDown alone only fires keydown listeners.
+          const down = info.text
+            ? { type: "keyDown", ...base, text: info.text, unmodifiedText: info.text }
+            : { type: "rawKeyDown", ...base };
+          await cdp.send("Input.dispatchKeyEvent", down, sid);
           await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }, sid);
           return { ok: true };
         }

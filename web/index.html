@@ -32,10 +32,16 @@
   #hint { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; padding: 4px 12px; border-radius: 999px; background: rgba(15, 20, 27, .82); color: #cbd5e1; pointer-events: none; white-space: nowrap; }
   footer { flex: none; background: #161d27; border-top: 1px solid #253041; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
   #composeBar { display: none; font-size: 13px; padding: 4px 8px; margin-bottom: 4px; background: #1e293b; border-radius: 6px; color: #fde68a; }
-  #keys { display: flex; gap: 6px; overflow-x: auto; }
-  #keys button { flex: none; padding: 7px 11px; font-size: 13px; }
+  #keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  #keys::-webkit-scrollbar { display: none; }
+  #keys button { flex: none; padding: 7px 11px; font-size: 13px; transition: background .08s, transform .08s; }
   #keys button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  #keys button.pressed, #keys button:active { background: #3b82f6; border-color: #60a5fa; color: #fff; transform: scale(.93); }
+  #controlBtn.pressed, #controlBtn:active { transform: scale(.95); filter: brightness(1.2); }
+  #keys button.pressed::after { content: ""; }
   #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.01; border: 0; padding: 0; font-size: 16px; }
+  #cursor { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 2px solid #60a5fa; background: rgba(96,165,250,.35); pointer-events: none; display: none; z-index: 5; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+  #cursor.on { display: block; }
   #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: rgba(30, 41, 59, .96); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 20; max-width: 86vw; text-align: center; }
   #panel { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
   #panel.open { display: flex; }
@@ -64,6 +70,7 @@
   <div id="tabs"></div>
   <main id="stage">
     <img id="frame" alt="">
+    <div id="cursor"></div>
     <div id="hint">只读观察中</div>
     <div id="empty">正在等待 Agent 任务…<br>Agent 创建空间后这里会显示页面画面</div>
   </main>
@@ -71,6 +78,7 @@
     <div id="composeBar"></div>
     <div id="keys">
       <button id="kbdBtn">键盘</button>
+      <button id="mouseBtn">鼠标</button>
       <button data-key="Enter">回车</button>
       <button data-key="Backspace">⌫</button>
       <button data-key="Tab">Tab</button>
@@ -330,19 +338,60 @@
     if (!r.width || !r.height) return null;
     return { x: (clientX - r.left) / r.width, y: (clientY - r.top) / r.height, inside: clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom };
   }
+  var inputChain = Promise.resolve();
   function sendInput(event) {
     var space = selectedSpace();
     if (!space || space.control !== "user") { toast("先点「接管」才能操作"); return Promise.resolve(); }
-    return api("space/" + space.id + "/input", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(event)
-    }).catch(function (e) { toast(e.message); });
+    // Serialize: the remote page must see text before the Enter that submits it.
+    inputChain = inputChain.then(function () {
+      return api("space/" + space.id + "/input", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(event)
+      }).catch(function (e) { toast(e.message); });
+    });
+    return inputChain;
   }
   function stagePoint(ev) {
     var r = stage.getBoundingClientRect();
     return { x: ev.clientX - r.left, y: ev.clientY - r.top };
   }
+
+  var mouseMode = false;
+  var cursorEl = $("cursor");
+  var lastMoveAt = 0;
+  var cursorPos = null;
+  function showCursor(clientX, clientY) {
+    var r = stage.getBoundingClientRect();
+    cursorPos = { x: clientX - r.left, y: clientY - r.top };
+    cursorEl.style.left = cursorPos.x + "px";
+    cursorEl.style.top = cursorPos.y + "px";
+    cursorEl.classList.add("on");
+  }
+  function hideCursor() { cursorEl.classList.remove("on"); cursorPos = null; }
+  function sendMove(clientX, clientY) {
+    var pt = remotePoint(clientX, clientY);
+    if (!pt || !pt.inside) return;
+    var now = Date.now();
+    if (now - lastMoveAt < 45) return;
+    lastMoveAt = now;
+    sendInput({ type: "move", x: pt.x, y: pt.y });
+  }
+  $("mouseBtn").addEventListener("click", function () {
+    flash(this);
+    mouseMode = !mouseMode;
+    this.classList.toggle("active", mouseMode);
+    if (mouseMode) {
+      toast("鼠标模式：拖动移动指针，点按点击");
+      if (!cursorPos) {
+        var r = stage.getBoundingClientRect();
+        showCursor(r.left + r.width / 2, r.top + r.height / 2);
+      }
+    } else {
+      hideCursor();
+      toast("已切回触屏滚动");
+    }
+  });
 
   stage.addEventListener("pointerdown", function (ev) {
     if (ev.target === frame || ev.target === stage) {
@@ -350,8 +399,9 @@
       var pt = stagePoint(ev);
       pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
       if (pointers.size === 1) {
-        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY };
+        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode };
         gesture = null;
+        if (mouseMode) { showCursor(ev.clientX, ev.clientY); sendMove(ev.clientX, ev.clientY); }
       } else if (pointers.size === 2) {
         var arr = Array.from(pointers.values());
         var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
@@ -385,6 +435,13 @@
       return;
     }
     if (!drag) return;
+    if (drag.mouse) {
+      var mx2 = ev.clientX - drag.startX, my2 = ev.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(mx2, my2) > 7) drag.moved = true;
+      showCursor(ev.clientX, ev.clientY);
+      sendMove(ev.clientX, ev.clientY);
+      return;
+    }
     var dxs = ev.clientX - drag.startX, dys = ev.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dxs, dys) > 7) drag.moved = true;
     if (view.zoom > 1.01) {
@@ -417,6 +474,7 @@
         var pt = remotePoint(d.startX, d.startY);
         if (pt && pt.inside) sendInput({ type: "click", x: pt.x, y: pt.y });
       }
+      if (d.mouse) showCursor(d.startX, d.startY);
     }
   }
   stage.addEventListener("pointerup", endPointer);
@@ -448,31 +506,74 @@
     ime.value = "";
     sendCompose("").then(function () { if (text) sendInput({ type: "text", text: text }); });
   });
-  ime.addEventListener("input", function (ev) {
-    if (composing || ev.isComposing) return;
-    var text = ime.value;
-    if (!text) return;
-    ime.value = "";
-    sendInput({ type: "text", text: text });
-  });
   var SPECIAL_KEYS = ["Enter", "Backspace", "Tab", "Escape", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete", "Home", "End"];
+  var lastKeySentAt = {};
+  function sendKey(key) {
+    lastKeySentAt[key] = Date.now();
+    return sendInput({ type: "key", key: key });
+  }
+  function recentKey(key) {
+    return Date.now() - (lastKeySentAt[key] || 0) < 120;
+  }
+  var lastNonEmptyAt = 0;
+  function enterShouldSubmit() {
+    // On iOS the Return key of a plain text field produces only an input event with
+    // insertLineBreak; the character typed just before it must still be delivered,
+    // so give the pending text a moment to land first.
+    return Date.now() - lastNonEmptyAt < 400;
+  }
   ime.addEventListener("keydown", function (ev) {
     if (ev.isComposing || composing) return;
     if (SPECIAL_KEYS.indexOf(ev.key) !== -1) {
       ev.preventDefault();
-      sendInput({ type: "key", key: ev.key });
+      sendKey(ev.key);
     }
   });
+  // Some WebViews report the keyboard Return key only as keyup or as an input event.
+  ime.addEventListener("keyup", function (ev) {
+    if (ev.key !== "Enter" || ev.isComposing || composing || recentKey("Enter")) return;
+    sendKey("Enter");
+  });
+  ime.addEventListener("input", function (ev) {
+    if (composing || ev.isComposing) return;
+    if (ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph") {
+      ime.value = "";
+      if (!recentKey("Enter")) {
+        setTimeout(function () {
+          if (!recentKey("Enter")) sendKey("Enter");
+        }, enterShouldSubmit() ? 180 : 0);
+      }
+      return;
+    }
+    var text = ime.value;
+    if (!text) {
+      if (ev.inputType && ev.inputType.indexOf("delete") === 0 && !recentKey("Backspace")) {
+        sendKey("Backspace");
+      }
+      return;
+    }
+    ime.value = "";
+    lastNonEmptyAt = Date.now();
+    sendInput({ type: "text", text: text });
+  });
+  function flash(btn) {
+    btn.classList.add("pressed");
+    clearTimeout(btn._flashTimer);
+    btn._flashTimer = setTimeout(function () { btn.classList.remove("pressed"); }, 160);
+  }
+  $("controlBtn").addEventListener("pointerdown", function () { flash(this); });
   $("kbdBtn").addEventListener("click", function () {
+    flash(this);
     if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
     if (document.activeElement === ime) ime.blur();
     else { ime.focus(); }
   });
   Array.prototype.forEach.call(document.querySelectorAll("#keys button[data-key]"), function (btn) {
-    btn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); });
+    btn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); flash(btn); });
     btn.addEventListener("click", function () {
+      flash(btn);
       if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
-      sendInput({ type: "key", key: btn.getAttribute("data-key") });
+      sendKey(btn.getAttribute("data-key"));
     });
   });
 
