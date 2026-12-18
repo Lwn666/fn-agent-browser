@@ -4,7 +4,7 @@
 本仓库提交：`28221b1`（分支 `0a-bridge-probe`）
 ego-lite 提交：`aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`（MIT）
 浏览器：Google Chrome for Testing 159.0.8154.112（`chrome-linux64`，`--headless=new`）
-运行命令：`node scripts/run-e2e.mjs`
+运行命令：`node scripts/run-e2e.mjs`；判定检查：`node scripts/check-0a.mjs`（只看必须通过的 82 个用例是否全过，退出码 0 即过）
 
 ## 摘要（运行器原始输出）
 
