@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent 浏览器探针</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; background: #f4f6f9; color: #1c2430; }
+  body { padding: 12px; padding-bottom: 40px; }
+  h1 { font-size: 18px; margin: 4px 0 10px; }
+  .card { background: #fff; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .card h2 { font-size: 14px; margin: 0 0 8px; color: #4a5568; }
+  .big { font-size: 30px; font-weight: 700; line-height: 1.1; }
+  .row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 2px 0; }
+  .row span:first-child { color: #667085; flex: none; }
+  .row span:last-child { font-family: ui-monospace, Menlo, monospace; text-align: right; word-break: break-all; }
+  #touchpad { position: relative; height: 170px; border: 2px dashed #a0aec0; border-radius: 10px; background: #fbfcfe; touch-action: none; overflow: hidden; user-select: none; }
+  #touchpad .hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #8a94a6; font-size: 13px; pointer-events: none; }
+  .dot { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(49,130,206,.75); color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  input[type=text], textarea { width: 100%; font-size: 16px; padding: 10px; border: 1px solid #cbd5e0; border-radius: 8px; background: #fff; color: #1c2430; }
+  textarea { height: 64px; resize: none; }
+  .btn { appearance: none; border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; background: #3182ce; color: #fff; margin-right: 8px; }
+  .btn.ghost { background: #e2e8f0; color: #2d3748; }
+  #inputValue { min-height: 22px; font-family: ui-monospace, Menlo, monospace; font-size: 15px; white-space: pre-wrap; word-break: break-all; background: #f7fafc; border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+  #log { font-family: ui-monospace, Menlo, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; background: #f7fafc; border-radius: 6px; padding: 6px 8px; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #e2e8f0; color: #2d3748; margin-left: 6px; vertical-align: middle; }
+  .tag.on { background: #c6f6d5; color: #22543d; }
+  .tag.warn { background: #fed7d7; color: #742a2a; }
+  #summary { font-family: ui-monospace, Menlo, monospace; font-size: 12px; white-space: pre-wrap; background: #ebf8ff; border-radius: 6px; padding: 8px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Agent 浏览器探针 <span class="tag" id="uaTag">加载中</span></h1>
+
+<div class="card">
+  <h2>1. 同时触点</h2>
+  <div class="row"><span>当前触点数</span><span id="touchNow">0</span></div>
+  <div class="row"><span>本次最大触点数</span><span class="big" id="touchMax">0</span></div>
+  <div id="touchpad"><div class="hint">请用多根手指同时按住这里</div></div>
+  <div class="row"><span>最近事件</span><span id="lastPointer">—</span></div>
+  <button class="btn ghost" id="resetTouch" style="margin-top:8px">重置计数</button>
+</div>
+
+<div class="card">
+  <h2>2. 键盘与视口</h2>
+  <div class="row"><span>键盘状态</span><span><span class="tag" id="kbdTag">未弹起</span></span></div>
+  <div class="row"><span>innerWidth × innerHeight</span><span id="innerSize">—</span></div>
+  <div class="row"><span>visualViewport 宽 × 高</span><span id="vvSize">—</span></div>
+  <div class="row"><span>visualViewport 偏移 / 缩放</span><span id="vvOffset">—</span></div>
+  <div class="row"><span>初始 innerHeight / 最小 vv 高</span><span id="heightStats">—</span></div>
+  <div class="row"><span>documentElement 客户区</span><span id="docSize">—</span></div>
+  <div class="row"><span>screen / dpr</span><span id="screenInfo">—</span></div>
+  <div class="row"><span>安全区 inset (t/r/b/l)</span><span id="safeArea">—</span></div>
+  <div class="row"><span>焦点元素</span><span id="activeEl">—</span></div>
+</div>
+
+<div class="card">
+  <h2>3. 输入法（中文输入）</h2>
+  <input type="text" id="textInput" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="点这里，用中文输入法打字">
+  <div id="inputValue">（尚未输入）</div>
+  <div class="row" style="margin-top:6px"><span>组合输入中</span><span id="composing">否</span></div>
+  <div class="row"><span>已上屏值长度</span><span id="valueLen">0</span></div>
+  <textarea id="multiInput" inputmode="text" autocomplete="off" placeholder="多行输入框（换行测试）" style="margin-top:8px"></textarea>
+  <div style="margin-top:8px">
+    <button class="btn ghost" id="clearInput">清空</button>
+    <button class="btn" id="focusInput">聚焦输入框</button>
+    <button class="btn ghost" id="blurInput">收起键盘</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>4. 报告与事件</h2>
+  <div id="summary">—</div>
+  <div style="margin-top:8px">
+    <button class="btn ghost" id="copyReport">复制报告</button>
+    <button class="btn ghost" id="clearLog">清空日志</button>
+  </div>
+  <div id="log" style="margin-top:8px"></div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var events = [];
+  function now() {
+    var d = new Date();
+    return d.toTimeString().slice(0, 8) + "." + String(d.getMilliseconds()).padStart(3, "0");
+  }
+  function log(line) {
+    events.push(now() + " " + line);
+    if (events.length > 200) events.shift();
+    $("log").textContent = events.join("\n");
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  // ---- 1. touch ----
+  var touchNow = 0, touchMax = 0, dots = {};
+  function renderDots(list) {
+    var pad = $("touchpad");
+    var alive = {};
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      alive[t.identifier] = true;
+      var dot = dots[t.identifier];
+      if (!dot) {
+        dot = document.createElement("div");
+        dot.className = "dot";
+        pad.appendChild(dot);
+        dots[t.identifier] = dot;
+      }
+      dot.textContent = String(t.identifier);
+      var r = pad.getBoundingClientRect();
+      dot.style.left = (t.clientX - r.left) + "px";
+      dot.style.top = (t.clientY - r.top) + "px";
+    }
+    Object.keys(dots).forEach(function (id) {
+      if (!alive[id]) { dots[id].remove(); delete dots[id]; }
+    });
+  }
+  function onTouch(type, e) {
+    touchNow = e.touches ? e.touches.length : 0;
+    if (touchNow > touchMax) touchMax = touchNow;
+    $("touchNow").textContent = String(touchNow);
+    $("touchMax").textContent = String(touchMax);
+    $("lastPointer").textContent = type + " touches=" + touchNow + " changed=" + (e.changedTouches ? e.changedTouches.length : 0);
+    renderDots(e.touches || []);
+    log("touch " + type + " touches=" + touchNow);
+  }
+  ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(function (t) {
+    $("touchpad").addEventListener(t, function (e) { e.preventDefault(); onTouch(t, e); }, { passive: false });
+  });
+  $("touchpad").addEventListener("pointerdown", function (e) { log("pointerdown " + e.pointerType + " id=" + e.pointerId); });
+  $("resetTouch").addEventListener("click", function () { touchMax = 0; $("touchMax").textContent = "0"; log("touch reset"); });
+
+  // ---- 2. viewport ----
+  var initialInnerH = window.innerHeight;
+  var minVVH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  var kbdOpen = false;
+  function refreshViewport(why) {
+    var vv = window.visualViewport;
+    var w = window.innerWidth, h = window.innerHeight;
+    $("innerSize").textContent = w + " × " + h;
+    if (vv) {
+      $("vvSize").textContent = Math.round(vv.width) + " × " + Math.round(vv.height);
+      $("vvOffset").textContent = Math.round(vv.offsetLeft) + "," + Math.round(vv.offsetTop) + " scale=" + vv.scale.toFixed(2);
+      if (vv.height < minVVH) minVVH = vv.height;
+      kbdOpen = vv.height < initialInnerH * 0.8;
+    } else {
+      $("vvSize").textContent = "不支持 visualViewport";
+      $("vvOffset").textContent = "—";
+      kbdOpen = h < initialInnerH * 0.8;
+    }
+    $("heightStats").textContent = initialInnerH + " / " + Math.round(minVVH);
+    $("docSize").textContent = document.documentElement.clientWidth + " × " + document.documentElement.clientHeight;
+    $("screenInfo").textContent = screen.width + "×" + screen.height + " avail " + screen.availWidth + "×" + screen.availHeight + " dpr=" + window.devicePixelRatio;
+    var cs = getComputedStyle(document.documentElement);
+    $("safeArea").textContent = [cs.getPropertyValue("--sat"), cs.getPropertyValue("--sar"), cs.getPropertyValue("--sab"), cs.getPropertyValue("--sal")].join(" / ");
+    var kt = $("kbdTag");
+    kt.textContent = kbdOpen ? "弹起" : "未弹起";
+    kt.className = "tag" + (kbdOpen ? " on" : "");
+    var ae = document.activeElement;
+    $("activeEl").textContent = ae ? (ae.tagName + (ae.id ? "#" + ae.id : "")) : "—";
+    if (why) log("viewport " + why + " inner=" + w + "x" + h + (vv ? " vv=" + Math.round(vv.width) + "x" + Math.round(vv.height) : ""));
+  }
+  window.addEventListener("resize", function () { refreshViewport("resize"); });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", function () { refreshViewport("vv-resize"); });
+    window.visualViewport.addEventListener("scroll", function () { refreshViewport("vv-scroll"); });
+  }
+  document.addEventListener("focusin", function (e) { log("focusin " + e.target.tagName + (e.target.id ? "#" + e.target.id : "")); setTimeout(function () { refreshViewport("focusin"); }, 300); });
+  document.addEventListener("focusout", function (e) { log("focusout " + e.target.tagName); setTimeout(function () { refreshViewport("focusout"); }, 300); });
+
+  // ---- 3. IME ----
+  var input = $("textInput");
+  var composing = false;
+  function refreshInput() {
+    $("inputValue").textContent = input.value || "（尚未输入）";
+    $("valueLen").textContent = String(input.value.length);
+    $("composing").textContent = composing ? "是" : "否";
+  }
+  input.addEventListener("compositionstart", function (e) { composing = true; log("compositionstart data=" + JSON.stringify(e.data || "")); refreshInput(); });
+  input.addEventListener("compositionupdate", function (e) { log("compositionupdate data=" + JSON.stringify(e.data || "")); refreshInput(); });
+  input.addEventListener("compositionend", function (e) { composing = false; log("compositionend data=" + JSON.stringify(e.data || "") + " value=" + JSON.stringify(input.value)); refreshInput(); });
+  input.addEventListener("input", function (e) { log("input type=" + e.inputType + " isComposing=" + !!e.isComposing + " value=" + JSON.stringify(input.value)); refreshInput(); });
+  input.addEventListener("keydown", function (e) { log("keydown key=" + e.key + " code=" + e.code + " isComposing=" + !!e.isComposing); });
+  $("multiInput").addEventListener("input", function (e) { log("textarea input type=" + e.inputType + " len=" + $("multiInput").value.length); });
+  $("clearInput").addEventListener("click", function () { input.value = ""; $("multiInput").value = ""; refreshInput(); log("input cleared"); });
+  $("focusInput").addEventListener("click", function () { input.focus(); log("focus button"); });
+  $("blurInput").addEventListener("click", function () { input.blur(); $("multiInput").blur(); log("blur button"); });
+
+  // ---- 4. report ----
+  function report() {
+    var vv = window.visualViewport;
+    return [
+      "ua=" + navigator.userAgent,
+      "platform=" + (navigator.platform || "?") + " maxTouchPoints=" + (navigator.maxTouchPoints || 0),
+      "screen=" + screen.width + "x" + screen.height + " dpr=" + window.devicePixelRatio,
+      "inner=" + window.innerWidth + "x" + window.innerHeight + " initialInnerH=" + initialInnerH,
+      "vv=" + (vv ? Math.round(vv.width) + "x" + Math.round(vv.height) + " offset=" + Math.round(vv.offsetLeft) + "," + Math.round(vv.offsetTop) + " scale=" + vv.scale.toFixed(2) : "none") + " minVVH=" + Math.round(minVVH),
+      "keyboard=" + (kbdOpen ? "open" : "closed"),
+      "touchMax=" + touchMax + " touchNow=" + touchNow,
+      "input=" + JSON.stringify(input.value) + " composing=" + composing,
+      "iframe=" + (window.parent !== window) + " top=" + (window.top === window),
+      "viewport=" + document.querySelector('meta[name=viewport]').content,
+      "time=" + new Date().toISOString()
+    ].join("\n");
+  }
+  function refreshSummary() { $("summary").textContent = report(); }
+  setInterval(refreshSummary, 1000);
+  refreshSummary();
+  $("copyReport").addEventListener("click", function () {
+    var text = report();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { log("report copied"); }, function () { log("copy failed"); });
+    } else {
+      var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); log("report copied (execCommand)"); } catch (err) { log("copy failed: " + err); }
+      ta.remove();
+    }
+  });
+  $("clearLog").addEventListener("click", function () { events = []; $("log").textContent = ""; });
+
+  // initial state
+  $("uaTag").textContent = /Android/i.test(navigator.userAgent) ? "Android" : (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? "iOS" : "其他");
+  refreshViewport("init");
+  refreshInput();
+  log("probe ready; maxTouchPoints=" + (navigator.maxTouchPoints || 0));
+})();
+</script>
+</body>
+</html>

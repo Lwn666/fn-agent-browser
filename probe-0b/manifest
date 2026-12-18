@@ -1,0 +1,11 @@
+appname               = fnab-probe
+version               = 1.0.0
+display_name          = Agent 浏览器探针
+desc                  = 触屏、键盘与输入法探针（阶段 0b）
+platform              = x86
+source                = thirdparty
+maintainer            = Lwn666
+distributor           = Lwn666
+desktop_uidir         = ui
+desktop_applaunchname = fnab-probe.Application
+micro_app             = true

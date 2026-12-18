@@ -1,0 +1,25 @@
+{
+  ".url": {
+    "fnab-probe.Application": {
+      "title": "Agent 浏览器探针",
+      "desc": "触屏、键盘与输入法探针",
+      "icon": "images/icon_256.png",
+      "type": "iframe",
+      "microApp": true,
+      "port": "",
+      "protocol": "http",
+      "gatewaySocket": "app.sock",
+      "gatewayPrefix": "/app/fnab-probe",
+      "url": "/app/fnab-probe/index.html",
+      "width": 1280,
+      "height": 820,
+      "control": {
+        "accessPerm": "readonly",
+        "portPerm": "hidden",
+        "pathPerm": "hidden",
+        "fullUrlPerm": "hidden"
+      },
+      "allUsers": false
+    }
+  }
+}
