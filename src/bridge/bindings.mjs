@@ -570,6 +570,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         ownership: space.ownership,
         controlReason: space.controlReason,
         agentState: space.agentState,
+        caller: space.caller || null,
         activeTargetId: live.includes(space.activeTargetId) ? space.activeTargetId : live[0] || null,
         tabs: live.map((targetId) => {
           const info = byId.get(targetId);

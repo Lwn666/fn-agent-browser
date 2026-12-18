@@ -40,6 +40,22 @@ function readBody(req) {
   });
 }
 
+async function readPasswdNames() {
+  const names = new Map();
+  try {
+    const text = await readFile("/etc/passwd", "utf8");
+    for (const line of text.split("\n")) {
+      const parts = line.split(":");
+      if (parts.length < 3) continue;
+      const uid = Number(parts[2]);
+      if (Number.isInteger(uid)) names.set(uid, parts[0]);
+    }
+  } catch {
+    // no passwd
+  }
+  return names;
+}
+
 async function readSystemUsers() {
   try {
     const text = await readFile("/etc/passwd", "utf8");
@@ -112,8 +128,24 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     }
 
     if (req.method === "GET" && pathname === "/api/state") {
-      const spaces = await bindings.describeSpaces();
+      const rawSpaces = await bindings.describeSpaces();
       const users = await readSystemUsers();
+      const passwd = await readPasswdNames();
+      const tokens = state.tokens();
+      const tokenName = new Map(tokens.map((t) => [t.id, t.name]));
+      const spaces = rawSpaces.map((s) => {
+        let callerName = "";
+        const caller = s.caller || "";
+        if (caller.startsWith("token:")) {
+          callerName = tokenName.get(caller.slice(6)) || "已吊销令牌";
+        } else if (caller.startsWith("uid:")) {
+          const uid = Number(caller.slice(4));
+          callerName = passwd.get(uid) ? `${passwd.get(uid)} (uid ${uid})` : `uid ${uid}`;
+        } else if (caller === "dev") {
+          callerName = "本机开发模式";
+        }
+        return { ...s, callerName };
+      });
       return sendJson(res, 200, {
         spaces,
         users,

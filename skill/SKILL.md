@@ -54,8 +54,11 @@ caller cannot read. Use `page.screenshot({ encoding: "base64" })` to get the PNG
 as a base64 string instead (also supports `fullPage` and `clip`).
 
 `page.fetch()` runs inside the page and obeys browser CORS. For cross-origin data
-use `page.evaluate()` on a same-origin API, or `page.cdp("Page.captureScreenshot")`.
-Downloads and file uploads are not supported in this build.
+call Node's global `fetch()` directly in the script (the script runs on the NAS, so
+there is no CORS and it uses the NAS network), e.g. `const res = await fetch(url)`.
+`page.evaluate()` against a same-origin API or `page.cdp("Page.captureScreenshot")`
+also work. File uploads and downloads are not supported in this build: `page.setInputFiles`,
+`page.waitForFileChooser` and `page.waitForEvent("download")` throw a clear error.
 
 ## Rules on fnOS
 

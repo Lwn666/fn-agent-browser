@@ -1,0 +1,37 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index e3ce774..d5ba479 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -2499,7 +2499,11 @@ class Page {
+     }
+     validatePublicApiOptions("Page.waitForEvent", options);
+     const timeoutMs = options.timeout ?? 10_000;
+-    if (event === "download") return this.#waitForDownload(timeoutMs);
++    if (event === "download") {
++      throw new Error(
++        "page.waitForEvent(\"download\") is not supported in fn-agent-browser (downloads are disabled)",
++      );
++    }
+ 
+     // Subscribe synchronously so the common `const pending = waitForEvent();
+     // await click()` pattern cannot miss a popup created by the click.
+@@ -3114,6 +3118,9 @@ class Page {
+     selector: string,
+     path: string | string[],
+   ): Promise<PageActionReceipt> {
++    throw new Error(
++      "page.setInputFiles is not supported in fn-agent-browser (file uploads are disabled)",
++    );
+     return this.#runAction(
+       selector,
+       (sessionId, refMap, iframeSessions, services) =>
+@@ -3132,6 +3139,9 @@ class Page {
+   waitForFileChooser(
+     options: PageWaitForFileChooserOptions = {},
+   ): Promise<FileChooser> {
++    throw new Error(
++      "page.waitForFileChooser is not supported in fn-agent-browser (file uploads are disabled)",
++    );
+     validatePublicApiOptions("Page.waitForFileChooser", options);
+     const timeoutMs = options.timeout ?? 10_000;
+     if (this.#pendingFileChooser) {
