@@ -50,6 +50,8 @@ async function main() {
   const publicSocket = process.env.FNAB_PUBLIC_SOCKET || "";
   const gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
   const gatewayPort = process.env.FNAB_GATEWAY_PORT ? Number(process.env.FNAB_GATEWAY_PORT) : 0;
+  const remotePort = process.env.FNAB_REMOTE_PORT ? Number(process.env.FNAB_REMOTE_PORT) : 0;
+  const remoteHost = process.env.FNAB_REMOTE_HOST || "0.0.0.0";
   const wwwDir = process.env.FNAB_WWW_DIR || path.join(root, "web");
   try {
     cdp = await CdpConnection.connect(chrome.wsUrl);
@@ -64,8 +66,12 @@ async function main() {
       hostScript,
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
+      remote: { verifyToken: (token) => state.verifyToken(token) },
     });
     await bridge.listen();
+    if (remotePort) {
+      await bridge.listenRemote({ port: remotePort, host: remoteHost });
+    }
 
     if (publicSocket) {
       const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
@@ -95,6 +101,7 @@ async function main() {
         viewer,
         wwwDir,
         requireAdmin: process.env.FNAB_GATEWAY_DEV !== "1",
+        remotePort,
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
     }

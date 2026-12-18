@@ -15,8 +15,13 @@ const USAGE = `fn-agent-browser — drive a headless browser on fnOS from an age
 
 Usage:
   fn-agent-browser nodejs [--sdk-path <bundle>]   run the script on stdin
-  fn-agent-browser skill [--sdk-path <bundle>]    print the usage guide
+  fn-agent-browser nodejs --remote host:port --token <token>
+  fn-agent-browser skill [--sdk] [--sdk-path <bundle>]
+                                                  print the fnOS usage guide (--sdk: full API)
   fn-agent-browser help                           show this text
+
+Remote agents need a token created on the app page (授权 → 远程 Agent 令牌).
+The token can also be passed as FNAB_TOKEN; --remote defaults to FNAB_REMOTE.
 `;
 
 function connectOnce() {
@@ -72,19 +77,84 @@ function parseSdkPathArgs(args) {
   return { error: false, sdkPath: sdkPath || defaultSdkPath };
 }
 
+function parseRemoteAddr(value) {
+  const text = String(value || "").trim();
+  const index = text.lastIndexOf(":");
+  if (index <= 0) return null;
+  const host = text.slice(0, index).replace(/^\[|\]$/g, "");
+  const port = Number(text.slice(index + 1));
+  if (!host || !Number.isInteger(port) || port <= 0) return null;
+  return { host, port };
+}
+
+async function connectRemote(addr, token) {
+  return await new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: addr.host, port: addr.port });
+    let settled = false;
+    const timer = setTimeout(
+      () => fail(new Error("remote bridge did not accept the token within 10s")),
+      10000,
+    );
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      reject(error);
+    };
+    createJsonLineReader(socket, (msg) => {
+      if (settled) return;
+      if (msg.type === "fatal") return fail(new Error(msg.message || "authentication failed"));
+      if (msg.type !== "authed") return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeListener("error", fail);
+      resolve(socket);
+    });
+    socket.once("error", fail);
+    socket.once("connect", () => writeJsonLine(socket, { type: "auth", token }));
+  });
+}
+
 async function runNodejs(args) {
-  const parsed = parseSdkPathArgs(args);
+  let remote = process.env.FNAB_REMOTE || "";
+  let token = process.env.FNAB_TOKEN || "";
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--remote" && i + 1 < args.length) remote = args[++i];
+    else if (args[i] === "--token" && i + 1 < args.length) token = args[++i];
+    else rest.push(args[i]);
+  }
+  const parsed = parseSdkPathArgs(rest);
   if (parsed.error) {
     process.stderr.write(USAGE);
     return 2;
   }
   const script = await readStdin();
   let socket;
-  try {
-    socket = await ensureBridge();
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    return 1;
+  if (remote) {
+    const addr = parseRemoteAddr(remote);
+    if (!addr) {
+      process.stderr.write(`invalid remote address: ${remote} (expected host:port)\n`);
+      return 2;
+    }
+    if (!token) {
+      process.stderr.write("remote mode needs a token (--token or FNAB_TOKEN)\n");
+      return 2;
+    }
+    try {
+      socket = await connectRemote(addr, token);
+    } catch (error) {
+      process.stderr.write(`${error.message}\n`);
+      return 1;
+    }
+  } else {
+    try {
+      socket = await ensureBridge();
+    } catch (error) {
+      process.stderr.write(`${error.message}\n`);
+      return 1;
+    }
   }
   return await new Promise((resolve) => {
     createJsonLineReader(socket, (msg) => {
@@ -105,22 +175,34 @@ async function runNodejs(args) {
 }
 
 async function runSkill(args) {
-  const parsed = parseSdkPathArgs(args);
+  const sdk = args.includes("--sdk");
+  const rest = args.filter((a) => a !== "--sdk");
+  const parsed = parseSdkPathArgs(rest);
   if (parsed.error) {
     process.stderr.write(USAGE);
     return 2;
   }
-  const dir = path.dirname(parsed.sdkPath);
-  const guideDir = path.join(dir, "ego-browser");
-  const guide = path.join(guideDir, "SKILL.md");
+  const sdkDir = path.dirname(parsed.sdkPath);
+  const sdkGuideDir = path.join(sdkDir, "ego-browser");
+  const sdkGuide = path.join(sdkGuideDir, "SKILL.md");
+  const localGuide = path.join(root, "skill/SKILL.md");
   if (parsed.sdkPath !== defaultSdkPath) {
-    process.stdout.write(`[ego-browser:skill] source=sdk-path dir=${guideDir}\n`);
+    process.stdout.write(`[ego-browser:skill] source=sdk-path dir=${sdkGuideDir}\n`);
+  }
+  if (!sdk) {
+    try {
+      process.stdout.write(await readFile(localGuide, "utf8"));
+      process.stdout.write(`\n[fn-agent-browser:skill] full SDK reference: fn-agent-browser skill --sdk\n`);
+      return 0;
+    } catch {
+      // fall through to the SDK guide
+    }
   }
   try {
-    process.stdout.write(await readFile(guide, "utf8"));
+    process.stdout.write(await readFile(sdkGuide, "utf8"));
     return 0;
   } catch {
-    process.stderr.write(`usage guide not found: ${guide}\n`);
+    process.stderr.write(`usage guide not found: ${sdkGuide}\n`);
     return 1;
   }
 }

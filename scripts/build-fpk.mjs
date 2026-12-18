@@ -44,6 +44,8 @@ function main() {
   cpSync(path.join(root, "fpk/bin"), path.join(app, "bin"), { recursive: true });
   mkdirSync(path.join(app, "www"), { recursive: true });
   cpSync(path.join(root, "web/index.html"), path.join(app, "www/index.html"));
+  mkdirSync(path.join(app, "skill"), { recursive: true });
+  cpSync(path.join(root, "skill/SKILL.md"), path.join(app, "skill/SKILL.md"));
   copyDir(path.join(root, "src"), path.join(app, "src"));
   copyDir(path.join(root, "vendor/ego-sdk"), path.join(app, "vendor/ego-sdk"));
   if (!existsSync(path.join(root, "vendor/chromium/chrome"))) {

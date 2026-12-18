@@ -66,7 +66,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0 }) {
   let server = null;
   let socketPath = null;
 
@@ -119,6 +119,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         users,
         authorizedUids: state.authorizedUids(),
         packageUid: process.getuid ? process.getuid() : null,
+        tokens: state.tokens(),
+        remotePort: remotePort || null,
       });
     }
 
@@ -132,6 +134,24 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (!Array.isArray(body.uids)) return sendJson(res, 400, { error: "uids array required" });
       const uids = state.setAuthorizedUids(body.uids.map(Number));
       return sendJson(res, 200, { authorizedUids: uids });
+    }
+
+    if (req.method === "POST" && pathname === "/api/tokens") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      const created = state.createToken(body.name);
+      return sendJson(res, 200, { token: created.token, id: created.id, name: created.name, tokens: state.tokens() });
+    }
+
+    const tokenMatch = /^\/api\/tokens\/([^/]+)$/.exec(pathname);
+    if (tokenMatch && req.method === "DELETE") {
+      const ok = state.revokeToken(decodeURIComponent(tokenMatch[1]));
+      if (!ok) return sendJson(res, 404, { error: "token not found" });
+      return sendJson(res, 200, { ok: true, tokens: state.tokens() });
     }
 
     const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab)$/.exec(pathname);

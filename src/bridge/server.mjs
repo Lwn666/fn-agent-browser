@@ -3,7 +3,7 @@ import { chmod, rm } from "node:fs/promises";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 import { createHostLink } from "./host-link.mjs";
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, remote }) {
   let server = null;
   let conn = null;
   let roundSeq = 0;
@@ -65,9 +65,25 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     },
   });
 
-  function handleConnection(socket) {
-    let peerState = authorizePeer ? "pending" : "trusted";
+  function handleConnection(socket, mode = "local") {
+    let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
     createJsonLineReader(socket, (msg) => {
+      if (peerState === "remote") {
+        if (msg.type !== "auth" || typeof msg.token !== "string") {
+          writeJsonLine(socket, { type: "fatal", message: "authentication required: send {type:'auth',token}" });
+          socket.end();
+          return;
+        }
+        const identity = remote && remote.verifyToken ? remote.verifyToken(msg.token) : null;
+        if (!identity) {
+          writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
+          socket.end();
+          return;
+        }
+        peerState = "trusted";
+        writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
+        return;
+      }
       if (peerState === "pending") {
         if (msg.type !== "peer" || !Number.isInteger(msg.uid)) {
           writeJsonLine(socket, { type: "fatal", message: "missing peer credentials" });
@@ -114,6 +130,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     socket.on("error", () => {});
   }
 
+  let remoteServer = null;
+  let remotePort = null;
+
   return {
     async listen() {
       await rm(socketPath, { force: true });
@@ -127,9 +146,30 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       });
       await chmod(socketPath, 0o600);
     },
+    async listenRemote({ port, host = "0.0.0.0" } = {}) {
+      if (!port) return null;
+      remoteServer = net.createServer((socket) => handleConnection(socket, "remote"));
+      await new Promise((resolve, reject) => {
+        remoteServer.once("error", reject);
+        remoteServer.listen(port, host, () => {
+          remoteServer.removeListener("error", reject);
+          remotePort = remoteServer.address().port;
+          resolve();
+        });
+      });
+      return { port: remotePort, host };
+    },
+    remoteAddress() {
+      return remotePort ? { port: remotePort } : null;
+    },
     async close() {
       host.kill();
       if (conn) conn.destroy();
+      if (remoteServer) {
+        const closing = remoteServer;
+        remoteServer = null;
+        await new Promise((resolve) => closing.close(() => resolve()));
+      }
       if (server) await new Promise((resolve) => server.close(() => resolve()));
       await rm(socketPath, { force: true });
     },

@@ -1,0 +1,54 @@
+# fn-agent-browser — drive a real browser on fnOS from an agent
+
+`fn-agent-browser` runs a headless Chrome on the NAS and lets an agent drive it with the
+`ego-browser` SDK API (TaskSpace / Page / snapshot / actions). It keeps login state in a
+persistent profile on the NAS, so sites you are already signed in to stay signed in.
+
+Run the full SDK reference with `fn-agent-browser skill --sdk` (same API as ego-lite's
+`ego-browser` skill: TaskSpace, Page, snapshot refs, actions, keyboard, mouse, popups,
+dialogs, iframes). What follows is how to connect and the rules for this deployment.
+
+## Connecting
+
+### On the NAS (any authorized system user)
+
+```bash
+fn-agent-browser nodejs <<'JS'
+const task = await createTaskSpace("find prices");
+const page = task.page("p1");
+await page.goto("https://example.com/");
+console.log(await page.snapshot());
+JS
+```
+
+- The binary lives at `/usr/local/bin/fn-agent-browser` (link into the app package).
+- Your Unix uid must be authorized by the NAS admin on the app page (`授权`). The bridge
+  identifies you with the kernel (SO_PEERCRED); there is no password or token on this path.
+- One script per call: state that must survive between calls is the TaskSpace (name), its
+  Pages (labels like `p1`), and snapshot refs — keep using the same space name.
+
+### From a remote machine (token)
+
+```bash
+fn-agent-browser nodejs --remote <NAS-IP>:18770 --token fnab_xxxxxxxx <<'JS'
+console.log(await listTaskSpaces());
+JS
+```
+
+- Generate a token on the app page (`授权` → 远程 Agent 令牌 → 创建令牌). It is shown
+  once; only a hash is stored. Revoke it any time from the same panel.
+- Or set `FNAB_REMOTE=host:port` and `FNAB_TOKEN=fnab_...` in the environment.
+- The token identifies the remote caller; the same SDK API and space rules apply.
+- Port 18770 is the remote port (set by the app). It is plain TCP: expose it only on
+  LAN / Tailscale / a WireGuard tunnel, or forward it over SSH.
+
+## Rules on fnOS
+
+- Login: reuse the persistent profile; do not try to handle credentials unless the site
+  shows a login form and a human is expected to take over.
+- Takeover: the phone viewer can take control of a TaskSpace at any time. While a human
+  holds it, state-changing calls fail with `EGO_TASK_SPACE_USER_IN_CONTROL`; stop and
+  wait for the human to hand it back.
+- Not supported in this version: downloads and file uploads. Do not call
+  `waitForDownload`, `setInputFiles` or `waitForFileChooser`.
+- Only one TaskSpace per task; name spaces so they are easy to recognize in the phone UI.

@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const PROFILES = [{ id: "default", name: "Default", isDefault: true }];
@@ -6,6 +7,7 @@ export function createState({ stateFile }) {
   const spaces = new Map();
   let nextSpaceId = 1;
   let authorizedUids = [];
+  let remoteTokens = [];
 
   if (stateFile && existsSync(stateFile)) {
     try {
@@ -16,6 +18,11 @@ export function createState({ stateFile }) {
       if (Array.isArray(data.authorizedUids)) {
         authorizedUids = data.authorizedUids.filter((u) => Number.isInteger(u) && u >= 0);
       }
+      if (Array.isArray(data.remoteTokens)) {
+        remoteTokens = data.remoteTokens.filter(
+          (t) => t && typeof t.id === "string" && typeof t.hash === "string",
+        );
+      }
     } catch {
       // ignore corrupt state file
     }
@@ -24,7 +31,7 @@ export function createState({ stateFile }) {
   function persist() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids }));
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens }));
     renameSync(tmp, stateFile);
   }
 
@@ -66,6 +73,42 @@ export function createState({ stateFile }) {
       authorizedUids = [...new Set(uids.filter((u) => Number.isInteger(u) && u >= 0))];
       persist();
       return [...authorizedUids];
+    },
+    tokens() {
+      return remoteTokens.map(({ id, name, createdAt, lastUsedAt }) => ({
+        id,
+        name,
+        createdAt,
+        lastUsedAt: lastUsedAt || null,
+      }));
+    },
+    createToken(name) {
+      const token = `fnab_${randomBytes(24).toString("base64url")}`;
+      const entry = {
+        id: randomBytes(6).toString("hex"),
+        name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "remote agent",
+        hash: createHash("sha256").update(token).digest("hex"),
+        createdAt: new Date().toISOString(),
+        lastUsedAt: null,
+      };
+      remoteTokens.push(entry);
+      persist();
+      return { token, id: entry.id, name: entry.name };
+    },
+    revokeToken(id) {
+      const before = remoteTokens.length;
+      remoteTokens = remoteTokens.filter((t) => t.id !== id);
+      if (remoteTokens.length !== before) persist();
+      return remoteTokens.length !== before;
+    },
+    verifyToken(token) {
+      if (typeof token !== "string" || !token) return null;
+      const hash = createHash("sha256").update(token).digest("hex");
+      const match = remoteTokens.find((t) => t.hash === hash);
+      if (!match) return null;
+      match.lastUsedAt = new Date().toISOString();
+      persist();
+      return { id: match.id, name: match.name };
     },
   };
 }

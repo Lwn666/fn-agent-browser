@@ -102,6 +102,14 @@
     <div id="userList"></div>
     <p style="margin-top:10px">其他系统用户 uid（逗号分隔）：</p>
     <input id="extraUids" placeholder="例如 984" style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e8eef5;font-size:13px">
+    <h2 style="margin-top:16px">远程 Agent 令牌</h2>
+    <p>远程机器用令牌通过独立端口驱动浏览器（<code>fn-agent-browser nodejs --remote 主机:端口 --token 令牌</code>）。令牌只在创建时显示一次，服务端只存哈希。</p>
+    <div id="tokenList"></div>
+    <div style="display:flex;gap:6px;margin-top:8px">
+      <input id="tokenName" placeholder="令牌名称，如 laptop-agent" style="flex:1;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e8eef5;font-size:13px">
+      <button class="primary" id="tokenCreate">创建令牌</button>
+    </div>
+    <div id="tokenNew" style="display:none;margin-top:8px;padding:8px;background:#1e293b;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px;word-break:break-all;color:#fde68a"></div>
     <div class="panel-actions">
       <button class="ghost" id="authCancel">取消</button>
       <button class="primary" id="authSave">保存</button>
@@ -686,11 +694,52 @@
       });
       var extras = Array.from(authorized).filter(function (uid) { return !shown.has(uid) && uid !== state.packageUid; });
       $("extraUids").value = extras.join(",");
+      $("tokenNew").style.display = "none";
+      renderTokens();
       $("panel").classList.add("open");
     }).catch(function (e) { toast(e.message); });
   }
   $("authBtn").addEventListener("click", openAuthPanel);
   $("authCancel").addEventListener("click", function () { $("panel").classList.remove("open"); });
+  function renderTokens() {
+    var list = $("tokenList");
+    list.innerHTML = "";
+    (state.tokens || []).forEach(function (t) {
+      var row = document.createElement("div");
+      row.className = "user-row";
+      var name = document.createElement("span");
+      name.textContent = t.name;
+      var meta = document.createElement("span");
+      meta.className = "uid";
+      meta.textContent = t.lastUsedAt ? "最近使用 " + t.lastUsedAt.slice(0, 16).replace("T", " ") : "未使用";
+      var del = document.createElement("button");
+      del.className = "ghost";
+      del.style.cssText = "padding:2px 8px;font-size:12px";
+      del.textContent = "吊销";
+      del.addEventListener("click", function () {
+        api("tokens/" + encodeURIComponent(t.id), { method: "DELETE" }).then(function (d) {
+          state.tokens = d.tokens;
+          renderTokens();
+          toast("令牌已吊销");
+        }).catch(function (e) { toast(e.message); });
+      });
+      row.appendChild(name); row.appendChild(meta); row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+  $("tokenCreate").addEventListener("click", function () {
+    api("tokens", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("tokenName").value }) })
+      .then(function (d) {
+        state.tokens = d.tokens;
+        $("tokenName").value = "";
+        renderTokens();
+        var box = $("tokenNew");
+        var port = state.remotePort || "端口";
+        box.style.display = "block";
+        box.textContent = "新令牌（只显示一次）：" + d.token + "\n连接：fn-agent-browser nodejs --remote <NAS地址>:" + port + " --token " + d.token;
+      })
+      .catch(function (e) { toast(e.message); });
+  });
   $("authSave").addEventListener("click", function () {
     var uids = [];
     Array.prototype.forEach.call(document.querySelectorAll("#userList input[type=checkbox]"), function (cb) {

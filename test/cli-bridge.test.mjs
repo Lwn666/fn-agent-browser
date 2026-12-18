@@ -34,10 +34,14 @@ test("thin CLI talks to the bridge and runs SDK scripts", async (t) => {
     assert.match(r.stdout, /second/);
   });
 
-  await t.test("skill prints the usage guide", async () => {
-    const r = await runCli(["skill", "--sdk-path", SDK_PATH], { env });
+  await t.test("skill prints the fnOS usage guide and --sdk the full API guide", async () => {
+    const r = await runCli(["skill"], { env });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /\[ego-browser:skill\] end of guide/);
+    assert.match(r.stdout, /fn-agent-browser/);
+    assert.match(r.stdout, /--remote/);
+    const full = await runCli(["skill", "--sdk", "--sdk-path", SDK_PATH], { env });
+    assert.equal(full.status, 0, full.stderr);
+    assert.match(full.stdout, /\[ego-browser:skill\] end of guide/);
   });
 
   await t.test("an unknown subcommand exits 2", async () => {

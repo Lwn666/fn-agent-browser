@@ -72,6 +72,8 @@ start_process() {
     FNAB_PUBLIC_SOCKET="$PUBLIC_SOCKET" \
     FNAB_GATEWAY_SOCKET="$GATEWAY_SOCKET" \
     FNAB_WWW_DIR="$APP_DIR/www" \
+    FNAB_REMOTE_PORT="${FNAB_REMOTE_PORT:-18770}" \
+    FNAB_REMOTE_HOST="${FNAB_REMOTE_HOST:-0.0.0.0}" \
     PATH="/var/apps/nodejs_v22/target/bin:$PATH" \
         nohup "$NODE_BIN" "$APP_DIR/src/bridge/main.mjs" </dev/null >> "$LOG_FILE" 2>&1 &
     child=$!
