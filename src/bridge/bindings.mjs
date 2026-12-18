@@ -25,6 +25,31 @@ const TASK_SCOPED = new Set([
   "sendCDPMessage",
 ]);
 
+const BROWSER_LEVEL_ALLOWED = new Set([
+  "Target.getTargets",
+  "Target.setDiscoverTargets",
+  "Target.attachToTarget",
+  "Target.detachFromTarget",
+  "Target.getTargetInfo",
+  "Target.setAutoAttach",
+  "Target.activateTarget",
+  "Target.closeTarget",
+  "Target.createTarget",
+  "Browser.getVersion",
+  "Browser.setDownloadBehavior",
+  "Browser.cancelDownload",
+  "Browser.grantPermissions",
+  "Browser.resetPermissions",
+  "Browser.setPermission",
+]);
+
+const TARGET_ADDRESSED = new Set([
+  "Target.attachToTarget",
+  "Target.getTargetInfo",
+  "Target.closeTarget",
+  "Target.activateTarget",
+]);
+
 function fail(message, code) {
   return { ok: false, message, code };
 }
@@ -33,6 +58,7 @@ export function createBindings({ state, cdp, chrome }) {
   let sdkWired = false;
   let sendToHost = null;
   const automationSuppressed = new Set();
+  const sessionToTarget = new Map();
 
   function wireSdk(ctx) {
     if (ctx && ctx.sendToHost) sendToHost = ctx.sendToHost;
@@ -41,6 +67,20 @@ export function createBindings({ state, cdp, chrome }) {
     cdp.onSdkMessage((message) => {
       try {
         const parsed = JSON.parse(message);
+        if (parsed.method === "Target.attachedToTarget") {
+          const sid = parsed.params && parsed.params.sessionId;
+          const info = parsed.params && parsed.params.targetInfo;
+          if (sid && info) {
+            const parent = parsed.sessionId ? sessionToTarget.get(parsed.sessionId) : undefined;
+            sessionToTarget.set(
+              sid,
+              info.type === "iframe" ? info.targetId : parent || info.targetId,
+            );
+          }
+        } else if (parsed.method === "Target.detachedFromTarget") {
+          const sid = parsed.params && parsed.params.sessionId;
+          if (sid) sessionToTarget.delete(sid);
+        }
         if (
           parsed.method === "Runtime.consoleAPICalled" &&
           parsed.sessionId &&
@@ -55,6 +95,22 @@ export function createBindings({ state, cdp, chrome }) {
     });
     cdp.onSdkSendError((message, code) => {
       if (sendToHost) sendToHost({ type: "cdpSendError", message, code });
+    });
+    cdp.onSdkResponse((meta, response) => {
+      if (meta.method === "Target.attachToTarget" && response.result && response.result.sessionId) {
+        const targetId = meta.params && meta.params.targetId;
+        if (typeof targetId === "string") {
+          sessionToTarget.set(response.result.sessionId, targetId);
+        }
+      } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
+        sessionToTarget.delete(meta.params.sessionId);
+      } else if (meta.method === "Target.createTarget" && response.result && response.result.targetId) {
+        const space = meta.context && meta.context.space;
+        if (space && !space.tabs.includes(response.result.targetId)) {
+          space.tabs.push(response.result.targetId);
+          if (!space.activeTargetId) space.activeTargetId = response.result.targetId;
+        }
+      }
     });
   }
 
@@ -74,7 +130,69 @@ export function createBindings({ state, cdp, chrome }) {
     return result.targetInfos || [];
   }
 
-  function handleSendCdp(message, spaceId, ctx) {
+  async function classifyTarget(space, targetId, infos) {
+    if (space.tabs.includes(targetId)) return "in";
+    const byId = new Map(infos.map((t) => [t.targetId, t]));
+    let current = byId.get(targetId);
+    if (!current) return "unknown";
+    let steps = 0;
+    while (current && steps++ < 16) {
+      if (space.tabs.includes(current.targetId)) return "in";
+      const parent = current.parentFrameId;
+      if (!parent) return "out";
+      if (space.tabs.includes(parent)) return "in";
+      current = byId.get(parent);
+    }
+    return "out";
+  }
+
+  async function authorizeSdkCdp(msg, space) {
+    if (msg.sessionId) {
+      const targetId = sessionToTarget.get(msg.sessionId);
+      if (!targetId) return null;
+      let infos;
+      try {
+        infos = (await cdp.send("Target.getTargets")).targetInfos || [];
+      } catch {
+        return null;
+      }
+      if ((await classifyTarget(space, targetId, infos)) === "out") {
+        return `CDP session ${msg.sessionId} does not belong to task space ${space.id}`;
+      }
+      return null;
+    }
+    if (!BROWSER_LEVEL_ALLOWED.has(msg.method)) {
+      return `CDP method ${msg.method} is not allowed`;
+    }
+    const params = msg.params || {};
+    let infos = null;
+    const loadInfos = async () => {
+      if (infos === null) {
+        infos = (await cdp.send("Target.getTargets")).targetInfos || [];
+      }
+      return infos;
+    };
+    if (TARGET_ADDRESSED.has(msg.method)) {
+      if (typeof params.targetId === "string") {
+        const verdict = await classifyTarget(space, params.targetId, await loadInfos());
+        if (verdict === "out") {
+          return `Target ${params.targetId} does not belong to task space ${space.id}`;
+        }
+      }
+    }
+    if (msg.method === "Target.detachFromTarget" && typeof params.sessionId === "string") {
+      const targetId = sessionToTarget.get(params.sessionId);
+      if (targetId) {
+        const verdict = await classifyTarget(space, targetId, await loadInfos());
+        if (verdict === "out") {
+          return `CDP session ${params.sessionId} does not belong to task space ${space.id}`;
+        }
+      }
+    }
+    return null;
+  }
+
+  async function handleSendCdp(message, spaceId, ctx) {
     const sendError = (text, code) => {
       const send = (ctx && ctx.sendToHost) || sendToHost;
       if (send) send({ type: "cdpSendError", message: text, code });
@@ -115,18 +233,14 @@ export function createBindings({ state, cdp, chrome }) {
       }
       return { ok: true, value: null };
     }
-    const params = msg.params || {};
-    if (msg.method === "Target.closeTarget" || msg.method === "Target.activateTarget") {
-      if (!space.tabs.includes(params.targetId)) {
-        sendError(
-          `Target ${params.targetId} does not belong to task space ${space.id}`,
-          "EGO_OPERATION_FAILED",
-        );
-        return { ok: true, value: null };
-      }
-      if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
+    const denied = await authorizeSdkCdp(msg, space);
+    if (denied) {
+      sendError(denied, "EGO_OPERATION_FAILED");
+      return { ok: true, value: null };
     }
-    cdp.forwardSdkMessage(message);
+    const params = msg.params || {};
+    if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
+    cdp.forwardSdkMessage(message, { space });
     return { ok: true, value: null };
   }
 
@@ -182,16 +296,23 @@ export function createBindings({ state, cdp, chrome }) {
         if (state.findByName(name)) {
           return fail(`A task space named "${name}" already exists`, "EGO_TASK_SPACE_NAME_IN_USE");
         }
-        const created = await cdp.send("Target.createTarget", { url: "about:blank" });
         const id = state.allocateSpaceId();
         const newSpace = createSpace({
           id,
           name,
           profileId: profile.id,
           profileName: profile.name,
-          tabs: [created.targetId],
+          tabs: [],
         });
         state.addSpace(newSpace);
+        try {
+          const created = await cdp.send("Target.createTarget", { url: "about:blank" });
+          newSpace.tabs.push(created.targetId);
+          newSpace.activeTargetId = created.targetId;
+        } catch (error) {
+          state.removeSpace(id);
+          return fail(`Could not create a tab: ${(error && error.message) || error}`, "EGO_OPERATION_FAILED");
+        }
         return { ok: true, value: { taskId: name, id, name } };
       }
 

@@ -4,13 +4,22 @@ import path from "node:path";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function clearStaleProfileState(userDataDir) {
+async function ownsProfile(pid, userDataDir) {
+  try {
+    const cmdline = await readFile(`/proc/${pid}/cmdline`, "utf8");
+    return cmdline.includes(userDataDir);
+  } catch {
+    return false;
+  }
+}
+
+export async function clearStaleProfileState(userDataDir) {
   await rm(path.join(userDataDir, "DevToolsActivePort"), { force: true });
   const lockPath = path.join(userDataDir, "SingletonLock");
   try {
     const target = await readlink(lockPath);
     const pid = Number(target.slice(target.lastIndexOf("-") + 1));
-    if (Number.isInteger(pid) && pid > 0) {
+    if (Number.isInteger(pid) && pid > 0 && (await ownsProfile(pid, userDataDir))) {
       try {
         process.kill(pid, "SIGTERM");
         const until = Date.now() + 2000;

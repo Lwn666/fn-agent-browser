@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { cpSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +58,15 @@ async function main() {
   const built = path.join(pkgDir, "dist", "out");
   rmSync(outDir, { recursive: true, force: true });
   cpSync(built, outDir, { recursive: true });
+  const license = path.join(cloneDir, "LICENSE");
+  if (!existsSync(license)) throw new Error(`ego-lite LICENSE missing: ${license}`);
+  cpSync(license, path.join(outDir, "LICENSE"));
+  if (patchFiles.length > 0) {
+    writeFileSync(
+      path.join(outDir, "PATCHES.txt"),
+      `ego-lite ${EGO_LITE_COMMIT} with local patches applied by scripts/build-sdk.mjs:\n${patchFiles.map((f) => `- patches/${f}`).join("\n")}\n`,
+    );
+  }
 
   const bundle = path.join(outDir, "index.js");
   const guide = path.join(outDir, "ego-browser", "SKILL.md");

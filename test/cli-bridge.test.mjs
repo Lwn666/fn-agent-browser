@@ -44,4 +44,19 @@ test("thin CLI talks to the bridge and runs SDK scripts", async (t) => {
     const r = await runCli(["bogus"], { env });
     assert.equal(r.status, 2);
   });
+
+  await t.test("a script that kills the host fails the round and the next round works", async () => {
+    const killed = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+      input: "process.exit(7)",
+      env,
+      timeoutMs: 15000,
+    });
+    assert.equal(killed.status, 1, killed.stdout + killed.stderr);
+    const next = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+      input: 'console.log("after host death")',
+      env,
+    });
+    assert.equal(next.status, 0, next.stderr);
+    assert.match(next.stdout, /after host death/);
+  });
 });

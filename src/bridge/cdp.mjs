@@ -21,6 +21,7 @@ export class CdpConnection {
   #eventListeners = [];
   #sdkListeners = [];
   #sdkSendErrorListeners = [];
+  #sdkResponseListeners = [];
 
   constructor(ws) {
     this.#ws = ws;
@@ -46,10 +47,12 @@ export class CdpConnection {
         else internal.resolve(msg.result);
         return;
       }
-      const sdkId = this.#sdkPending.get(msg.id);
-      if (sdkId !== undefined) {
+      const pendingEntry = this.#sdkPending.get(msg.id);
+      if (pendingEntry !== undefined) {
         this.#sdkPending.delete(msg.id);
+        const sdkId = pendingEntry.sdkId;
         msg.id = sdkId;
+        for (const fn of this.#sdkResponseListeners) fn(pendingEntry.meta, msg);
         this.#emitSdk(JSON.stringify(msg));
       }
       return;
@@ -88,7 +91,11 @@ export class CdpConnection {
     this.#sdkSendErrorListeners.push(fn);
   }
 
-  forwardSdkMessage(rawJson) {
+  onSdkResponse(fn) {
+    this.#sdkResponseListeners.push(fn);
+  }
+
+  forwardSdkMessage(rawJson, context) {
     let msg;
     try {
       msg = JSON.parse(rawJson);
@@ -104,9 +111,11 @@ export class CdpConnection {
       this.#ws.send(rawJson);
       return;
     }
-    const sdkId = msg.id;
     const browserId = this.#nextSdkId++;
-    this.#sdkPending.set(browserId, sdkId);
+    this.#sdkPending.set(browserId, {
+      sdkId: msg.id,
+      meta: { method: msg.method, params: msg.params || {}, context },
+    });
     this.#ws.send(JSON.stringify({ ...msg, id: browserId }));
   }
 

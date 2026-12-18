@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,17 +37,39 @@ async function main() {
     binaryPath: chromiumBinary,
     userDataDir: chromeProfileDir(),
   });
-  const cdp = await CdpConnection.connect(chrome.wsUrl);
-  const state = createState({ stateFile: stateFile() });
-  const bindings = createBindings({ state, cdp, chrome });
+  let cdp = null;
+  let bridge = null;
+  try {
+    cdp = await CdpConnection.connect(chrome.wsUrl);
+    const state = createState({ stateFile: stateFile() });
+    const bindings = createBindings({ state, cdp, chrome });
 
-  const bridge = createBridge({
-    socketPath: socketPath(),
-    hostScript,
-    handleEgoCall: bindings.handleEgoCall,
-  });
-  await bridge.listen();
-  await writeFile(pidFile(), `${process.pid}\n`);
+    bridge = createBridge({
+      socketPath: socketPath(),
+      hostScript,
+      handleEgoCall: bindings.handleEgoCall,
+    });
+    await bridge.listen();
+    await writeFile(pidFile(), `${process.pid}\n`);
+  } catch (error) {
+    try {
+      if (bridge) await bridge.close();
+    } catch {
+      // best effort
+    }
+    try {
+      if (cdp) cdp.close();
+    } catch {
+      // best effort
+    }
+    try {
+      await chrome.close();
+    } catch {
+      // best effort
+    }
+    await rm(pidFile(), { force: true }).catch(() => {});
+    throw error;
+  }
 
   let closing = false;
   const shutdown = async () => {
@@ -68,6 +90,7 @@ async function main() {
     } catch {
       // best effort
     }
+    await rm(pidFile(), { force: true }).catch(() => {});
     process.exit(0);
   };
   process.on("SIGTERM", shutdown);

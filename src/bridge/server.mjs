@@ -16,6 +16,13 @@ export function createBridge({ socketPath, hostScript, handleEgoCall }) {
 
   const host = createHostLink({
     hostScript,
+    onExit() {
+      for (const [id, resolve] of [...pendingRounds.entries()]) {
+        pendingRounds.delete(id);
+        currentSend({ type: "done", code: 1 });
+        resolve();
+      }
+    },
     onMessage(msg) {
       if (msg.type === "egoCall") {
         const ctx = { sendToHost: (m) => host.send(m) };

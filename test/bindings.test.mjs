@@ -138,4 +138,22 @@ test("spaces, tabs, profiles and control handoff", async (t) => {
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /CODE=EGO_TASK_SPACE_NOT_SELECTED/);
   });
+
+  await t.test("concurrent creation of the same name lets only one succeed", async () => {
+    const name = uniq();
+    const r = await run(
+      home,
+      `
+      const [x, y] = await Promise.all([
+        globalThis.ego.createTaskSpace(${JSON.stringify(name)}),
+        globalThis.ego.createTaskSpace(${JSON.stringify(name)}),
+      ]);
+      const okCount = [x, y].filter((v) => v && v.id !== undefined && !v.error).length;
+      const dup = [x, y].find((v) => v && v.error_code === "EGO_TASK_SPACE_NAME_IN_USE");
+      console.log("OK=" + okCount + " DUP=" + Boolean(dup));
+      `,
+    );
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /OK=1 DUP=true/);
+  });
 });
