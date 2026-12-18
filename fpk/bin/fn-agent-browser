@@ -1,0 +1,23 @@
+#!/bin/bash
+SELF="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+APP_ROOT="$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd -P)"
+NODE_BIN="${FNAB_NODE_BIN:-}"
+if [ -z "$NODE_BIN" ]; then
+  for cand in /var/apps/nodejs_v22/target/bin/node /vol1/@appcenter/nodejs_v22/bin/node; do
+    if [ -x "$cand" ]; then NODE_BIN="$cand"; break; fi
+  done
+fi
+if [ -z "$NODE_BIN" ]; then
+  NODE_BIN="$(command -v node 2>/dev/null || true)"
+fi
+if [ -z "$NODE_BIN" ]; then
+  echo "fn-agent-browser: node runtime not found (install nodejs_v22)" >&2
+  exit 1
+fi
+if [ -z "${FNAB_SOCKET:-}" ] && [ -z "${FNAB_HOME:-}" ]; then
+  for s in /vol*/@appcenter/fn-agent-browser/run/bridge.sock /var/apps/fn-agent-browser/target/run/bridge.sock; do
+    if [ -S "$s" ]; then export FNAB_SOCKET="$s"; break; fi
+  done
+fi
+export FNAB_NO_AUTOSTART=1
+exec "$NODE_BIN" "$APP_ROOT/src/cli/main.mjs" "$@"

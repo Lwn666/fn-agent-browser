@@ -1,0 +1,222 @@
+import http from "node:http";
+import { chmod, readFile, rm } from "node:fs/promises";
+import path from "node:path";
+
+const PREFIX = "/app/fn-agent-browser";
+const MAX_BODY = 1024 * 1024;
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Length": Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new Error("request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new Error("invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+async function readSystemUsers() {
+  try {
+    const text = await readFile("/etc/passwd", "utf8");
+    const users = [];
+    for (const line of text.split("\n")) {
+      const parts = line.split(":");
+      if (parts.length < 7) continue;
+      const name = parts[0];
+      const uid = Number(parts[2]);
+      const shell = parts[6];
+      if (!Number.isInteger(uid)) continue;
+      if (uid !== 0 && uid < 1000 && uid !== process.getuid()) continue;
+      users.push({ name, uid });
+    }
+    return users;
+  } catch {
+    return [];
+  }
+}
+
+function stripPrefix(urlPath) {
+  if (urlPath === PREFIX) return "/";
+  if (urlPath.startsWith(`${PREFIX}/`)) return urlPath.slice(PREFIX.length);
+  return urlPath;
+}
+
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true }) {
+  let server = null;
+  let socketPath = null;
+
+  function isAdmin(req) {
+    if (!requireAdmin) return true;
+    const value = String(req.headers["x-trim-isadmin"] || "").trim().toLowerCase();
+    return value === "true" || value === "1" || value === "yes";
+  }
+
+  async function handle(req, res) {
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(req.url, "http://gateway").pathname);
+    } catch {
+      return sendJson(res, 400, { error: "bad request url" });
+    }
+    pathname = stripPrefix(pathname);
+
+    if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
+      try {
+        const html = await readFile(path.join(wwwDir, "index.html"));
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Length": html.length,
+        });
+        res.end(html);
+      } catch {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("not found");
+      }
+      return;
+    }
+
+    if (!pathname.startsWith("/api/")) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("not found");
+      return;
+    }
+
+    if (!isAdmin(req)) {
+      return sendJson(res, 403, { error: "admin access required" });
+    }
+
+    if (req.method === "GET" && pathname === "/api/state") {
+      const spaces = await bindings.describeSpaces();
+      const users = await readSystemUsers();
+      return sendJson(res, 200, {
+        spaces,
+        users,
+        authorizedUids: state.authorizedUids(),
+        packageUid: process.getuid ? process.getuid() : null,
+      });
+    }
+
+    if (req.method === "POST" && pathname === "/api/authorized") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      if (!Array.isArray(body.uids)) return sendJson(res, 400, { error: "uids array required" });
+      const uids = state.setAuthorizedUids(body.uids.map(Number));
+      return sendJson(res, 200, { authorizedUids: uids });
+    }
+
+    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab)$/.exec(pathname);
+    if (!spaceMatch) return sendJson(res, 404, { error: "not found" });
+    const spaceId = Number(spaceMatch[1]);
+    const action = spaceMatch[2];
+    const space = state.getSpace(spaceId);
+    if (!space) return sendJson(res, 404, { error: "space not found" });
+
+    if (req.method === "GET" && action === "frame") {
+      const frame = await viewer.captureFrame(spaceId);
+      if (frame.error) return sendJson(res, frame.status || 500, { error: frame.error });
+      return sendJson(res, 200, frame);
+    }
+
+    if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (error) {
+      return sendJson(res, 400, { error: error.message });
+    }
+
+    if (action === "hand-off") {
+      space.control = "user";
+      space.controlReason = "manual_takeover";
+      space.ownership = "agentDelegatedToUser";
+      return sendJson(res, 200, { ok: true, control: space.control });
+    }
+    if (action === "hand-back") {
+      space.control = "agent";
+      space.controlReason = null;
+      space.ownership = "agent";
+      return sendJson(res, 200, { ok: true, control: space.control });
+    }
+    if (action === "activate-tab") {
+      const result = await viewer.activateTab(spaceId, body.targetId);
+      if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+    if (action === "input") {
+      const result = await viewer.input(spaceId, body);
+      if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      return sendJson(res, 200, result);
+    }
+    return sendJson(res, 404, { error: "not found" });
+  }
+
+  return {
+    async listen({ socket, port, host = "127.0.0.1" }) {
+      server = http.createServer((req, res) => {
+        handle(req, res).catch((error) => {
+          if (!res.headersSent) sendJson(res, 500, { error: String((error && error.message) || error) });
+          else res.end();
+        });
+      });
+      if (socket) {
+        socketPath = socket;
+        await rm(socketPath, { force: true });
+        await new Promise((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(socketPath, () => {
+            server.removeListener("error", reject);
+            resolve();
+          });
+        });
+        await chmod(socketPath, 0o660).catch(() => {});
+      } else {
+        await new Promise((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(port, host, () => {
+            server.removeListener("error", reject);
+            resolve();
+          });
+        });
+      }
+    },
+    async close() {
+      if (!server) return;
+      await new Promise((resolve) => server.close(() => resolve()));
+      server = null;
+      if (socketPath) {
+        await rm(socketPath, { force: true }).catch(() => {});
+        socketPath = null;
+      }
+    },
+  };
+}

@@ -2,11 +2,15 @@
   "name": "fn-agent-browser",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node --test test/",
     "fetch-chromium": "node scripts/fetch-chromium.mjs",
     "build-sdk": "node scripts/build-sdk.mjs",
-    "e2e": "node scripts/run-e2e.mjs"
+    "e2e": "node scripts/run-e2e.mjs",
+    "build-fpk": "node scripts/build-fpk.mjs",
+    "real-site-task": "node scripts/real-site-task.mjs"
   }
 }

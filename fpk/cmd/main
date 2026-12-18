@@ -1,0 +1,139 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
+APP_DIR="${TRIM_APPDEST:-}"
+if [ -n "$APP_DIR" ] && [ -d "$APP_DIR/app" ]; then
+    APP_DIR="$APP_DIR/app"
+fi
+if [ -z "$APP_DIR" ] || [ ! -d "$APP_DIR/src" ]; then
+    for cand in "$SCRIPT_DIR/../app" "$SCRIPT_DIR/../target" "$SCRIPT_DIR/.."; do
+        if [ -d "$cand/src" ]; then
+            APP_DIR="$(CDPATH= cd -- "$cand" && pwd -P)"
+            break
+        fi
+    done
+fi
+DATA_DIR="${TRIM_PKGVAR:-$APP_DIR/var}"
+LOG_FILE="$DATA_DIR/bridge.log"
+PID_FILE="$DATA_DIR/app.pid"
+NODE_BIN="${FNAB_NODE_BIN:-}"
+if [ -z "$NODE_BIN" ]; then
+    for cand in /var/apps/nodejs_v22/target/bin/node /vol1/@appcenter/nodejs_v22/bin/node; do
+        if [ -x "$cand" ]; then NODE_BIN="$cand"; break; fi
+    done
+fi
+if [ -z "$NODE_BIN" ]; then
+    NODE_BIN="$(command -v node 2>/dev/null || true)"
+fi
+GATEWAY_SOCKET="$APP_DIR/app.sock"
+PUBLIC_SOCKET="$APP_DIR/run/bridge.sock"
+INTERNAL_SOCKET="$DATA_DIR/run/internal.sock"
+
+mkdir -p "$DATA_DIR" "$DATA_DIR/run" "$APP_DIR/run" 2>/dev/null || true
+chmod 755 "$DATA_DIR/run" "$APP_DIR/run" 2>/dev/null || true
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null || true
+    echo "$1"
+}
+
+fail() {
+    echo "$1" >&2
+    echo "$1" >> "$LOG_FILE" 2>/dev/null || true
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+    fi
+    return 1
+}
+
+is_running() {
+    [ -f "$PID_FILE" ] || return 1
+    pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+start_process() {
+    if is_running; then
+        log_msg "already running (pid=$(head -n 1 "$PID_FILE"))"
+        return 0
+    fi
+    if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+        fail "node runtime not found (nodejs_v22)"
+        return 1
+    fi
+    if [ ! -f "$APP_DIR/src/bridge/main.mjs" ] || [ ! -x "$APP_DIR/vendor/chromium/chrome" ]; then
+        fail "app files incomplete: $APP_DIR"
+        return 1
+    fi
+    log_msg "starting: app_dir=$APP_DIR node=$NODE_BIN uid=$(id -u)"
+    rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
+    FNAB_HOME="$DATA_DIR" \
+    FNAB_SOCKET="$INTERNAL_SOCKET" \
+    FNAB_PUBLIC_SOCKET="$PUBLIC_SOCKET" \
+    FNAB_GATEWAY_SOCKET="$GATEWAY_SOCKET" \
+    FNAB_WWW_DIR="$APP_DIR/www" \
+    PATH="/var/apps/nodejs_v22/target/bin:$PATH" \
+        nohup "$NODE_BIN" "$APP_DIR/src/bridge/main.mjs" </dev/null >> "$LOG_FILE" 2>&1 &
+    child=$!
+    echo "$child" > "$PID_FILE"
+    i=0
+    while [ $i -lt 200 ]; do
+        if [ -S "$PUBLIC_SOCKET" ] && [ -S "$GATEWAY_SOCKET" ]; then
+            log_msg "running (pid=$child)"
+            return 0
+        fi
+        if ! kill -0 "$child" 2>/dev/null; then
+            break
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+    log_msg "start failed; recent log:"
+    tail -n 30 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do log_msg "  $line"; done
+    rm -f "$PID_FILE"
+    fail "bridge failed to start (see $LOG_FILE)"
+    return 1
+}
+
+stop_process() {
+    if [ -r "$PID_FILE" ]; then
+        pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            log_msg "stopping pid=$pid"
+            kill -TERM "$pid" 2>/dev/null
+            i=0
+            while kill -0 "$pid" 2>/dev/null && [ $i -lt 60 ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
+            kill -KILL "$pid" 2>/dev/null
+        fi
+        rm -f "$PID_FILE"
+    fi
+    rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
+    return 0
+}
+
+case "$1" in
+    start)
+        start_process
+        ;;
+    stop)
+        stop_process
+        ;;
+    restart)
+        stop_process
+        start_process
+        ;;
+    status)
+        if is_running; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    *)
+        echo "usage: main {start|stop|restart|status}" >&2
+        exit 1
+        ;;
+esac

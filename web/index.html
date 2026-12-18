@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Agent 浏览器</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0f141b; color: #e8eef5; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  header { flex: none; padding: 8px 10px; background: #161d27; border-bottom: 1px solid #253041; }
+  .topline { display: flex; align-items: center; gap: 8px; }
+  .title { font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #273244; color: #9fb0c7; white-space: nowrap; }
+  .badge.user { background: #1f4d2e; color: #9ae6b4; }
+  .badge.agent { background: #243447; color: #90cdf4; }
+  .controls { display: flex; gap: 8px; margin-top: 8px; }
+  select, button { font-size: 13px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e8eef5; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .45; }
+  select { flex: 1; min-width: 0; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.user { background: #15803d; border-color: #15803d; color: #fff; }
+  button.ghost { background: #1e293b; }
+  #tabs { flex: none; display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; background: #121922; border-bottom: 1px solid #253041; }
+  #tabs:empty { display: none; }
+  .tab { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #334155; background: #1a2330; color: #b6c4d8; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+  .tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #0b1017; touch-action: none; user-select: none; }
+  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; background: #111; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #7f8ea3; font-size: 14px; text-align: center; padding: 24px; line-height: 1.7; }
+  #hint { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; padding: 4px 12px; border-radius: 999px; background: rgba(15, 20, 27, .82); color: #cbd5e1; pointer-events: none; white-space: nowrap; }
+  footer { flex: none; background: #161d27; border-top: 1px solid #253041; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
+  #composeBar { display: none; font-size: 13px; padding: 4px 8px; margin-bottom: 4px; background: #1e293b; border-radius: 6px; color: #fde68a; }
+  #keys { display: flex; gap: 6px; overflow-x: auto; }
+  #keys button { flex: none; padding: 7px 11px; font-size: 13px; }
+  #keys button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.01; border: 0; padding: 0; font-size: 16px; }
+  #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: rgba(30, 41, 59, .96); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 20; max-width: 86vw; text-align: center; }
+  #panel { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
+  #panel.open { display: flex; }
+  #panelBox { background: #161d27; border: 1px solid #334155; border-radius: 12px; width: min(420px, 100%); max-height: 80vh; overflow: auto; padding: 14px; }
+  #panelBox h2 { margin: 0 0 8px; font-size: 15px; }
+  #panelBox p { font-size: 12px; color: #94a3b8; line-height: 1.5; margin: 4px 0 10px; }
+  .user-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; }
+  .user-row input { width: 18px; height: 18px; }
+  .user-row .uid { color: #7f8ea3; font-size: 12px; margin-left: auto; }
+  .panel-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="topline">
+      <div class="title">Agent 浏览器</div>
+      <span class="badge" id="modeBadge">连接中</span>
+      <button class="ghost" id="authBtn" style="padding:4px 9px;font-size:12px">授权</button>
+    </div>
+    <div class="controls">
+      <select id="spaceSelect"></select>
+      <button class="primary" id="controlBtn" disabled>接管</button>
+    </div>
+  </header>
+  <div id="tabs"></div>
+  <main id="stage">
+    <img id="frame" alt="">
+    <div id="hint">只读观察中</div>
+    <div id="empty">正在等待 Agent 任务…<br>Agent 创建空间后这里会显示页面画面</div>
+  </main>
+  <footer>
+    <div id="composeBar"></div>
+    <div id="keys">
+      <button id="kbdBtn">键盘</button>
+      <button data-key="Enter">回车</button>
+      <button data-key="Backspace">⌫</button>
+      <button data-key="Tab">Tab</button>
+      <button data-key="Escape">Esc</button>
+      <button data-key="ArrowLeft">←</button>
+      <button data-key="ArrowUp">↑</button>
+      <button data-key="ArrowDown">↓</button>
+      <button data-key="ArrowRight">→</button>
+    </div>
+    <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
+  </footer>
+</div>
+<div id="toast"></div>
+<div id="panel">
+  <div id="panelBox">
+    <h2>授权调用方</h2>
+    <p>勾选的系统用户可以通过 <code>fn-agent-browser</code> 命令行驱动浏览器（默认 Profile）。应用自身运行用户始终允许。</p>
+    <div id="userList"></div>
+    <p style="margin-top:10px">其他系统用户 uid（逗号分隔）：</p>
+    <input id="extraUids" placeholder="例如 984" style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e8eef5;font-size:13px">
+    <div class="panel-actions">
+      <button class="ghost" id="authCancel">取消</button>
+      <button class="primary" id="authSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var app = $("app"), stage = $("stage"), frame = $("frame"), ime = $("ime");
+  var state = { spaces: [], users: [], authorizedUids: [], packageUid: null };
+  var selectedId = null;
+  var frameInfo = { width: 1280, height: 800 };
+  var view = { zoom: 1, panX: 0, panY: 0, fitW: 0, fitH: 0, baseX: 0, baseY: 0 };
+  var pointers = new Map();
+  var gesture = null;
+  var drag = null;
+  var lastWheelAt = 0;
+  var composing = false;
+  var frameBusy = false;
+  var frameTimer = 0;
+  var lastJpeg = "";
+  var imeFocused = false;
+  var toastTimer = 0;
+
+  function toast(text) {
+    var t = $("toast");
+    t.textContent = text;
+    t.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.style.display = "none"; }, 2400);
+  }
+
+  function api(path, options) {
+    return fetch("api/" + path, Object.assign({ cache: "no-store" }, options || {})).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+        return data;
+      });
+    });
+  }
+
+  // ---- viewport sizing for iOS keyboard ----
+  function updateViewportBox() {
+    var vv = window.visualViewport;
+    if (vv) {
+      app.style.left = vv.offsetLeft + "px";
+      app.style.top = vv.offsetTop + "px";
+      app.style.width = vv.width + "px";
+      app.style.height = vv.height + "px";
+      app.style.right = "auto";
+      app.style.bottom = "auto";
+    } else {
+      app.style.left = "0";
+      app.style.top = "0";
+      app.style.width = "100%";
+      app.style.height = "100%";
+    }
+    layoutFrame();
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", updateViewportBox);
+    window.visualViewport.addEventListener("scroll", updateViewportBox);
+  }
+  window.addEventListener("resize", updateViewportBox);
+
+  // ---- frame layout and transforms ----
+  function layoutFrame() {
+    var r = stage.getBoundingClientRect();
+    var iw = frameInfo.width || 1280, ih = frameInfo.height || 800;
+    var fit = Math.min(r.width / iw, r.height / ih);
+    view.fitW = Math.max(1, iw * fit);
+    view.fitH = Math.max(1, ih * fit);
+    view.baseX = (r.width - view.fitW) / 2;
+    view.baseY = (r.height - view.fitH) / 2;
+    applyTransform();
+  }
+  function applyTransform() {
+    frame.style.width = view.fitW + "px";
+    frame.style.height = view.fitH + "px";
+    frame.style.transform = "translate(" + (view.baseX + view.panX) + "px," + (view.baseY + view.panY) + "px) scale(" + view.zoom + ")";
+  }
+  function resetView() {
+    view.zoom = 1; view.panX = 0; view.panY = 0;
+    applyTransform();
+  }
+  function clampView() {
+    var maxX = view.fitW * view.zoom - view.fitW * 0.2;
+    var maxY = view.fitH * view.zoom - view.fitH * 0.2;
+    view.panX = Math.max(-maxX, Math.min(maxX, view.panX));
+    view.panY = Math.max(-maxY, Math.min(maxY, view.panY));
+  }
+
+  function selectedSpace() {
+    for (var i = 0; i < state.spaces.length; i++) if (state.spaces[i].id === selectedId) return state.spaces[i];
+    return null;
+  }
+  function isUserControl() {
+    var s = selectedSpace();
+    return !!(s && s.control === "user");
+  }
+
+  // ---- state polling ----
+  function refreshState() {
+    return api("state").then(function (data) {
+      state = data;
+      if (!selectedId || !state.spaces.some(function (s) { return s.id === selectedId; })) {
+        selectedId = state.spaces.length ? state.spaces[0].id : null;
+      }
+      renderHeader();
+      renderTabs();
+      scheduleFrame(0);
+    }).catch(function (err) {
+      $("modeBadge").textContent = "连接失败";
+      $("modeBadge").className = "badge";
+    });
+  }
+
+  function renderHeader() {
+    var sel = $("spaceSelect");
+    sel.innerHTML = "";
+    state.spaces.forEach(function (s) {
+      var opt = document.createElement("option");
+      opt.value = String(s.id);
+      opt.textContent = s.name + (s.control === "user" ? " · 已接管" : " · Agent");
+      sel.appendChild(opt);
+    });
+    if (selectedId !== null) sel.value = String(selectedId);
+    sel.disabled = state.spaces.length === 0;
+    var space = selectedSpace();
+    var badge = $("modeBadge");
+    var btn = $("controlBtn");
+    var hint = $("hint");
+    var empty = $("empty");
+    if (!space) {
+      badge.textContent = "空闲";
+      badge.className = "badge";
+      btn.disabled = true;
+      btn.textContent = "接管";
+      btn.className = "primary";
+      hint.style.display = "none";
+      empty.style.display = "flex";
+      frame.style.display = "none";
+      return;
+    }
+    empty.style.display = "none";
+    frame.style.display = "block";
+    btn.disabled = false;
+    if (space.control === "user") {
+      badge.textContent = "你已接管";
+      badge.className = "badge user";
+      btn.textContent = "交还";
+      btn.className = "user";
+      hint.style.display = "none";
+    } else {
+      badge.textContent = "Agent 控制中";
+      badge.className = "badge agent";
+      btn.textContent = "接管";
+      btn.className = "primary";
+      hint.textContent = "只读观察中 · 点「接管」后可操作";
+      hint.style.display = "block";
+    }
+  }
+
+  function renderTabs() {
+    var bar = $("tabs");
+    bar.innerHTML = "";
+    var space = selectedSpace();
+    if (!space || space.tabs.length < 2) return;
+    space.tabs.forEach(function (tab) {
+      var b = document.createElement("button");
+      b.className = "tab" + (tab.targetId === space.activeTargetId ? " active" : "");
+      b.textContent = tab.title || tab.url || "新标签";
+      b.addEventListener("click", function () {
+        api("space/" + space.id + "/activate-tab", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetId: tab.targetId })
+        }).then(function () { resetView(); scheduleFrame(0); refreshState(); }).catch(function (e) { toast(e.message); });
+      });
+      bar.appendChild(b);
+    });
+  }
+
+  // ---- frame fetching ----
+  function scheduleFrame(delay) {
+    clearTimeout(frameTimer);
+    frameTimer = setTimeout(fetchFrame, delay);
+  }
+  function fetchFrame() {
+    var space = selectedSpace();
+    if (!space || document.hidden || frameBusy) { scheduleFrame(space ? 600 : 1500); return; }
+    frameBusy = true;
+    var next = 180;
+    api("space/" + space.id + "/frame").then(function (data) {
+      if (data.jpeg && data.jpeg !== lastJpeg) {
+        lastJpeg = data.jpeg;
+        var sizeChanged = frameInfo.width !== data.width || frameInfo.height !== data.height;
+        frameInfo.width = data.width; frameInfo.height = data.height;
+        frame.src = "data:image/jpeg;base64," + data.jpeg;
+        if (sizeChanged) layoutFrame();
+      }
+      next = isUserControl() ? 160 : 650;
+    }).catch(function () {
+      next = 900;
+    }).then(function () {
+      frameBusy = false;
+      scheduleFrame(next);
+    });
+  }
+
+  // ---- control actions ----
+  $("controlBtn").addEventListener("click", function () {
+    var space = selectedSpace();
+    if (!space) return;
+    var action = space.control === "user" ? "hand-back" : "hand-off";
+    api("space/" + space.id + "/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function () {
+        if (action === "hand-off") { toast("已接管，可以操作页面"); }
+        else { toast("已交还给 Agent"); if (document.activeElement === ime) ime.blur(); }
+        return refreshState();
+      }).catch(function (e) { toast(e.message); });
+  });
+  $("spaceSelect").addEventListener("change", function () {
+    selectedId = Number(this.value);
+    resetView();
+    lastJpeg = "";
+    renderHeader();
+    renderTabs();
+    scheduleFrame(0);
+  });
+
+  // ---- pointer / touch gestures on the remote page ----
+  function remotePoint(clientX, clientY) {
+    var r = frame.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return { x: (clientX - r.left) / r.width, y: (clientY - r.top) / r.height, inside: clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom };
+  }
+  function sendInput(event) {
+    var space = selectedSpace();
+    if (!space || space.control !== "user") { toast("先点「接管」才能操作"); return Promise.resolve(); }
+    return api("space/" + space.id + "/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event)
+    }).catch(function (e) { toast(e.message); });
+  }
+  function stagePoint(ev) {
+    var r = stage.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  stage.addEventListener("pointerdown", function (ev) {
+    if (ev.target === frame || ev.target === stage) {
+      try { stage.setPointerCapture(ev.pointerId); } catch (err) {}
+      var pt = stagePoint(ev);
+      pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
+      if (pointers.size === 1) {
+        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY };
+        gesture = null;
+      } else if (pointers.size === 2) {
+        var arr = Array.from(pointers.values());
+        var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
+        gesture = {
+          dist: Math.hypot(dx, dy) || 1,
+          mx: (arr[0].cx + arr[1].cx) / 2,
+          my: (arr[0].cy + arr[1].cy) / 2,
+          zoom: view.zoom,
+          panX: view.panX,
+          panY: view.panY
+        };
+        drag = null;
+      }
+    }
+  });
+  stage.addEventListener("pointermove", function (ev) {
+    if (!pointers.has(ev.pointerId)) return;
+    var pt = stagePoint(ev);
+    pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
+    if (gesture && pointers.size >= 2) {
+      var arr = Array.from(pointers.values());
+      var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
+      var dist = Math.hypot(dx, dy) || 1;
+      var mx = (arr[0].cx + arr[1].cx) / 2, my = (arr[0].cy + arr[1].cy) / 2;
+      view.zoom = Math.max(1, Math.min(4, gesture.zoom * dist / gesture.dist));
+      view.panX = gesture.panX + (mx - gesture.mx);
+      view.panY = gesture.panY + (my - gesture.my);
+      if (view.zoom <= 1.01) { view.zoom = 1; view.panX = 0; view.panY = 0; }
+      clampView();
+      applyTransform();
+      return;
+    }
+    if (!drag) return;
+    var dxs = ev.clientX - drag.startX, dys = ev.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dxs, dys) > 7) drag.moved = true;
+    if (view.zoom > 1.01) {
+      view.panX = drag.panX + dxs;
+      view.panY = drag.panY + dys;
+      clampView();
+      applyTransform();
+      return;
+    }
+    if (drag.moved && isUserControl()) {
+      var now = Date.now();
+      if (now - lastWheelAt > 40) {
+        var dxm = ev.clientX - drag.lastX, dym = ev.clientY - drag.lastY;
+        drag.lastX = ev.clientX; drag.lastY = ev.clientY;
+        lastWheelAt = now;
+        var r = frame.getBoundingClientRect();
+        var scale = (r.width ? (frameInfo.width / r.width) : 1);
+        sendInput({ type: "wheel", dx: -dxm * scale, dy: -dym * scale });
+      }
+    }
+  });
+  function endPointer(ev) {
+    if (!pointers.has(ev.pointerId)) return;
+    pointers.delete(ev.pointerId);
+    if (pointers.size < 2) gesture = null;
+    if (pointers.size === 0 && drag) {
+      var d = drag;
+      drag = null;
+      if (!d.moved && Date.now() - d.at < 700) {
+        var pt = remotePoint(d.startX, d.startY);
+        if (pt && pt.inside) sendInput({ type: "click", x: pt.x, y: pt.y });
+      }
+    }
+  }
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", endPointer);
+  stage.addEventListener("wheel", function (ev) {
+    if (!isUserControl()) return;
+    ev.preventDefault();
+    var r = frame.getBoundingClientRect();
+    var scale = r.width ? frameInfo.width / r.width : 1;
+    sendInput({ type: "wheel", dx: ev.deltaX * scale, dy: ev.deltaY * scale });
+  }, { passive: false });
+
+  // ---- keyboard and IME forwarding ----
+  function sendCompose(text) {
+    return sendInput({ type: "compose", text: text });
+  }
+  ime.addEventListener("focus", function () { imeFocused = true; $("kbdBtn").classList.add("active"); });
+  ime.addEventListener("blur", function () { imeFocused = false; $("kbdBtn").classList.remove("active"); $("composeBar").style.display = "none"; });
+  ime.addEventListener("compositionstart", function () { composing = true; });
+  ime.addEventListener("compositionupdate", function () {
+    $("composeBar").textContent = "组合中：" + ime.value;
+    $("composeBar").style.display = "block";
+    sendCompose(ime.value);
+  });
+  ime.addEventListener("compositionend", function (ev) {
+    composing = false;
+    $("composeBar").style.display = "none";
+    var text = ev.data || ime.value;
+    ime.value = "";
+    sendCompose("").then(function () { if (text) sendInput({ type: "text", text: text }); });
+  });
+  ime.addEventListener("input", function (ev) {
+    if (composing || ev.isComposing) return;
+    var text = ime.value;
+    if (!text) return;
+    ime.value = "";
+    sendInput({ type: "text", text: text });
+  });
+  var SPECIAL_KEYS = ["Enter", "Backspace", "Tab", "Escape", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete", "Home", "End"];
+  ime.addEventListener("keydown", function (ev) {
+    if (ev.isComposing || composing) return;
+    if (SPECIAL_KEYS.indexOf(ev.key) !== -1) {
+      ev.preventDefault();
+      sendInput({ type: "key", key: ev.key });
+    }
+  });
+  $("kbdBtn").addEventListener("click", function () {
+    if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
+    if (document.activeElement === ime) ime.blur();
+    else { ime.focus(); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("#keys button[data-key]"), function (btn) {
+    btn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); });
+    btn.addEventListener("click", function () {
+      if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
+      sendInput({ type: "key", key: btn.getAttribute("data-key") });
+    });
+  });
+
+  // ---- authorization panel ----
+  function openAuthPanel() {
+    api("state").then(function (data) {
+      state = data;
+      var list = $("userList");
+      list.innerHTML = "";
+      var authorized = new Set(state.authorizedUids || []);
+      var shown = new Set(state.users.map(function (u) { return u.uid; }));
+      state.users.forEach(function (u) {
+        if (u.uid === 0) return;
+        var row = document.createElement("label");
+        row.className = "user-row";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = String(u.uid);
+        cb.checked = authorized.has(u.uid);
+        cb.disabled = u.uid === state.packageUid;
+        var name = document.createElement("span");
+        name.textContent = u.name + (u.uid === state.packageUid ? "（应用用户，始终允许）" : "");
+        var uid = document.createElement("span");
+        uid.className = "uid";
+        uid.textContent = "uid " + u.uid;
+        row.appendChild(cb); row.appendChild(name); row.appendChild(uid);
+        list.appendChild(row);
+      });
+      var extras = Array.from(authorized).filter(function (uid) { return !shown.has(uid) && uid !== state.packageUid; });
+      $("extraUids").value = extras.join(",");
+      $("panel").classList.add("open");
+    }).catch(function (e) { toast(e.message); });
+  }
+  $("authBtn").addEventListener("click", openAuthPanel);
+  $("authCancel").addEventListener("click", function () { $("panel").classList.remove("open"); });
+  $("authSave").addEventListener("click", function () {
+    var uids = [];
+    Array.prototype.forEach.call(document.querySelectorAll("#userList input[type=checkbox]"), function (cb) {
+      if (cb.checked) uids.push(Number(cb.value));
+    });
+    String($("extraUids").value || "").split(/[^0-9]+/).forEach(function (part) {
+      if (part !== "") uids.push(Number(part));
+    });
+    api("authorized", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uids: uids }) })
+      .then(function () { $("panel").classList.remove("open"); toast("授权已保存"); })
+      .catch(function (e) { toast(e.message); });
+  });
+
+  // ---- boot ----
+  updateViewportBox();
+  refreshState();
+  setInterval(function () { if (!document.hidden) refreshState(); }, 1200);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) scheduleFrame(0); });
+})();
+</script>
+</body>
+</html>

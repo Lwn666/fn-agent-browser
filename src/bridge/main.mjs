@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -7,8 +8,10 @@ import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../sh
 import { createBindings } from "./bindings.mjs";
 import { CdpConnection } from "./cdp.mjs";
 import { launchChromium } from "./chrome.mjs";
+import { createGateway } from "./gateway.mjs";
 import { createBridge } from "./server.mjs";
 import { createState } from "./state.mjs";
+import { createViewer } from "./viewer.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -33,25 +36,81 @@ async function main() {
     process.exit(0);
   }
 
+  if (!process.env.EGO_BROWSER_STATE_DIR) {
+    process.env.EGO_BROWSER_STATE_DIR = path.join(fnbHome(), "ego-state");
+  }
   const chrome = await launchChromium({
     binaryPath: chromiumBinary,
     userDataDir: chromeProfileDir(),
   });
   let cdp = null;
   let bridge = null;
+  let gateway = null;
+  let proxy = null;
+  const publicSocket = process.env.FNAB_PUBLIC_SOCKET || "";
+  const gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
+  const gatewayPort = process.env.FNAB_GATEWAY_PORT ? Number(process.env.FNAB_GATEWAY_PORT) : 0;
+  const wwwDir = process.env.FNAB_WWW_DIR || path.join(root, "web");
   try {
     cdp = await CdpConnection.connect(chrome.wsUrl);
     const state = createState({ stateFile: stateFile() });
     const bindings = createBindings({ state, cdp, chrome });
 
+    const authorizePeer = publicSocket
+      ? (uid) => uid === process.getuid() || uid === 0 || state.isAuthorized(uid)
+      : undefined;
     bridge = createBridge({
       socketPath: socketPath(),
       hostScript,
       handleEgoCall: bindings.handleEgoCall,
+      authorizePeer,
     });
     await bridge.listen();
+
+    if (publicSocket) {
+      const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
+      proxy = spawn("/usr/bin/python3", [proxyScript, publicSocket, socketPath()], {
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      proxy.stderr.on("data", (chunk) => process.stderr.write(`[peercred-proxy] ${chunk}`));
+      for (let i = 0; i < 50; i++) {
+        const ok = await new Promise((resolve) => {
+          const s = net.createConnection(publicSocket);
+          s.once("connect", () => {
+            s.destroy();
+            resolve(true);
+          });
+          s.once("error", () => resolve(false));
+        });
+        if (ok) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+
+    if (gatewaySocket || gatewayPort) {
+      const viewer = createViewer({ cdp, state });
+      gateway = createGateway({
+        state,
+        bindings,
+        viewer,
+        wwwDir,
+        requireAdmin: process.env.FNAB_GATEWAY_DEV !== "1",
+      });
+      await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
+    }
+
     await writeFile(pidFile(), `${process.pid}\n`);
   } catch (error) {
+    try {
+      if (gateway) await gateway.close();
+    } catch {
+      // best effort
+    }
+    try {
+      if (proxy) proxy.kill("SIGTERM");
+    } catch {
+      // best effort
+    }
     try {
       if (bridge) await bridge.close();
     } catch {
@@ -75,6 +134,16 @@ async function main() {
   const shutdown = async () => {
     if (closing) return;
     closing = true;
+    try {
+      if (gateway) await gateway.close();
+    } catch {
+      // best effort
+    }
+    try {
+      if (proxy) proxy.kill("SIGTERM");
+    } catch {
+      // best effort
+    }
     try {
       await bridge.close();
     } catch {

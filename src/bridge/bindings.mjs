@@ -438,5 +438,36 @@ export function createBindings({ state, cdp, chrome }) {
     }
   }
 
-  return { handleEgoCall };
+  async function describeSpaces() {
+    let byId = new Map();
+    try {
+      const infos = await targetInfos();
+      byId = new Map(infos.map((t) => [t.targetId, t]));
+    } catch {
+      // show what state knows even if the browser is briefly unavailable
+    }
+    return state.spaces().map((space) => {
+      const live = space.tabs.filter((id) => byId.has(id));
+      return {
+        id: space.id,
+        name: space.name,
+        control: space.control,
+        ownership: space.ownership,
+        controlReason: space.controlReason,
+        agentState: space.agentState,
+        activeTargetId: live.includes(space.activeTargetId) ? space.activeTargetId : live[0] || null,
+        tabs: live.map((targetId) => {
+          const info = byId.get(targetId);
+          return {
+            targetId,
+            url: info?.url || "",
+            title: info?.title || "",
+            active: targetId === (space.activeTargetId || live[0]),
+          };
+        }),
+      };
+    });
+  }
+
+  return { handleEgoCall, describeSpaces };
 }

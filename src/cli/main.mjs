@@ -33,6 +33,9 @@ async function ensureBridge() {
   } catch {
     // not running yet
   }
+  if (process.env.FNAB_NO_AUTOSTART === "1") {
+    throw new Error(`bridge is not running at ${socketPath()}; start the fn-agent-browser app first`);
+  }
   const child = spawn(process.execPath, [bridgeMain], {
     detached: true,
     stdio: "ignore",
@@ -132,4 +135,8 @@ export async function main(argv) {
   if (cmd === "nodejs") return runNodejs(rest);
   process.stderr.write(`Unknown command: ${cmd}\n${USAGE}`);
   return 2;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main(process.argv.slice(2));
 }

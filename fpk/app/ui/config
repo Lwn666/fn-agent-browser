@@ -1,0 +1,25 @@
+{
+  ".url": {
+    "fn-agent-browser.Application": {
+      "title": "Agent 浏览器",
+      "desc": "给 AI Agent 用的浏览器，可在手机上观察与接管",
+      "icon": "images/icon_256.png",
+      "type": "iframe",
+      "microApp": true,
+      "port": "",
+      "protocol": "http",
+      "gatewaySocket": "app.sock",
+      "gatewayPrefix": "/app/fn-agent-browser",
+      "url": "/app/fn-agent-browser/",
+      "width": 1280,
+      "height": 820,
+      "control": {
+        "accessPerm": "readonly",
+        "portPerm": "hidden",
+        "pathPerm": "hidden",
+        "fullUrlPerm": "hidden"
+      },
+      "allUsers": false
+    }
+  }
+}

@@ -3,7 +3,7 @@ import { chmod, rm } from "node:fs/promises";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 import { createHostLink } from "./host-link.mjs";
 
-export function createBridge({ socketPath, hostScript, handleEgoCall }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer }) {
   let server = null;
   let conn = null;
   let roundSeq = 0;
@@ -66,7 +66,25 @@ export function createBridge({ socketPath, hostScript, handleEgoCall }) {
   });
 
   function handleConnection(socket) {
+    let peerState = authorizePeer ? "pending" : "trusted";
     createJsonLineReader(socket, (msg) => {
+      if (peerState === "pending") {
+        if (msg.type !== "peer" || !Number.isInteger(msg.uid)) {
+          writeJsonLine(socket, { type: "fatal", message: "missing peer credentials" });
+          socket.end();
+          return;
+        }
+        if (!authorizePeer(msg.uid)) {
+          writeJsonLine(socket, {
+            type: "fatal",
+            message: `caller uid ${msg.uid} is not authorized to drive the browser`,
+          });
+          socket.end();
+          return;
+        }
+        peerState = "trusted";
+        return;
+      }
       if (msg.type === "ping") {
         writeJsonLine(socket, { type: "pong" });
         return;

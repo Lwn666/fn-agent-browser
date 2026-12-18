@@ -1,0 +1,14 @@
+appname               = fn-agent-browser
+version               = 1.0.3
+display_name          = Agent 浏览器
+desc                  = 给 AI Agent 用的浏览器：持久登录态、NAS 网络位置；在飞牛 App 里观察 Agent 的页面并随时接管。
+platform              = x86
+source                = thirdparty
+maintainer            = Lwn666
+distributor           = Lwn666
+desktop_uidir         = ui
+desktop_applaunchname = fn-agent-browser.Application
+install_dep_apps      = nodejs_v22
+micro_app             = true
+checkport             = false
+disable_authorization_path = false

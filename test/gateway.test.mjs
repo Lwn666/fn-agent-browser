@@ -1,0 +1,136 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { makeHome, runCli, stopBridge, SDK_PATH } from "./helpers.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function freePort() {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function startPage() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end(`<!doctype html><html><head><title>Gateway Test</title><style>
+        body{margin:0} #q{position:absolute;left:10px;top:10px;width:220px;height:40px;font-size:18px}
+        #btn{position:absolute;left:10px;top:60px;width:120px;height:40px}
+      </style></head><body><input id="q"><button id="btn" onclick="document.getElementById('out').textContent='clicked'">Press</button>
+      <div id="out">none</div><div style="height:1500px"></div></body></html>`);
+    });
+    server.listen(0, "127.0.0.1", () => resolve({ server, url: `http://127.0.0.1:${server.address().port}/` }));
+  });
+}
+
+async function api(port, method, apiPath, body, headers = {}) {
+  const res = await fetch(`http://127.0.0.1:${port}${apiPath}`, {
+    method,
+    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+test("gateway serves spaces, frames, and forwards takeover input", async (t) => {
+  const home = await makeHome();
+  const port = await freePort();
+  const { server, url } = await startPage();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(port),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+  };
+  t.after(async () => {
+    await stopBridge(home);
+    server.close();
+  });
+
+  const created = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env,
+    input: `
+      const task = await taskSpace("gateway-test");
+      const page = task.page("p1");
+      await page.goto(${JSON.stringify(url)});
+      const m = await page.evaluate(() => {
+        const r = document.getElementById("q").getBoundingClientRect();
+        return { vw: innerWidth, vh: innerHeight, q: { x: r.x, y: r.y, w: r.width, h: r.height } };
+      });
+      console.log("M=" + JSON.stringify(m));
+    `,
+  });
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const m = JSON.parse(created.stdout.match(/M=(\{.*\})/)[1]);
+
+  const index = await fetch(`http://127.0.0.1:${port}/`);
+  assert.equal(index.status, 200);
+  assert.match(await index.text(), /Agent 浏览器/);
+
+  const st = await api(port, "GET", "/api/state");
+  assert.equal(st.status, 200);
+  assert.equal(st.data.spaces.length, 1);
+  const space = st.data.spaces[0];
+  assert.equal(space.name, "gateway-test");
+  assert.equal(space.control, "agent");
+
+  const frame = await api(port, "GET", `/api/space/${space.id}/frame`);
+  assert.equal(frame.status, 200);
+  assert.ok(frame.data.jpeg && frame.data.jpeg.length > 1000);
+  assert.ok(frame.data.width >= 300);
+
+  const early = await api(port, "POST", `/api/space/${space.id}/input`, { type: "text", text: "nope" });
+  assert.equal(early.status, 409);
+
+  const off = await api(port, "POST", `/api/space/${space.id}/hand-off`, {});
+  assert.equal(off.status, 200);
+  assert.equal(off.data.control, "user");
+
+  const cx = (m.q.x + m.q.w / 2) / m.vw;
+  const cy = (m.q.y + m.q.h / 2) / m.vh;
+  const click = await api(port, "POST", `/api/space/${space.id}/input`, { type: "click", x: cx, y: cy });
+  assert.equal(click.status, 200);
+  const typed = await api(port, "POST", `/api/space/${space.id}/input`, { type: "text", text: "网关输入" });
+  assert.equal(typed.status, 200);
+
+  const back = await api(port, "POST", `/api/space/${space.id}/hand-back`, {});
+  assert.equal(back.status, 200);
+  assert.equal(back.data.control, "agent");
+
+  const check = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env,
+    input: `
+      const task = await taskSpace("gateway-test");
+      const page = task.page("p1");
+      console.log("VAL=" + await page.evaluate(() => document.getElementById("q").value));
+    `,
+  });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.match(check.stdout, /VAL=网关输入/);
+});
+
+test("gateway API requires the fnOS admin header", async (t) => {
+  const home = await makeHome();
+  const port = await freePort();
+  const env = { FNAB_HOME: home, FNAB_GATEWAY_PORT: String(port), FNAB_WWW_DIR: path.join(root, "web") };
+  t.after(() => stopBridge(home));
+
+  const started = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+
+  const denied = await api(port, "GET", "/api/state");
+  assert.equal(denied.status, 403);
+  const allowed = await api(port, "GET", "/api/state", undefined, { "X-Trim-Isadmin": "true" });
+  assert.equal(allowed.status, 200);
+  assert.ok(Array.isArray(allowed.data.spaces));
+});
