@@ -1,25 +1,43 @@
 #!/bin/bash
 
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 APP_DIR="${TRIM_APPDEST:-}"
 if [ -n "$APP_DIR" ] && [ -d "$APP_DIR/app" ]; then
     APP_DIR="$APP_DIR/app"
 fi
 if [ -z "$APP_DIR" ] || [ ! -d "$APP_DIR/server" ]; then
-    APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/../app" && pwd -P)"
+    for cand in "$SCRIPT_DIR/../app" "$SCRIPT_DIR/../target" "$SCRIPT_DIR/.."; do
+        if [ -d "$cand/server" ]; then
+            APP_DIR="$(CDPATH= cd -- "$cand" && pwd -P)"
+            break
+        fi
+    done
 fi
-APP_TARGET="${TRIM_PKGTARGET:-$(CDPATH= cd -- "$APP_DIR/.." && pwd -P)}"
-SOCKET_PATH="${FNAB_PROBE_SOCKET:-$APP_TARGET/app.sock}"
-DATA_DIR="${TRIM_PKGVAR:-$APP_TARGET/var}"
+# The gateway connects to <appdest>/app.sock (same convention as fn-browser/fygo-browser).
+SOCKET_DIR="$APP_DIR"
+SOCKET_PATH="${FNAB_PROBE_SOCKET:-$SOCKET_DIR/app.sock}"
+DATA_DIR="${TRIM_PKGVAR:-$SOCKET_DIR/var}"
 LOG_FILE="$DATA_DIR/probe.log"
 PID_FILE="$DATA_DIR/probe.pid"
 SERVER="$APP_DIR/server/probe_server.py"
 WWW_DIR="$APP_DIR/www"
 PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
+[ -x "$PYTHON_BIN" ] || PYTHON_BIN="$(command -v python3 2>/dev/null || true)"
 
 mkdir -p "$DATA_DIR" 2>/dev/null || true
 
 log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null || true
+    echo "$1"
+}
+
+fail() {
+    log_msg "ERROR: $1"
+    echo "$1" >&2
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+    fi
+    return 1
 }
 
 is_running() {
@@ -30,24 +48,38 @@ is_running() {
 
 start_process() {
     if is_running; then
+        log_msg "already running (pid=$(head -n 1 "$PID_FILE"))"
         return 0
     fi
-    log_msg "starting probe server on $SOCKET_PATH"
-    nohup "$PYTHON_BIN" "$SERVER" "$SOCKET_PATH" "$WWW_DIR" >> "$LOG_FILE" 2>&1 &
-    echo "$!" > "$PID_FILE"
+    log_msg "start: app_dir=$APP_DIR socket=$SOCKET_PATH python=$PYTHON_BIN uid=$(id -u)"
+    if [ ! -f "$SERVER" ] || [ ! -f "$WWW_DIR/index.html" ]; then
+        fail "app files missing: server=$SERVER www=$WWW_DIR"
+        return 1
+    fi
+    if [ -z "$PYTHON_BIN" ] || [ ! -x "$PYTHON_BIN" ]; then
+        fail "python3 not found"
+        return 1
+    fi
+    rm -f "$SOCKET_PATH" 2>/dev/null || true
+    nohup "$PYTHON_BIN" -u "$SERVER" "$SOCKET_PATH" "$WWW_DIR" </dev/null >> "$LOG_FILE" 2>&1 &
+    child=$!
+    echo "$child" > "$PID_FILE"
     i=0
     while [ $i -lt 50 ]; do
         if [ -S "$SOCKET_PATH" ]; then
-            log_msg "listening (pid=$!)"
+            log_msg "listening on $SOCKET_PATH (pid=$child)"
             return 0
         fi
-        if ! kill -0 "$!" 2>/dev/null; then
+        if ! kill -0 "$child" 2>/dev/null; then
             break
         fi
         sleep 0.1
         i=$((i + 1))
     done
-    log_msg "failed to start probe server"
+    log_msg "start failed; recent server log:"
+    tail -n 20 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do log_msg "  $line"; done
+    rm -f "$PID_FILE"
+    fail "probe server failed to listen on $SOCKET_PATH (see $LOG_FILE)"
     return 1
 }
 
@@ -55,6 +87,7 @@ stop_process() {
     if [ -r "$PID_FILE" ]; then
         pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            log_msg "stopping pid=$pid"
             kill -TERM "$pid" 2>/dev/null
             sleep 0.5
             kill -KILL "$pid" 2>/dev/null
@@ -80,6 +113,7 @@ case "$1" in
         fi
         ;;
     *)
+        echo "usage: main {start|stop|status}" >&2
         exit 1
         ;;
 esac

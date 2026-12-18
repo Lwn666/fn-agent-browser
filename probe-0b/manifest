@@ -1,5 +1,5 @@
 appname               = fnab-probe
-version               = 1.0.0
+version               = 1.0.1
 display_name          = Agent 浏览器探针
 desc                  = 触屏、键盘与输入法探针（阶段 0b）
 platform              = x86

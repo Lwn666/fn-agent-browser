@@ -2,8 +2,8 @@
 
 最小可安装 fpk，用于在飞牛 App 里确认真机 WebView 的触屏、键盘和输入法行为。
 
-- 源码：`probe-0b/`（appname `fnab-probe`，版本 1.0.0，未签名）
-- 构建：`fnpack build -d probe-0b --nosign`，产物 `fnab-probe.fpk`（复制到 `dist/fnab-probe-1.0.0.fpk`）
+- 源码：`probe-0b/`（appname `fnab-probe`，版本 1.0.1，未签名）
+- 构建：`fnpack build -d probe-0b --nosign`，产物 `fnab-probe.fpk`（复制到 `dist/fnab-probe-1.0.1.fpk`）
 - 后端：`app/server/probe_server.py`，只用系统 `/usr/bin/python3` 标准库，在 `$TRIM_PKGTARGET/app.sock` 上提供静态页（网关 `gatewayPrefix=/app/fnab-probe`）
 
 ## 页面显示的内容
@@ -22,4 +22,4 @@
 
 ## 安装
 
-应用中心 → 手动安装 → 选择 `dist/fnab-probe-1.0.0.fpk`（未签名包，需要允许本地调试包；若被拒，后续用 `fnpack cert` 生成的开发者证书签名）。
+应用中心 → 手动安装 → 选择 `dist/fnab-probe-1.0.1.fpk`（未签名包，需要允许本地调试包；若被拒，后续用 `fnpack cert` 生成的开发者证书签名）。
