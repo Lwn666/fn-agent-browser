@@ -60,8 +60,52 @@ export function createBindings({ state, cdp, chrome }) {
     return result.targetInfos || [];
   }
 
+  function handleSendCdp(message, spaceId, ctx) {
+    const sendError = (text, code) => {
+      const send = (ctx && ctx.sendToHost) || sendToHost;
+      if (send) send({ type: "cdpSendError", message: text, code });
+    };
+    const resolved = resolveSpace(spaceId);
+    if (resolved.error) {
+      sendError(resolved.error.message, resolved.error.code);
+      return { ok: true, value: null };
+    }
+    const space = resolved.space;
+    if (space.control === "user") {
+      sendError(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+      return { ok: true, value: null };
+    }
+    let msg;
+    try {
+      msg = JSON.parse(message);
+    } catch {
+      sendError("Invalid CDP message", "EGO_INVALID_ARGUMENT");
+      return { ok: true, value: null };
+    }
+    if (!msg || typeof msg !== "object" || typeof msg.method !== "string") {
+      sendError("Invalid CDP message", "EGO_INVALID_ARGUMENT");
+      return { ok: true, value: null };
+    }
+    const params = msg.params || {};
+    if (msg.method === "Target.closeTarget" || msg.method === "Target.activateTarget") {
+      if (!space.tabs.includes(params.targetId)) {
+        sendError(
+          `Target ${params.targetId} does not belong to task space ${space.id}`,
+          "EGO_OPERATION_FAILED",
+        );
+        return { ok: true, value: null };
+      }
+      if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
+    }
+    cdp.forwardSdkMessage(message);
+    return { ok: true, value: null };
+  }
+
   async function handleEgoCall({ method, args, spaceId }, ctx) {
     wireSdk(ctx);
+    if (method === "sendCDPMessage") {
+      return handleSendCdp(args[0], spaceId, ctx);
+    }
     const isTaskScoped = TASK_SCOPED.has(method);
     let space = null;
     if (isTaskScoped) {
