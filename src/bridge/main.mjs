@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { chmod, mkdir, writeFile } from "node:fs/promises";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../shared/paths.mjs";
@@ -14,9 +15,23 @@ const root = path.resolve(here, "../..");
 const hostScript = path.resolve(here, "../host/main.mjs");
 const chromiumBinary = path.join(root, "vendor/chromium/chrome-headless-shell");
 
+function anotherBridgeAlive() {
+  return new Promise((resolve) => {
+    const socket = net.createConnection(socketPath());
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
 async function main() {
   await mkdir(fnbHome(), { recursive: true, mode: 0o700 });
   await chmod(fnbHome(), 0o700).catch(() => {});
+  if (await anotherBridgeAlive()) {
+    process.exit(0);
+  }
 
   const chrome = await launchChromium({
     binaryPath: chromiumBinary,

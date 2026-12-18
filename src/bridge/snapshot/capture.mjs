@@ -157,30 +157,67 @@ export async function captureSnapshot({ cdp, targetId, options = {} }) {
   await cdp.send("DOM.getDocument", { depth: 0 }, session).catch(() => {});
 
   const { frameTree } = await cdp.send("Page.getFrameTree", {}, session);
-  const frames = new Map();
-  const walkFrames = (node, parentId) => {
-    const frame = node.frame;
-    frames.set(frame.id, { frameId: frame.id, parentFrameId: parentId, url: frame.url });
-    for (const child of node.childFrames || []) walkFrames(child, frame.id);
-  };
-  walkFrames(frameTree, undefined);
   const mainFrameId = frameTree.frame.id;
+  const frameSessions = new Map();
+  frameSessions.set(mainFrameId, session);
+  const addChildFrames = (node, sid) => {
+    for (const child of node.childFrames || []) {
+      frameSessions.set(child.frame.id, sid);
+      addChildFrames(child, sid);
+    }
+  };
+  addChildFrames(frameTree, session);
+
+  const oopifSessions = new Map();
+  const collectOopifFrames = async () => {
+    for (let round = 0; round < 3; round++) {
+      const infos = (await cdp.send("Target.getTargets")).targetInfos.filter((t) => t.type === "iframe");
+      let added = false;
+      for (const info of infos) {
+        const frameId = info.targetId;
+        if (frameSessions.has(frameId)) continue;
+        added = true;
+        let sid = oopifSessions.get(frameId);
+        if (!sid) {
+          try {
+            sid = (await cdp.send("Target.attachToTarget", { targetId: frameId, flatten: true })).sessionId;
+          } catch {
+            continue;
+          }
+          oopifSessions.set(frameId, sid);
+          await cdp.send("Accessibility.enable", {}, sid).catch(() => {});
+          await cdp.send("DOM.enable", {}, sid).catch(() => {});
+          await cdp.send("DOM.getDocument", { depth: 0 }, sid).catch(() => {});
+        }
+        frameSessions.set(frameId, sid);
+        try {
+          const childTree = await cdp.send("Page.getFrameTree", {}, sid);
+          addChildFrames(childTree.frameTree, sid);
+        } catch {
+          // frame tree unavailable for this target
+        }
+      }
+      if (!added) break;
+    }
+  };
+  await collectOopifFrames();
 
   const describeCache = new Map();
-  async function describe(backendNodeId) {
-    if (describeCache.has(backendNodeId)) return describeCache.get(backendNodeId);
+  async function describe(backendNodeId, sid) {
+    const key = `${sid}:${backendNodeId}`;
+    if (describeCache.has(key)) return describeCache.get(key);
     let node = null;
     try {
-      node = (await cdp.send("DOM.describeNode", { backendNodeId }, session)).node;
+      node = (await cdp.send("DOM.describeNode", { backendNodeId }, sid)).node;
     } catch {
       node = null;
     }
-    describeCache.set(backendNodeId, node);
+    describeCache.set(key, node);
     return node;
   }
 
-  async function hrefOf(backendNodeId) {
-    const node = await describe(backendNodeId);
+  async function hrefOf(backendNodeId, sid) {
+    const node = await describe(backendNodeId, sid);
     const attrs = node && node.attributes;
     if (Array.isArray(attrs)) {
       for (let i = 0; i + 1 < attrs.length; i += 2) {
@@ -190,17 +227,27 @@ export async function captureSnapshot({ cdp, targetId, options = {} }) {
     return undefined;
   }
 
-  async function childFrameIdOf(backendNodeId) {
-    const node = await describe(backendNodeId);
-    if (node && node.frameId && frames.has(node.frameId)) return node.frameId;
+  async function childFrameIdOf(backendNodeId, sid) {
+    const node = await describe(backendNodeId, sid);
+    if (node && node.frameId && frameSessions.has(node.frameId)) return node.frameId;
     return undefined;
   }
 
-  async function buildFrame(frameId, frameIdForNodes, stack) {
-    if (stack.has(frameId)) return null;
+  async function buildFrame(frameId, frameIdForNodes, sid, stack) {
+    if (!sid || stack.has(frameId)) return null;
     stack.add(frameId);
     try {
-      const { nodes } = await cdp.send("Accessibility.getFullAXTree", { frameId }, session);
+      let ax;
+      try {
+        ax = await cdp.send("Accessibility.getFullAXTree", { frameId }, sid);
+      } catch {
+        ax = null;
+      }
+      if (!ax || !Array.isArray(ax.nodes) || ax.nodes.length === 0) {
+        ax = await cdp.send("Accessibility.getFullAXTree", {}, sid).catch(() => null);
+      }
+      if (!ax || !Array.isArray(ax.nodes) || ax.nodes.length === 0) return null;
+      const nodes = ax.nodes;
       const byId = new Map(nodes.map((n) => [n.nodeId, n]));
       const rootAx = nodes.find((n) => n.parentId === undefined || n.parentId === null);
       if (!rootAx) return null;
@@ -216,9 +263,14 @@ export async function captureSnapshot({ cdp, targetId, options = {} }) {
         }
         let childFrameRoot = null;
         if (role === "iframe" && node.backendDOMNodeId !== undefined) {
-          const childFrameId = await childFrameIdOf(node.backendDOMNodeId);
+          const childFrameId = await childFrameIdOf(node.backendDOMNodeId, sid);
           if (childFrameId) {
-            childFrameRoot = await buildFrame(childFrameId, childFrameId, stack);
+            childFrameRoot = await buildFrame(
+              childFrameId,
+              childFrameId === mainFrameId ? undefined : childFrameId,
+              frameSessions.get(childFrameId),
+              stack,
+            );
           }
         }
         const item = {
@@ -231,7 +283,7 @@ export async function captureSnapshot({ cdp, targetId, options = {} }) {
           children: childFrameRoot ? [childFrameRoot] : children,
         };
         if (!node.ignored && role === "link" && node.backendDOMNodeId !== undefined) {
-          item.href = await hrefOf(node.backendDOMNodeId);
+          item.href = await hrefOf(node.backendDOMNodeId, sid);
         }
         return [item];
       };
@@ -250,7 +302,7 @@ export async function captureSnapshot({ cdp, targetId, options = {} }) {
     }
   }
 
-  const root = await buildFrame(mainFrameId, undefined, new Set());
+  const root = await buildFrame(mainFrameId, undefined, session, new Set());
   if (!root) throw snapshotError("accessibility tree produced no nodes");
 
   if (options.includeStableLocator !== false) assignLocators(root);

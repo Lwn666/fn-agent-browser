@@ -39,3 +39,18 @@ test("launches headless shell, speaks CDP, and restores SDK message ids", async 
   assert.equal(got.id, 7);
   assert.ok(got.result.product);
 });
+
+test("ignores a stale DevToolsActivePort left by a previous run", async (t) => {
+  const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-chrome-"));
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(path.join(userDataDir, "DevToolsActivePort"), "1\n/devtools/browser/stale\n");
+  const chrome = await launchChromium({ binaryPath: CHROMIUM_BIN, userDataDir });
+  const cdp = await CdpConnection.connect(chrome.wsUrl);
+  t.after(async () => {
+    try { cdp.close(); } catch {}
+    await chrome.close();
+    await rm(userDataDir, { recursive: true, force: true });
+  });
+  const version = await cdp.send("Browser.getVersion");
+  assert.match(version.product, /159\.0\.8154\.112/);
+});

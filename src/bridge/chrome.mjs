@@ -1,11 +1,47 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, readlink, rm } from "node:fs/promises";
 import path from "node:path";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function clearStaleProfileState(userDataDir) {
+  await rm(path.join(userDataDir, "DevToolsActivePort"), { force: true });
+  const lockPath = path.join(userDataDir, "SingletonLock");
+  try {
+    const target = await readlink(lockPath);
+    const pid = Number(target.slice(target.lastIndexOf("-") + 1));
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, "SIGTERM");
+        const until = Date.now() + 2000;
+        while (Date.now() < until) {
+          try {
+            process.kill(pid, 0);
+            await sleep(50);
+          } catch {
+            break;
+          }
+        }
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      } catch {
+        // lock holder is gone
+      }
+    }
+  } catch {
+    // no lock
+  }
+  await rm(lockPath, { force: true });
+  await rm(path.join(userDataDir, "SingletonCookie"), { force: true });
+  await rm(path.join(userDataDir, "SingletonSocket"), { force: true });
+}
+
 export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }) {
   await mkdir(userDataDir, { recursive: true });
+  await clearStaleProfileState(userDataDir);
   const args = [
     "--remote-debugging-port=0",
     `--user-data-dir=${userDataDir}`,
@@ -16,6 +52,7 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     "--no-default-browser-check",
     "--hide-scrollbars",
     "--mute-audio",
+    "--site-per-process",
     ...extraArgs,
   ];
   const proc = spawn(binaryPath, args, { stdio: ["ignore", "ignore", "pipe"] });

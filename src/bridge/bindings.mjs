@@ -204,6 +204,7 @@ export function createBindings({ state, cdp, chrome }) {
       case "handOffTaskSpace": {
         space.control = "user";
         space.controlReason = "manual_takeover";
+        space.ownership = "agentDelegatedToUser";
         return { ok: true, value: `${space.id} has been handed off to the user.` };
       }
 
