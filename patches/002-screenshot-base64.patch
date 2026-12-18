@@ -1,0 +1,47 @@
+diff --git a/package/ego-browser/src/driver/observe.ts b/package/ego-browser/src/driver/observe.ts
+index 5d178ab..be2b18c 100644
+--- a/package/ego-browser/src/driver/observe.ts
++++ b/package/ego-browser/src/driver/observe.ts
+@@ -49,6 +49,7 @@ export type CaptureScreenshotOptions = {
+   raw?: boolean;
+   clip?: ScreenshotClip;
+   scale?: ScreenshotScale;
++  encoding?: "base64";
+ };
+ 
+ export async function drainEvents() {
+@@ -212,6 +213,9 @@ export async function captureScreenshotForSession(
+     }
+   }
+   const result = await cdp("Page.captureScreenshot", params, sessionId);
++  if (options.encoding === "base64") {
++    return result.data;
++  }
+   await mkdir(dirname(outputPath), { recursive: true });
+   await state.writeFile(outputPath, Buffer.from(result.data, "base64"));
+   return outputPath;
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index d21b560..1c85d30 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -278,7 +278,7 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+   {
+     name: "Page.screenshot",
+     signature:
+-      "await page.screenshot({ path?, fullPage?, clip?, scale?, raw? })",
++      "await page.screenshot({ path?, fullPage?, clip?, scale?, raw?, encoding? })",
+     summary: "Capture this Page to a PNG file.",
+     options: {
+       path: option(
+@@ -293,6 +293,11 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+         ["css"],
+       ),
+       raw: option("boolean", "Bypass device-pixel-ratio correction."),
++      encoding: option(
++        "string",
++        "Return the image as a base64 string instead of writing a file (fnOS remote agents).",
++        ["base64"],
++      ),
+     },
+   },
+   {

@@ -1,5 +1,5 @@
 appname               = fn-agent-browser
-version               = 1.0.16
+version               = 1.0.17
 display_name          = Agent 浏览器
 desc                  = 给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置；在飞牛 App 里实时观察 Agent 正在看的页面，需要时接管操作。支持本机用户授权与远程令牌接入，调用方空间互相隔离。
 platform              = x86
@@ -12,5 +12,5 @@ install_dep_apps      = nodejs_v22
 micro_app             = true
 checkport             = false
 os_min_version        = 1.2.0
-changelog             = 1.0.16：手机端改版——空状态三步引导与一键复制接入命令；底栏分组并新增「更多」面板；设置页拆分成本机授权/远程令牌/安全/操作日志/帮助/关于；接管时顶部显示高亮条与交还按钮；画面改为实时帧流，点输入框才弹键盘；新增选字复制、拖动惯性、后退/前进/回顶、全屏与沉浸模式。
+changelog             = 1.0.17：修复远程模式不带 --sdk-path 失败；page.screenshot 支持 encoding:"base64" 远程取图；提供单文件远程客户端 remote-client.mjs；底栏精简为 5 个主按钮，其余收进「更多」且去重。手机端改版——空状态三步引导与一键复制接入命令；底栏分组并新增「更多」面板；设置页拆分成本机授权/远程令牌/安全/操作日志/帮助/关于；接管时顶部显示高亮条与交还按钮；画面改为实时帧流，点输入框才弹键盘；新增选字复制、拖动惯性、后退/前进/回顶、全屏与沉浸模式。
 disable_authorization_path = false

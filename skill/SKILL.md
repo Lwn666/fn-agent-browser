@@ -35,12 +35,27 @@ console.log(await listTaskSpaces());
 JS
 ```
 
-- Generate a token on the app page (`授权` → 远程 Agent 令牌 → 创建令牌). It is shown
-  once; only a hash is stored. Revoke it any time from the same panel.
+- No `--sdk-path` is needed in remote mode: the script runs on the NAS with the
+  SDK bundled there. Only pass `--sdk-path` if the file exists on the NAS itself.
+- Generate a token on the app page (`设置` → 远程令牌 → 创建). It is shown once; only
+  a hash is stored. Revoke it any time from the same panel.
 - Or set `FNAB_REMOTE=host:port` and `FNAB_TOKEN=fnab_...` in the environment.
+- Only a single Node file is required if you cannot install the repo: copy
+  `remote-client.mjs` (repo root) and run
+  `node remote-client.mjs --remote host:18770 --token fnab_... < script.js`.
 - The token identifies the remote caller; the same SDK API and space rules apply.
 - Port 18770 is the remote port (set by the app). It is plain TCP: expose it only on
   LAN / Tailscale / a WireGuard tunnel, or forward it over SSH.
+
+### Screenshots for remote callers
+
+`page.screenshot()` writes a PNG on the NAS and returns its path, which a remote
+caller cannot read. Use `page.screenshot({ encoding: "base64" })` to get the PNG
+as a base64 string instead (also supports `fullPage` and `clip`).
+
+`page.fetch()` runs inside the page and obeys browser CORS. For cross-origin data
+use `page.evaluate()` on a same-origin API, or `page.cdp("Page.captureScreenshot")`.
+Downloads and file uploads are not supported in this build.
 
 ## Rules on fnOS
 

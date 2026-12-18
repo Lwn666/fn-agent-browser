@@ -1,4 +1,5 @@
-import { pathToFileURL } from "node:url";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 import { createEgo } from "./ego.mjs";
 
@@ -18,7 +19,13 @@ function call(method, args, spaceId, opts = {}) {
   });
 }
 
-function loadSdk(sdkPath) {
+const defaultSdkPath = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../vendor/ego-sdk/index.js",
+);
+
+function loadSdk(requested) {
+  const sdkPath = requested || defaultSdkPath;
   if (!sdkCache.has(sdkPath)) sdkCache.set(sdkPath, import(pathToFileURL(sdkPath).href));
   return sdkCache.get(sdkPath);
 }

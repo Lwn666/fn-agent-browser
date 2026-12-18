@@ -74,7 +74,7 @@ function parseSdkPathArgs(args) {
       return { error: true };
     }
   }
-  return { error: false, sdkPath: sdkPath || defaultSdkPath };
+  return { error: false, sdkPath };
 }
 
 function parseRemoteAddr(value) {
@@ -131,6 +131,9 @@ async function runNodejs(args) {
     return 2;
   }
   const script = await readStdin();
+  // In remote mode an explicit --sdk-path refers to a file on THIS machine,
+  // so without one we send null and let the host use its bundled SDK.
+  const sdkPath = parsed.sdkPath || (remote ? null : defaultSdkPath);
   let socket;
   if (remote) {
     const addr = parseRemoteAddr(remote);
@@ -170,7 +173,7 @@ async function runNodejs(args) {
       }
     });
     socket.on("close", () => resolve(1));
-    writeJsonLine(socket, { type: "run", sdkPath: parsed.sdkPath, script });
+    writeJsonLine(socket, { type: "run", sdkPath, script });
   });
 }
 
@@ -182,6 +185,7 @@ async function runSkill(args) {
     process.stderr.write(USAGE);
     return 2;
   }
+  parsed.sdkPath = parsed.sdkPath || defaultSdkPath;
   const sdkDir = path.dirname(parsed.sdkPath);
   const sdkGuideDir = path.join(sdkDir, "ego-browser");
   const sdkGuide = path.join(sdkGuideDir, "SKILL.md");

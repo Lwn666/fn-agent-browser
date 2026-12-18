@@ -34,9 +34,9 @@
   #hint { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; padding: 4px 12px; border-radius: 999px; background: rgba(15, 20, 27, .82); color: #cbd5e1; pointer-events: none; white-space: nowrap; }
   footer { flex: none; background: #161d27; border-top: 1px solid #253041; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
   #composeBar { display: none; font-size: 13px; padding: 4px 8px; margin-bottom: 4px; background: #1e293b; border-radius: 6px; color: #fde68a; }
-  #keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
-  #keys::-webkit-scrollbar { display: none; }
-  #keys button { flex: none; padding: 7px 11px; font-size: 13px; transition: background .08s, transform .08s; }
+  #keys { display: flex; gap: 6px; padding-bottom: 2px; }
+  #keys button { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 13px; white-space: nowrap; transition: background .08s, transform .08s; }
+  #keys #moreBtn { flex: 0.9 1 0; }
   #keys button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
   #keys button.pressed, #keys button:active { background: #3b82f6; border-color: #60a5fa; color: #fff; transform: scale(.93); }
   #controlBtn.pressed, #controlBtn:active { transform: scale(.95); filter: brightness(1.2); }
@@ -144,15 +144,7 @@
       <button id="kbdBtn">⌨ 键盘</button>
       <button data-key="Enter">回车</button>
       <button data-key="Backspace">⌫</button>
-      <button data-key="Tab">Tab</button>
-      <button data-key="Escape">Esc</button>
-      <button data-key="ArrowLeft">←</button>
-      <button data-key="ArrowUp">↑</button>
-      <button data-key="ArrowDown">↓</button>
-      <button data-key="ArrowRight">→</button>
-      <span class="sep"></span>
       <button id="mouseBtn">🖱 鼠标</button>
-      <button id="selBtn">选字</button>
       <button id="moreBtn">更多 ▾</button>
     </div>
     <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
@@ -170,13 +162,19 @@
 <div id="morePanel">
   <h3>更多操作</h3>
   <div class="grid">
+    <button id="selBtn"><span class="ico">A</span>选字</button>
+    <button data-key="Tab"><span class="ico">⇥</span>Tab</button>
+    <button data-key="Escape"><span class="ico">⎋</span>Esc</button>
     <button id="navBackBtn"><span class="ico">←</span>后退</button>
+    <button data-key="ArrowLeft"><span class="ico">←</span>左</button>
+    <button data-key="ArrowUp"><span class="ico">↑</span>上</button>
+    <button data-key="ArrowDown"><span class="ico">↓</span>下</button>
+    <button data-key="ArrowRight"><span class="ico">→</span>右</button>
     <button id="navFwdBtn"><span class="ico">→</span>前进</button>
     <button id="navTopBtn"><span class="ico">⇧</span>回顶</button>
     <button id="fsBtn"><span class="ico">⛶</span>全屏</button>
-    <button id="moreSelBtn"><span class="ico">A</span>选字</button>
-    <button id="moreMouseBtn"><span class="ico">🖱</span>鼠标</button>
     <button id="helpBtn"><span class="ico">?</span>帮助</button>
+    <button id="navReloadBtn"><span class="ico">↻</span>刷新</button>
     <button id="authBtn"><span class="ico">⚙</span>设置</button>
   </div>
   <div class="close-row"><button class="ghost" id="moreClose">关闭</button></div>
@@ -714,6 +712,7 @@
   function hideSelectBox() { selBox.classList.remove("on"); }
   $("selBtn").addEventListener("click", function () {
     flash(this);
+    if (this.closest("#morePanel")) closeMore();
     selectMode = !selectMode;
     this.classList.toggle("active", selectMode);
     if (selectMode) { toast("选字模式：在页面上拖动框选文字"); if (mouseMode) $("mouseBtn").click(); }
@@ -895,12 +894,13 @@
       else setTimeout(function () { if (!isFullscreen()) enterPseudo(); }, 300);
     } catch (e) { enterPseudo(); }
   });
-  Array.prototype.forEach.call(document.querySelectorAll("#keys button[data-key]"), function (btn) {
+  Array.prototype.forEach.call(document.querySelectorAll("button[data-key]"), function (btn) {
     btn.addEventListener("pointerdown", function (ev) { ev.preventDefault(); flash(btn); });
     btn.addEventListener("click", function () {
       flash(btn);
       if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
       sendKey(btn.getAttribute("data-key"));
+      if (btn.closest("#morePanel")) closeMore();
     });
   });
 
@@ -957,8 +957,7 @@
   $("moreClose").addEventListener("click", closeMore);
   $("sheetMask").addEventListener("click", function () { closeMore(); closeSheet(); });
   $("navFwdBtn").addEventListener("click", function () { navAction("forward"); });
-  $("moreSelBtn").addEventListener("click", function () { closeMore(); $("selBtn").click(); });
-  $("moreMouseBtn").addEventListener("click", function () { closeMore(); $("mouseBtn").click(); });
+  $("navReloadBtn").addEventListener("click", function () { navAction("reload"); closeMore(); });
   $("helpBtn").addEventListener("click", function () { closeMore(); openSheet("help"); });
   $("authBtn").addEventListener("click", function () { closeMore(); openSheet("auth"); });
   $("barBackBtn").addEventListener("click", function () { $("controlBtn").click(); });
