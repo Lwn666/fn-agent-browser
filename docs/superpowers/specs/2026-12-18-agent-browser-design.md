@@ -2,7 +2,7 @@
 
 日期：2026-12-18
 状态：待用户确认
-位置：`/vol1/1000/Claude/fn-agent-browser/docs/superpowers/specs/`（不在 git 仓库里）
+位置：`/vol1/1000/Claude/fn-agent-browser/docs/superpowers/specs/`，仓库 `github.com/Lwn666/fn-agent-browser`（私有）
 
 ## 1. 意图
 
