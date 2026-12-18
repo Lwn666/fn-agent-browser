@@ -1,5 +1,5 @@
 appname               = fn-agent-browser
-version               = 1.0.8
+version               = 1.0.7
 display_name          = Agent 浏览器
 desc                  = 给 AI Agent 用的浏览器：持久登录态、NAS 网络位置；在飞牛 App 里观察 Agent 的页面并随时接管。
 platform              = x86

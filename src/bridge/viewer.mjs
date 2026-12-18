@@ -179,39 +179,6 @@ export function createViewer({ cdp, state }) {
     }
   }
 
-  async function setViewport(spaceId, options) {
-    const space = state.getSpace(spaceId);
-    if (!space) return { error: "space not found", status: 404 };
-    const width = Math.round(Number(options && options.width));
-    const height = Math.round(Number(options && options.height));
-    const dpr = Math.min(3, Math.max(1, Number(options && options.dpr) || 1));
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 200 || height < 200 || width > 3840 || height > 3840) {
-      return { error: "invalid viewport size", status: 400 };
-    }
-    const targetId = activeTarget(space);
-    if (!targetId) return { error: "no active tab", status: 404 };
-    try {
-      const entry = await attach(targetId);
-      await cdp.send(
-        "Emulation.setDeviceMetricsOverride",
-        {
-          width,
-          height,
-          deviceScaleFactor: dpr,
-          mobile: false,
-          screenWidth: width,
-          screenHeight: height,
-        },
-        entry.sessionId,
-      );
-      layouts.delete(targetId);
-      return { ok: true, width, height, dpr };
-    } catch (error) {
-      forget(targetId);
-      return { error: `viewport failed: ${(error && error.message) || error}`, status: 502 };
-    }
-  }
-
   async function activateTab(spaceId, targetId) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
@@ -227,5 +194,5 @@ export function createViewer({ cdp, state }) {
     return { ok: true };
   }
 
-  return { captureFrame, input, activateTab, setViewport };
+  return { captureFrame, input, activateTab };
 }

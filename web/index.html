@@ -10,8 +10,8 @@
   #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
   header { flex: none; padding: 8px 10px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); background: #161d27; border-bottom: 1px solid #253041; }
   .topline { display: flex; align-items: center; gap: 8px; }
-  body.fnapp .topline { display: none; }
-  body.fnapp footer { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  body.fnapp .topline { padding-right: 82px; }
+  body.fnapp header { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
   .title { font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; }
   .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #273244; color: #9fb0c7; white-space: nowrap; }
   .badge.user { background: #1f4d2e; color: #9ae6b4; }
@@ -59,9 +59,11 @@
 <body>
 <div id="app">
   <header>
-    <div class="topline"><div class="title">Agent 浏览器</div></div>
-    <div class="controls">
+    <div class="topline">
+      <div class="title">Agent 浏览器</div>
       <span class="badge" id="modeBadge">连接中</span>
+    </div>
+    <div class="controls">
       <select id="spaceSelect"></select>
       <button class="primary" id="controlBtn" disabled>接管</button>
     </div>
@@ -115,10 +117,6 @@
   var state = { spaces: [], users: [], authorizedUids: [], packageUid: null };
   var selectedId = null;
   var frameInfo = { width: 1280, height: 800 };
-  var desktopDims = {};
-  var lastViewportKey = "";
-  var viewportTimer = 0;
-  var wasUserControl = false;
   var view = { zoom: 1, panX: 0, panY: 0, fitW: 0, fitH: 0, baseX: 0, baseY: 0 };
   var pointers = new Map();
   var gesture = null;
@@ -165,7 +163,6 @@
       app.style.height = "100%";
     }
     layoutFrame();
-    if (typeof scheduleViewportUpdate === "function") scheduleViewportUpdate();
   }
   function relayoutSoon() {
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(updateViewportBox);
@@ -185,7 +182,6 @@
   // ---- frame layout and transforms ----
   function layoutFrame() {
     var r = stage.getBoundingClientRect();
-    if (typeof scheduleViewportUpdate === "function") scheduleViewportUpdate();
     var iw = frameInfo.width || 1280, ih = frameInfo.height || 800;
     var fit = Math.min(r.width / iw, r.height / ih);
     view.fitW = Math.max(1, iw * fit);
@@ -253,7 +249,6 @@
     var hint = $("hint");
     var empty = $("empty");
     if (!space) {
-      wasUserControl = false;
       badge.textContent = "空闲";
       badge.className = "badge";
       btn.disabled = true;
@@ -267,14 +262,6 @@
     empty.style.display = "none";
     frame.style.display = "block";
     btn.disabled = false;
-    var userNow = space.control === "user";
-    if (userNow && !wasUserControl) {
-      lastViewportKey = "";
-      setTimeout(function () { applyViewport(true); }, 0);
-    } else if (!userNow && wasUserControl) {
-      restoreDesktopViewport(space);
-    }
-    wasUserControl = userNow;
     if (space.control === "user") {
       badge.textContent = "你已接管";
       badge.className = "badge user";
@@ -305,51 +292,10 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ targetId: tab.targetId })
-        }).then(function () {
-          resetView();
-          lastViewportKey = "";
-          if (isUserControl()) setTimeout(function () { applyViewport(true); }, 0);
-          scheduleFrame(0);
-          refreshState();
-        }).catch(function (e) { toast(e.message); });
+        }).then(function () { resetView(); scheduleFrame(0); refreshState(); }).catch(function (e) { toast(e.message); });
       });
       bar.appendChild(b);
     });
-  }
-
-  function sendViewport(spaceId, viewport) {
-    return api("space/" + spaceId + "/viewport", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(viewport)
-    });
-  }
-  function applyViewport(force) {
-    var space = selectedSpace();
-    if (!space || space.control !== "user") return;
-    var r = stage.getBoundingClientRect();
-    var w = Math.round(r.width), h = Math.round(r.height);
-    if (w < 200 || h < 200) return;
-    var dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-    var key = space.id + ":" + w + "x" + h + "@" + dpr;
-    if (!force && key === lastViewportKey) return;
-    lastViewportKey = key;
-    sendViewport(space.id, { width: w, height: h, dpr: dpr }).then(function () {
-      lastJpeg = "";
-      scheduleFrame(0);
-    }).catch(function () { lastViewportKey = ""; });
-  }
-  function scheduleViewportUpdate() {
-    clearTimeout(viewportTimer);
-    viewportTimer = setTimeout(function () { applyViewport(false); }, 180);
-  }
-  function restoreDesktopViewport(space) {
-    lastViewportKey = "";
-    var dims = desktopDims[space.id] || { width: 1280, height: 800 };
-    sendViewport(space.id, { width: dims.width, height: dims.height, dpr: 1 }).then(function () {
-      lastJpeg = "";
-      scheduleFrame(0);
-    }).catch(function () {});
   }
 
   // ---- frame fetching ----
@@ -363,7 +309,6 @@
     frameBusy = true;
     var next = 180;
     api("space/" + space.id + "/frame").then(function (data) {
-      if (!isUserControl()) desktopDims[space.id] = { width: data.width, height: data.height };
       if (data.jpeg && data.jpeg !== lastJpeg) {
         lastJpeg = data.jpeg;
         var sizeChanged = frameInfo.width !== data.width || frameInfo.height !== data.height;
