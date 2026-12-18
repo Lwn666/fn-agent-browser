@@ -15,9 +15,20 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
         return request, ("unix", 0)
 
 
+PREFIX = "/app/fnab-probe"
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def address_string(self):
         return "unix"
+
+    def translate_path(self, path):
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        if clean == PREFIX:
+            clean = "/"
+        elif clean.startswith(PREFIX + "/"):
+            clean = clean[len(PREFIX):]
+        return super().translate_path(clean)
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
