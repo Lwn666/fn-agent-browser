@@ -1,19 +1,8 @@
 import { appendFileSync, chmodSync, renameSync, statSync } from "node:fs";
+import { localIso } from "../shared/time.mjs";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const KEEP = 300;
-
-function localIso(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, "0");
-  const offset = -date.getTimezoneOffset();
-  const sign = offset >= 0 ? "+" : "-";
-  const abs = Math.abs(offset);
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, "0")}` +
-    `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
-  );
-}
 
 export function createAuditLog({ file, maxBytes = MAX_BYTES, keep = KEEP }) {
   const recent = [];

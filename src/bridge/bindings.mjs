@@ -1,6 +1,7 @@
 import { createSpace } from "./state.mjs";
-import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl } from "./netpolicy.mjs";
+import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot } from "./snapshot/capture.mjs";
+import { localIso } from "../shared/time.mjs";
 
 const GATED_METHODS = new Set([
   "listTabs",
@@ -66,7 +67,7 @@ const AUDITED_METHODS = new Set([
   "sendCDPMessage",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "" }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   let sdkWired = false;
   let fetchWired = false;
@@ -81,18 +82,25 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const id = msg.params && msg.params.requestId;
       const url = msg.params && msg.params.request && msg.params.request.url;
       if (!id) return;
-      if (!loopbackAllowed() && isBlockedUrl(url)) {
-        cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }, msg.sessionId).catch(() => {});
-        if (sendToHost) {
-          sendToHost({
-            type: "cdpSendError",
-            message: `request to loopback address blocked by policy: ${url}`,
-            code: "EGO_OPERATION_FAILED",
-          });
+      const allow = async () => {
+        let blocked = false;
+        if (!loopbackAllowed()) {
+          blocked = await isBlockedUrlResolved(url).catch(() => isBlockedUrl(url));
         }
-      } else {
-        cdp.send("Fetch.continueRequest", { requestId: id }, msg.sessionId).catch(() => {});
-      }
+        if (blocked) {
+          cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }, msg.sessionId).catch(() => {});
+          if (sendToHost) {
+            sendToHost({
+              type: "cdpSendError",
+              message: `request to loopback address blocked by policy: ${url}`,
+              code: "EGO_OPERATION_FAILED",
+            });
+          }
+        } else {
+          cdp.send("Fetch.continueRequest", { requestId: id }, msg.sessionId).catch(() => {});
+        }
+      };
+      void allow();
     });
   }
 
@@ -217,24 +225,20 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     return "out";
   }
 
-  async function authorizeSdkCdp(msg, space) {
-    if (msg.sessionId) {
-      const targetId = sessionToTarget.get(msg.sessionId);
-      if (!targetId) return null;
-      let infos;
-      try {
-        infos = (await cdp.send("Target.getTargets")).targetInfos || [];
-      } catch {
-        return null;
-      }
-      if ((await classifyTarget(space, targetId, infos)) === "out") {
-        return `CDP session ${msg.sessionId} does not belong to task space ${space.id}`;
-      }
-      return null;
-    }
-    if (!BROWSER_LEVEL_ALLOWED.has(msg.method)) {
-      return `CDP method ${msg.method} is not allowed`;
-    }
+  // Browser-wide domains that are never valid on a page session, and methods
+  // that would weaken the network policy or dump profile-wide state.
+  const SESSION_DENIED_DOMAINS = ["Browser.", "Fetch."];
+  const SESSION_DENIED_METHODS = new Set([
+    "Target.sendMessageToTarget",
+    "Network.setBlockedURLs",
+    "Network.setRequestInterception",
+    "Network.setCacheDisabled",
+    "Storage.clearDataForOrigin",
+    "Storage.clearCookies",
+  ]);
+  const REMOTE_DENIED_METHODS = new Set(["Network.getAllCookies", "Storage.getCookies"]);
+
+  async function authorizeSdkCdp(msg, space, ctx) {
     const params = msg.params || {};
     let infos = null;
     const loadInfos = async () => {
@@ -243,7 +247,42 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       }
       return infos;
     };
-    if (TARGET_ADDRESSED.has(msg.method)) {
+    const method = String(msg.method);
+
+    if (msg.sessionId) {
+      const targetId = sessionToTarget.get(msg.sessionId);
+      if (!targetId) {
+        return `CDP session ${msg.sessionId} is not a known page session`;
+      }
+      let targets;
+      try {
+        targets = (await cdp.send("Target.getTargets")).targetInfos || [];
+      } catch {
+        return null;
+      }
+      infos = targets;
+      if ((await classifyTarget(space, targetId, targets)) === "out") {
+        return `CDP session ${msg.sessionId} does not belong to task space ${space.id}`;
+      }
+      // A page session is scoped to its own target: browser-wide domains and
+      // policy controls are refused; target-addressed commands still have to
+      // name a target of this space (checked below).
+      if (SESSION_DENIED_DOMAINS.some((prefix) => method.startsWith(prefix))) {
+        return `CDP method ${method} is not allowed on a page session; use task.cdp() for browser-level commands`;
+      }
+      if (SESSION_DENIED_METHODS.has(method)) {
+        return `CDP method ${method} is not allowed`;
+      }
+    } else {
+      if (!BROWSER_LEVEL_ALLOWED.has(method)) {
+        return `CDP method ${method} is not allowed`;
+      }
+      if (method.startsWith("Fetch.")) {
+        return `CDP method ${method} is not allowed`;
+      }
+    }
+
+    if (TARGET_ADDRESSED.has(method)) {
       if (typeof params.targetId === "string") {
         const verdict = await classifyTarget(space, params.targetId, await loadInfos());
         if (verdict === "out") {
@@ -251,7 +290,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         }
       }
     }
-    if (msg.method === "Target.detachFromTarget" && typeof params.sessionId === "string") {
+    if (method === "Target.detachFromTarget" && typeof params.sessionId === "string") {
       const targetId = sessionToTarget.get(params.sessionId);
       if (targetId) {
         const verdict = await classifyTarget(space, targetId, await loadInfos());
@@ -259,6 +298,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           return `CDP session ${params.sessionId} does not belong to task space ${space.id}`;
         }
       }
+    }
+    if (ctx && ctx.caller && ctx.caller.kind === "remote" && REMOTE_DENIED_METHODS.has(method)) {
+      return `CDP method ${method} is not available to remote callers`;
     }
     return null;
   }
@@ -307,7 +349,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     const params = msg.params || {};
     {
       const path = msg.method === "Page.navigate" ? params.url : msg.method === "Target.createTarget" ? params.url : undefined;
-      if (path && (isBlockedScheme(path) || (!loopbackAllowed() && isBlockedUrl(path)))) {
+      const blockedPath = path && !loopbackAllowed() && (isBlockedScheme(path) || isBlockedUrl(path) || (await isBlockedUrlResolved(path).catch(() => false)));
+      if (path && (isBlockedScheme(path) || blockedPath)) {
         const send = (ctx && ctx.sendToHost) || sendToHost;
         if (send) {
           send({
@@ -321,7 +364,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         return { ok: true, value: null };
       }
     }
-    const denied = await authorizeSdkCdp(msg, space);
+    const denied = await authorizeSdkCdp(msg, space, ctx);
     if (denied) {
       sendError(denied, "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
@@ -368,7 +411,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const resolved = resolveSpace(spaceId, ctx);
       if (resolved.error) return resolved.error;
       space = resolved.space;
-      space.lastActiveAt = new Date().toISOString();
+      space.lastActiveAt = localIso();
       if (GATED_METHODS.has(method) && space.control === "user") {
         return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
       }
@@ -379,7 +422,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         return { ok: true, value: { profiles: state.profiles() } };
 
       case "getBrowserVersion":
-        return { ok: true, value: { currentVersion: "0.1.0", updateAvailable: false } };
+        return { ok: true, value: { currentVersion: version || "unknown", updateAvailable: false } };
 
       case "listTaskSpaces": {
         let infos = [];

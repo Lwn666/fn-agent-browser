@@ -1,0 +1,102 @@
+diff --git a/package/ego-browser/src/browser-runtime.ts b/package/ego-browser/src/browser-runtime.ts
+index b5fbc29..5d16ccd 100644
+--- a/package/ego-browser/src/browser-runtime.ts
++++ b/package/ego-browser/src/browser-runtime.ts
+@@ -179,6 +179,7 @@ export function isRetryableFrameLifecycleError(
+  */
+ export class PageDialogOpenedError extends Error {
+   readonly code = "EGO_PAGE_DIALOG_OPENED";
++  readonly error_code = "EGO_PAGE_DIALOG_OPENED";
+   readonly method: string;
+   readonly sessionId: string;
+   readonly dialog: Record<string, unknown>;
+diff --git a/package/ego-browser/src/cdp-eval.ts b/package/ego-browser/src/cdp-eval.ts
+index f7e0d23..c579d6a 100644
+--- a/package/ego-browser/src/cdp-eval.ts
++++ b/package/ego-browser/src/cdp-eval.ts
+@@ -136,8 +136,11 @@ export function runtimeValue(response, expression) {
+       details?.lineNumber !== undefined && details?.columnNumber !== undefined
+         ? ` at line ${details.lineNumber}, column ${details.columnNumber}`
+         : "";
+-    throw new Error(
+-      `JavaScript evaluation failed${loc}: ${desc}; expression: ${jsSnippet(expression)}`,
++    throw Object.assign(
++      new Error(
++        `JavaScript evaluation failed${loc}: ${desc}; expression: ${jsSnippet(expression)}`,
++      ),
++      { error_code: "EGO_EVALUATION_FAILED" },
+     );
+   }
+   if (Object.hasOwn(result, "value")) {
+diff --git a/package/ego-browser/src/driver/page-waits.ts b/package/ego-browser/src/driver/page-waits.ts
+index 0e056f1..b054a9c 100644
+--- a/package/ego-browser/src/driver/page-waits.ts
++++ b/package/ego-browser/src/driver/page-waits.ts
+@@ -229,8 +229,11 @@ export async function waitForSelectorInPage(
+     if (remaining <= 0) break;
+     await services.sleep(Math.min(SELECTOR_POLL_INTERVAL_MS, remaining));
+   }
+-  throw new Error(
+-    `page.waitForSelector timed out after ${timeoutMs}ms: ${selector}`,
++  throw Object.assign(
++    new Error(
++      `page.waitForSelector timed out after ${timeoutMs}ms: ${selector}`,
++    ),
++    { error_code: "EGO_ACTION_TIMEOUT" },
+   );
+ }
+ 
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 6660a5c..e74065f 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -618,6 +618,7 @@ export type PageActionReceipt = {
+ 
+ export class PageEvaluationTimeoutError extends Error {
+   readonly code = "EGO_PAGE_EVALUATION_TIMED_OUT";
++  readonly error_code = "EGO_PAGE_EVALUATION_TIMED_OUT";
+   readonly timeoutMs: number;
+   readonly executionStopped: boolean;
+   readonly mayHaveLateEffects: boolean;
+@@ -2537,8 +2538,11 @@ class Page {
+     validatePublicApiOptions("Page.waitForEvent", options);
+     const timeoutMs = options.timeout ?? 10_000;
+     if (event === "download") {
+-      throw new Error(
+-        "page.waitForEvent(\"download\") is not supported in fn-agent-browser (downloads are disabled)",
++      throw Object.assign(
++        new Error(
++          "page.waitForEvent(\"download\") is not supported in fn-agent-browser (downloads are disabled)",
++        ),
++        { error_code: "EGO_NOT_SUPPORTED" },
+       );
+     }
+ 
+@@ -3155,8 +3159,11 @@ class Page {
+     selector: string,
+     path: string | string[],
+   ): Promise<PageActionReceipt> {
+-    throw new Error(
+-      "page.setInputFiles is not supported in fn-agent-browser (file uploads are disabled)",
++    throw Object.assign(
++      new Error(
++        "page.setInputFiles is not supported in fn-agent-browser (file uploads are disabled)",
++      ),
++      { error_code: "EGO_NOT_SUPPORTED" },
+     );
+     return this.#runAction(
+       selector,
+@@ -3176,8 +3183,11 @@ class Page {
+   waitForFileChooser(
+     options: PageWaitForFileChooserOptions = {},
+   ): Promise<FileChooser> {
+-    throw new Error(
+-      "page.waitForFileChooser is not supported in fn-agent-browser (file uploads are disabled)",
++    throw Object.assign(
++      new Error(
++        "page.waitForFileChooser is not supported in fn-agent-browser (file uploads are disabled)",
++      ),
++      { error_code: "EGO_NOT_SUPPORTED" },
+     );
+     validatePublicApiOptions("Page.waitForFileChooser", options);
+     const timeoutMs = options.timeout ?? 10_000;

@@ -61,8 +61,20 @@ JS
   for `useTaskSpace`/`claimTaskSpace`/`completeTaskSpace`),
   `EGO_TASK_SPACE_USER_IN_CONTROL`, `EGO_PAGE_LABEL_NOT_FOUND`,
   `EGO_ACTION_TIMEOUT` / `EGO_ELEMENT_NOT_FOUND` (click/fill/wait targets),
-  `EGO_NAVIGATION_TIMEOUT` / `EGO_NAVIGATION_FAILED` (goto). Branch on
-  `err.error_code`, not on the message text.
+  `EGO_NAVIGATION_TIMEOUT` / `EGO_NAVIGATION_FAILED` (goto),
+  `EGO_NOT_SUPPORTED` (uploads/downloads disabled), `EGO_EVALUATION_FAILED`
+  (page JS threw), `EGO_PAGE_DIALOG_OPENED` (a JS dialog blocks the page — call
+  `page.acceptDialog()` / `page.dismissDialog()`). Branch on `err.error_code`,
+  not on the message text.
+- `page.goto()` returns `{ url, title, status }` even for HTTP error pages
+  (403/500/502 without a body report the status instead of throwing).
+- `page.cdp()` runs on the page's own session: browser-level commands
+  (`Target.*`, `Browser.*`) are refused there — use `task.cdp()` for those, and
+  `Fetch.*` / `Network.setBlockedURLs` are not available to scripts at all.
+  Remote callers cannot dump the whole cookie jar (`Network.getAllCookies`,
+  `Storage.getCookies` are refused); read `document.cookie` on the page instead.
+- Loopback blocking resolves hostnames: names like `localtest.me` or `0` that
+  resolve to 127.0.0.1 are blocked just like `127.0.0.1` itself.
 
 ### Screenshots for remote callers
 

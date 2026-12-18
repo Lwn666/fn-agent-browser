@@ -1,0 +1,37 @@
+diff --git a/package/ego-browser/src/driver/page-waits.ts b/package/ego-browser/src/driver/page-waits.ts
+index 23ffdf5..0e056f1 100644
+--- a/package/ego-browser/src/driver/page-waits.ts
++++ b/package/ego-browser/src/driver/page-waits.ts
+@@ -509,12 +509,18 @@ export async function navigateInPage(
+       navigateBudgetMs,
+     );
+     navigation = response?.result || response || {};
+-    if (navigation.errorText) {
++    if (
++      navigation.errorText &&
++      navigation.errorText !== "net::ERR_HTTP_RESPONSE_CODE_FAILURE"
++    ) {
+       throw Object.assign(
+         new Error(`page.goto failed: ${navigation.errorText}`),
+         { error_code: "EGO_NAVIGATION_FAILED" },
+       );
+     }
++    // fn-agent-browser: an HTTP error status with an empty body makes Chrome
++    // commit its error page with ERR_HTTP_RESPONSE_CODE_FAILURE; let goto()
++    // report { url, title, status } from the navigation timing entry instead.
+     if (navigation.isDownload === true) {
+       throw Object.assign(
+         new Error("page.goto failed: navigation started a download"),
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index d7e5f1c..6660a5c 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -2228,7 +2228,7 @@ class Page {
+           // one goto() call tells the agent where it landed.
+           try {
+             const expression =
+-              "JSON.stringify({url:location.href,title:document.title,status:(performance.getEntriesByType('navigation')[0]||{}).responseStatus ?? null})";
++              "(() => { const n = performance.getEntriesByType('navigation')[0] || {}; const err = location.href.startsWith('chrome-error://'); return JSON.stringify({url: err && n.name ? n.name : location.href, title: document.title, status: n.responseStatus ?? null}); })()";
+             const response = await this.#services.cdp(
+               "Runtime.evaluate",
+               { expression, returnByValue: true },

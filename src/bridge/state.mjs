@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { localIso } from "../shared/time.mjs";
 
 const PROFILES = [{ id: "default", name: "Default", isDefault: true }];
 
@@ -138,6 +139,6 @@ export function createSpace({ id, name, profileId, profileName, tabs }) {
     control: "agent",
     controlReason: null,
     agentState: "",
-    lastActiveAt: new Date().toISOString(),
+    lastActiveAt: localIso(),
   };
 }

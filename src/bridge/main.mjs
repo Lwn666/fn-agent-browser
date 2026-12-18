@@ -19,6 +19,33 @@ const root = path.resolve(here, "../..");
 const hostScript = path.resolve(here, "../host/main.mjs");
 const chromiumBinary = path.join(root, "vendor/chromium/chrome");
 
+// Reinstalling the app leaves the previous SO_PEERCRED proxy behind when the
+// old bridge died without its SIGTERM shutdown. Kill proxies bound to our
+// public socket path (only those — tests use unique temp paths).
+async function killStaleProxies(publicSocket) {
+  if (!publicSocket) return;
+  let entries;
+  try {
+    entries = await readdir("/proc");
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (pid === process.pid) continue;
+    try {
+      const cmdline = await readFile(`/proc/${name}/cmdline`, "utf8");
+      const args = cmdline.split("\0").filter(Boolean);
+      if (!args.some((a) => a.includes("peercred-proxy.py"))) continue;
+      if (!args.includes(publicSocket)) continue;
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // process exited or unreadable
+    }
+  }
+}
+
 function anotherBridgeAlive() {
   return new Promise((resolve) => {
     const socket = net.createConnection(socketPath());
@@ -96,7 +123,8 @@ async function main() {
     const loopbackAllowed = () =>
       process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
-    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit });
+    const appVersion = await readVersion();
+    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion });
 
     const authorizePeer = publicSocket
       ? (uid) => uid === process.getuid() || uid === 0 || state.isAuthorized(uid)
@@ -118,6 +146,7 @@ async function main() {
     }
 
     if (publicSocket) {
+      await killStaleProxies(publicSocket);
       const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
       proxy = spawn("/usr/bin/python3", [proxyScript, publicSocket, socketPath()], {
         stdio: ["ignore", "ignore", "pipe"],
@@ -147,7 +176,7 @@ async function main() {
         requireAdmin: process.env.FNAB_GATEWAY_DEV !== "1",
         remotePort,
         audit,
-        version: await readVersion(),
+        version: appVersion,
         onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });

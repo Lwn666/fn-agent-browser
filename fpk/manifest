@@ -1,5 +1,5 @@
 appname               = fn-agent-browser
-version               = 1.0.20
+version               = 1.0.21
 display_name          = Agent 浏览器
 desc                  = 给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置；在飞牛 App 里实时观察 Agent 正在看的页面，需要时接管操作。支持本机用户授权与远程令牌接入，调用方空间互相隔离。
 platform              = x86
@@ -12,6 +12,6 @@ install_dep_apps      = nodejs_v22
 micro_app             = true
 checkport             = false
 os_min_version        = 1.2.0
-changelog             = 1.0.20：脚本输出改为实时流式（console.log 随产生随到，不再等整轮结束）；page.goto() 返回 { url, title, status }；listTaskSpaces() 增加最近标签标题、标签数、控制状态与最后活动时间；错误统一带 error_code（空间不存在、页面标签不存在、元素超时/未找到、导航超时/失败等），claimTaskSpace 缺失空间报错更友好；用户接管时向正在运行的远程脚本即时推送提示（stderr），并可配合 waitForAgentControl 等待交还。 1.0.19：设置与帮助拆成两个可关闭的窗口（加关闭按钮，点空白关闭）；顶部新增 Agent 条显示各空间由谁控制；日志时间改为 NAS 本地时间；操作日志显示 Agent/用户名称与空间名；默认拦截 file://、chrome://、view-source: 等本地协议；每个调用方独立宿主与队列，互不阻塞；远程调用方 screenshot 默认返回 base64；/tmp 截图与旧截图定期清理；CLI 支持 --version、-e、脚本文件。 1.0.18：空间显示控制中的 Agent 名称（令牌名/系统用户）；修复帮助页「复制接入命令」「复制 Agent 技能说明」与选字复制按钮的命名冲突；令牌创建页支持一键复制含令牌的接入命令或只复制令牌；上传/下载类 API 改为明确报错。
+changelog             = 1.0.21：安全加固——page.cdp() 不再能绕过调用方隔离（禁止在页面会话上发 Target/Browser/Fetch 等浏览器级命令，跨空间目标一律拒绝）；回环拦截改为 DNS 解析校验（localtest.me、lvh.me、0、[::ffff:127.0.0.1] 等域名/别名一律拦截）；脚本直写 process.stdout/stderr 不再丢失或卡死，也不会污染协议；goto 遇到 403/500/502 空正文错误页改为返回 {url,status} 而不抛错；截图文件改为 0600；重装时自动清理遗留的 peercred 代理进程；lastActiveAt 改为本地时间；getBrowserVersion 返回真实版本号；补充 waitForSelector 超时、不支持的 API、evaluate 报错、弹窗错误等 error_code。 1.0.20：脚本输出改为实时流式（console.log 随产生随到，不再等整轮结束）；page.goto() 返回 { url, title, status }；listTaskSpaces() 增加最近标签标题、标签数、控制状态与最后活动时间；错误统一带 error_code（空间不存在、页面标签不存在、元素超时/未找到、导航超时/失败等），claimTaskSpace 缺失空间报错更友好；用户接管时向正在运行的远程脚本即时推送提示（stderr），并可配合 waitForAgentControl 等待交还。 1.0.19：设置与帮助拆成两个可关闭的窗口（加关闭按钮，点空白关闭）；顶部新增 Agent 条显示各空间由谁控制；日志时间改为 NAS 本地时间；操作日志显示 Agent/用户名称与空间名；默认拦截 file://、chrome://、view-source: 等本地协议；每个调用方独立宿主与队列，互不阻塞；远程调用方 screenshot 默认返回 base64；/tmp 截图与旧截图定期清理；CLI 支持 --version、-e、脚本文件。 1.0.18：空间显示控制中的 Agent 名称（令牌名/系统用户）；修复帮助页「复制接入命令」「复制 Agent 技能说明」与选字复制按钮的命名冲突；令牌创建页支持一键复制含令牌的接入命令或只复制令牌；上传/下载类 API 改为明确报错。
 1.0.17：修复远程模式不带 --sdk-path 失败；page.screenshot 支持 encoding:"base64" 远程取图；提供单文件远程客户端 remote-client.mjs；底栏精简为 5 个主按钮，其余收进「更多」且去重。手机端改版——空状态三步引导与一键复制接入命令；底栏分组并新增「更多」面板；设置页拆分成本机授权/远程令牌/安全/操作日志/帮助/关于；接管时顶部显示高亮条与交还按钮；画面改为实时帧流，点输入框才弹键盘；新增选字复制、拖动惯性、后退/前进/回顶、全屏与沉浸模式。
 disable_authorization_path = false

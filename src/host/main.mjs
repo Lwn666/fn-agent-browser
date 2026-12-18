@@ -8,6 +8,44 @@ const pending = new Map();
 const sdkCache = new Map();
 let roundChain = Promise.resolve();
 
+// The host's stdout is the NDJSON control channel. Scripts that write to
+// process.stdout / process.stderr directly must not corrupt it (or stall the
+// round with a half line): capture the real write first, send protocol frames
+// through it, then route process.std* writes into the active round's output.
+// Files created by the host (screenshots) are private to the app user.
+try {
+  process.umask(0o077);
+} catch {
+  // ignore
+}
+
+const controlWrite = process.stdout.write.bind(process.stdout);
+let activeRoundId = null;
+
+function sendFrame(obj) {
+  controlWrite(`${JSON.stringify(obj)}\n`);
+}
+
+function routeScriptWrite(stream, chunk, encoding, callback) {
+  let text;
+  if (typeof chunk === "string") text = chunk;
+  else if (Buffer.isBuffer(chunk)) text = chunk.toString(typeof encoding === "string" ? encoding : "utf8");
+  else text = String(chunk);
+  if (activeRoundId !== null && text) {
+    for (let i = 0; i < text.length; i += OUT_CHUNK) {
+      sendFrame({ type: "out", id: activeRoundId, stream, chunk: text.slice(i, i + OUT_CHUNK) });
+    }
+  }
+  if (typeof encoding === "function") encoding();
+  else if (typeof callback === "function") callback();
+  return true;
+}
+
+const OUT_CHUNK = 64 * 1024;
+
+process.stdout.write = (chunk, encoding, callback) => routeScriptWrite("stdout", chunk, encoding, callback);
+process.stderr.write = (chunk, encoding, callback) => routeScriptWrite("stderr", chunk, encoding, callback);
+
 const { ego, setSpaceId } = createEgo({ call });
 globalThis.ego = ego;
 
@@ -15,7 +53,7 @@ function call(method, args, spaceId, opts = {}) {
   return new Promise((resolve) => {
     const callId = opts.fireAndForget ? null : ++nextCallId;
     if (callId !== null) pending.set(callId, resolve);
-    writeJsonLine(process.stdout, { type: "egoCall", callId, method, args, spaceId });
+    sendFrame({ type: "egoCall", callId, method, args, spaceId });
   });
 }
 
@@ -40,16 +78,15 @@ if (process.env.FNAB_STREAM_OUTPUT === undefined) {
   process.env.FNAB_STREAM_OUTPUT = "1";
 }
 
-const OUT_CHUNK = 64 * 1024;
-
 async function runRound({ id, sdkPath, script, caller }) {
   setSpaceId(null);
   globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = !!(caller && caller.kind === "remote");
+  activeRoundId = id;
   const writer = (stream) => ({
     write(chunk) {
       const text = String(chunk);
       for (let i = 0; i < text.length; i += OUT_CHUNK) {
-        writeJsonLine(process.stdout, { type: "out", id, stream, chunk: text.slice(i, i + OUT_CHUNK) });
+        sendFrame({ type: "out", id, stream, chunk: text.slice(i, i + OUT_CHUNK) });
       }
     },
   });
@@ -62,7 +99,7 @@ async function runRound({ id, sdkPath, script, caller }) {
     if (typeof result === "number" && result !== 0) code = result;
   } catch (error) {
     code = 1;
-    writeJsonLine(process.stdout, {
+    sendFrame({
       type: "out",
       id,
       stream: "stderr",
@@ -72,20 +109,21 @@ async function runRound({ id, sdkPath, script, caller }) {
     setSpaceId(null);
     globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = false;
   }
-  writeJsonLine(process.stdout, { type: "done", id, code });
+  sendFrame({ type: "done", id, code });
+  activeRoundId = null;
 }
 
 createJsonLineReader(process.stdin, (msg) => {
   switch (msg.type) {
     case "round":
       roundChain = roundChain.then(() => runRound(msg)).catch((error) => {
-        writeJsonLine(process.stdout, {
+        sendFrame({
           type: "out",
           id: msg.id,
           stream: "stderr",
           chunk: `${(error && error.stack) || String(error)}\n`,
         });
-        writeJsonLine(process.stdout, { type: "done", id: msg.id, code: 1 });
+        sendFrame({ type: "done", id: msg.id, code: 1 });
       });
       break;
     case "egoResult": {
