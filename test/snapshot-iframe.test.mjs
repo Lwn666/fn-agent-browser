@@ -53,14 +53,12 @@ test("snapshot across frames, subtree scope and stable locators", async (t) => {
   });
   const uniq = () => `fnb-ifr-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 
-  let fullSnap;
   await t.test("child frames contribute content and refs carry frameId", async () => {
     const r = await run(home, REF_SCRIPT(uniq(), server.baseUrl, { scope: "full_page" }));
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const m = r.stdout.match(/SNAP=(\{.*\})/);
     assert.ok(m, r.stdout);
     const snap = JSON.parse(m[1]);
-    fullSnap = snap;
     assert.ok(snap.content.includes("Main button"));
     assert.ok(snap.content.includes("Run iframe action"));
     const iframeRefs = snap.refs.filter((x) => x.role === "button" && x.name === "Run iframe action");
@@ -73,14 +71,15 @@ test("snapshot across frames, subtree scope and stable locators", async (t) => {
   });
 
   await t.test("subtree scope renders only the selected node's subtree", async () => {
-    const mainBtn = fullSnap.refs.find((x) => x.role === "button" && x.name === "Main button");
     const r2 = await run(
       home,
       `
       const task = await taskSpace(${JSON.stringify(uniq())});
       const page = task.page("p1");
       await page.goto(${JSON.stringify(server.baseUrl)});
-      const s = await globalThis.ego.snapshot({ scope: "subtree", root: ${mainBtn.backendNodeId} });
+      const full = await globalThis.ego.snapshot({ scope: "full_page" });
+      const btn = full.refs.find((r) => r.role === "button" && r.name === "Main button");
+      const s = await globalThis.ego.snapshot({ scope: "subtree", root: btn.backendNodeId });
       console.log("SUB=" + JSON.stringify(s));
       `,
     );
