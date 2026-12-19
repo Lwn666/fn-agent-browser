@@ -4,8 +4,8 @@
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.5**，包 `dist/fn-agent-browser-1.2.5.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.5，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
+- 当前版本 **1.2.6**，包 `dist/fn-agent-browser-1.2.6.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.6，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
 
@@ -14,7 +14,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.5.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.6.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```

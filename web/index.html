@@ -98,7 +98,8 @@
     overflow: hidden; white-space: nowrap;
   }
   .agent-chip .dot { grid-row: 1 / 3; width: 8px; height: 8px; border-radius: 50%; background: var(--agent); opacity: .55; }
-  .agent-chip .chipwho { font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+  .agent-chip .chipname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .agent-chip .chipwho { font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .agent-chip.user .dot { background: var(--you); }
   .agent-chip.active { border-color: var(--line-2); background: var(--raise); color: var(--text); }
   .agent-chip.active .dot { opacity: 1; }
@@ -644,6 +645,10 @@
     });
   }
 
+  function shortName(name) {
+    var v = String(name == null ? "" : name);
+    return v.length > 24 ? v.slice(0, 24) + "…" : v;
+  }
   function renderAgentsBar() {
     var bar = $("agentsBar");
     bar.innerHTML = "";
@@ -653,7 +658,11 @@
       var dot = document.createElement("span");
       dot.className = "dot";
       b.appendChild(dot);
-      b.appendChild(document.createTextNode(s.name));
+      var nm = document.createElement("span");
+      nm.className = "chipname";
+      nm.textContent = shortName(s.name);
+      nm.title = s.name;
+      b.appendChild(nm);
       var who = document.createElement("span");
       who.className = "chipwho";
       who.textContent = s.callerName || "Agent";
@@ -677,7 +686,8 @@
     state.spaces.forEach(function (s) {
       var opt = document.createElement("option");
       opt.value = String(s.id);
-      opt.textContent = s.name;
+      opt.textContent = shortName(s.name);
+      opt.title = s.name;
       sel.appendChild(opt);
     });
     renderAgentsBar();
@@ -686,7 +696,7 @@
     sel.style.display = state.spaces.length ? "" : "none";
     $("brand").style.display = state.spaces.length ? "none" : "";
     $("pickerChev").style.display = state.spaces.length ? "" : "none";
-    document.title = state.spaces.length ? (selectedSpace() ? selectedSpace().name + " · Agent 浏览器" : "Agent 浏览器") : "Agent 浏览器";
+    document.title = state.spaces.length ? (selectedSpace() ? shortName(selectedSpace().name) + " · Agent 浏览器" : "Agent 浏览器") : "Agent 浏览器";
     var space = selectedSpace();
     var badge = $("modeBadge");
     var btn = $("controlBtn");
