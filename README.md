@@ -73,11 +73,13 @@ JS
 ## 打包
 
 ```bash
-npm test                 # 106 项单元/集成测试
+npm test                 # 单元/集成测试
 npm run fetch-chromium   # 首次：下载 Chrome for Testing 159 到 vendor/chromium
 npm run build-sdk        # 首次：按锁定提交构建 ego-lite SDK 到 vendor/ego-sdk
 npm run build-fpk        # 生成 dist/fn-agent-browser-<version>.fpk（未签名）
 ```
+
+从源码构建的完整说明（环境要求、固定版本、如何核对发布包）见 [`BUILD.md`](BUILD.md)。
 
 上架签名（官方流程）：生成 CSR → 开发者中心申请并下载证书 → `fnpack cert import -key developer.key -crt developer.crt` → 用 `fnpack build -d .build/fpk` 签名打包 → 开发者中心上传、填写截图/说明、提交审核、发布上线。私钥只留本地。
 
