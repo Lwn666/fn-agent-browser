@@ -168,3 +168,47 @@ test("Z11: a new profile's Chrome cold start does not interrupt another caller's
   assert.equal(localCode, 0, localOut);
   assert.match(localOut, /TICK=7/, localOut);
 });
+
+test("Z13: symlinks in subdirectories of remote-readable dirs are scrubbed before a round", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(() => stopBridge(home));
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const tok = await api(gatewayPort, "POST", "/api/tokens", { name: "z13" });
+  assert.equal(tok.status, 200);
+  const key = `token_${tok.data.id}`;
+  const { mkdir, symlink } = await import("node:fs/promises");
+  const { existsSync } = await import("node:fs");
+  const targets = [
+    path.join(home, "ego-state", key, "sub", "lnk"),
+    path.join(home, "remote-downloads", key, "sub", "lnk"),
+    path.join(home, "remote-downloads", key, "waiters", "sub", "lnk"),
+    path.join(home, "shots", key, "sub", "lnk"),
+  ];
+  for (const link of targets) {
+    await mkdir(path.dirname(link), { recursive: true });
+    await symlink(path.join(home, "state.json"), link).catch(() => {});
+  }
+  const remote = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", tok.data.token],
+    { env: { FNAB_HOME: "/nonexistent-use-remote" }, input: `
+      const fs = await import("node:fs/promises");
+      const path = await import("node:path");
+      const own = process.env.EGO_BROWSER_STATE_DIR;
+      try { const t = await fs.readFile(path.join(own, "sub", "lnk"), "utf8"); console.log("READ=" + t.length); } catch (e) { console.log("READ=" + e.code); }
+    ` },
+  );
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+  assert.match(remote.stdout, /READ=ENOENT/);
+  for (const link of targets) assert.equal(existsSync(link), false, `link should be removed: ${link}`);
+});

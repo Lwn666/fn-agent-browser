@@ -15,6 +15,7 @@ caller on the public socket.
 """
 import json
 import os
+import signal
 import socket
 import struct
 import sys
@@ -164,6 +165,16 @@ def main():
     server.bind(public_path)
     os.chmod(public_path, options["mode"])
     server.listen(64)
+
+    def stop(_signum, _frame):
+        try:
+            os.unlink(public_path)
+        except OSError:
+            pass
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     while True:
         try:
             conn, _ = server.accept()

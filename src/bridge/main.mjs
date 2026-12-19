@@ -166,15 +166,23 @@ async function main() {
   // a remote-readable directory could point at state.json. Local callers are
   // already fully privileged (same app user), but scrub them anyway before
   // every remote round.
-  const scrubSymlinks = (dir) => {
+  // Z13: recursive — a link in a subdirectory (own/sub, stage/sub,
+  // stage/waiters/sub, shots/sub) would otherwise still resolve state.json.
+  const scrubSymlinks = (dir, depth = 0) => {
+    if (depth > 8) return;
+    let entries;
     try {
-      for (const name of readdirSync(dir, { withFileTypes: true })) {
-        if (name.isSymbolicLink()) {
-          try { unlinkSync(path.join(dir, name.name)); } catch { /* ignore */ }
-        }
-      }
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
-      // directory may not exist
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        try { unlinkSync(full); } catch { /* ignore */ }
+      } else if (entry.isDirectory()) {
+        scrubSymlinks(full, depth + 1);
+      }
     }
   };
   const downloadRoots = () => [downloadDirPath(), egoStateBase];
@@ -315,11 +323,6 @@ async function main() {
         return env;
       },
     });
-    await bridge.listen();
-    if (remotePort) {
-      await bridge.listenRemote({ port: remotePort, host: remoteHost });
-    }
-
     if (publicSocket) {
       await killStaleProxies(publicSocket);
       const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
@@ -426,6 +429,14 @@ async function main() {
         },
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
+    }
+
+    // Listen on the caller socket only after the gateway is ready, so a CLI
+    // that connects as soon as the socket appears can immediately reach the
+    // gateway too (test helpers and the phone page do this).
+    await bridge.listen();
+    if (remotePort) {
+      await bridge.listenRemote({ port: remotePort, host: remoteHost });
     }
 
     await writeFile(pidFile(), `${process.pid}\n`);
