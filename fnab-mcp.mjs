@@ -756,6 +756,13 @@ export function validateArgs(tool, args) {
   const schema = tool.inputSchema || {};
   const props = schema.properties || {};
   const value = args && typeof args === "object" ? args : {};
+  if (schema.additionalProperties === false) {
+    for (const key of Object.keys(value)) {
+      if (!Object.prototype.hasOwnProperty.call(props, key)) {
+        return `unknown argument: ${key}`;
+      }
+    }
+  }
   for (const key of schema.required || []) {
     if (value[key] === undefined || value[key] === null) {
       return `missing required argument: ${key}`;
@@ -1031,8 +1038,15 @@ function sameOrigin(req) {
   if (!origin) return true; // non-browser clients omit Origin
   try {
     const originUrl = new URL(origin);
-    const host = String(req.headers.host || "").split(":")[0];
-    return originUrl.hostname === host;
+    // Z7: compare scheme + host + port, not just the host name.
+    const hostHeader = String(req.headers.host || "");
+    const expected = new URL(`${req.socket && req.socket.encrypted ? "https" : "http"}://${hostHeader}`);
+    return (
+      originUrl.protocol === expected.protocol &&
+      originUrl.hostname === expected.hostname &&
+      (originUrl.port || (originUrl.protocol === "https:" ? "443" : "80")) ===
+        (expected.port || (expected.protocol === "https:" ? "443" : "80"))
+    );
   } catch {
     return false;
   }

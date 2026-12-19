@@ -75,7 +75,16 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     "--disable-blink-features=AutomationControlled",
     ...extraArgs,
   ];
-  const proc = spawn(binaryPath, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const proc = spawn(binaryPath, args, {
+    stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
+    // Z6: without a UTF-8 locale Chromium names every non-ASCII download
+    // "download"; the app user's environment usually has no LANG at all.
+    env: {
+      ...process.env,
+      LANG: process.env.LANG || "C.UTF-8",
+      LC_ALL: process.env.LC_ALL || "C.UTF-8",
+    },
+  });
   let stderr = "";
   proc.stderr.on("data", (chunk) => {
     stderr = (stderr + chunk).slice(-4000);

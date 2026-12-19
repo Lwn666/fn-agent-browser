@@ -1,4 +1,5 @@
 import path from "node:path";
+import { realpathSync } from "node:fs";
 import { createSpace } from "./state.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot } from "./snapshot/capture.mjs";
@@ -69,7 +70,7 @@ const AUDITED_METHODS = new Set([
   "sendCDPMessage",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], uploadRootsFor = null }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // G10: cdp is a profile pool (one Chrome per browser profile). Older callers
   // (tests) may pass a single hub; fall back to it for every profile.
@@ -473,12 +474,51 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
   }
 
-  function checkDownloadPolicy(method, params) {
+  // Resolve symlinks before comparing so a link inside a whitelisted directory
+  // cannot point the download at an arbitrary location (Z5). A path that does
+  // not exist yet resolves through its nearest existing parent.
+  function realpathLoose(target) {
+    let current = path.resolve(target);
+    const tail = [];
+    for (let i = 0; i < 40; i++) {
+      try {
+        const real = realpathSync(current);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch {
+        const parent = path.dirname(current);
+        if (parent === current) return path.resolve(target);
+        tail.push(path.basename(current));
+        current = parent;
+      }
+    }
+    return path.resolve(target);
+  }
+
+  function isInsideDirResolved(root, candidate) {
+    return isInsideDir(realpathLoose(root), realpathLoose(candidate));
+  }
+
+  function downloadRootsForCtx(ctx) {
+    const caller = ctx && ctx.caller;
+    if (caller && caller.kind === "remote" && typeof downloadRootsFor === "function") {
+      return downloadRootsFor(ctx) || [];
+    }
+    return downloadRoots() || [];
+  }
+
+  function checkDownloadPolicy(method, params, ctx) {
     if (!state.allowDownloads()) {
       return `CDP method ${method} is not allowed (downloads are disabled; enable them in 设置 → 安全)`;
     }
     const behavior = params && params.behavior;
-    if (behavior === "default") return null;
+    const caller = ctx && ctx.caller;
+    const remote = !!(caller && caller.kind === "remote");
+    if (behavior === "default") {
+      // Z5: "default" writes to Chrome's own download folder, outside the
+      // whitelist. Remote callers may only use an explicit whitelisted path;
+      // local callers keep it (trusted, and the SDK resets to default).
+      return remote ? `${method}: behavior "default" is not available to remote callers; pass a downloadPath inside your download directory` : null;
+    }
     if (behavior !== "allow" && behavior !== "allowAndName") {
       return `CDP method ${method}: unsupported behavior ${String(behavior)}`;
     }
@@ -486,8 +526,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     if (typeof dir !== "string" || !path.isAbsolute(dir)) {
       return `${method} needs an absolute downloadPath inside the download directory whitelist`;
     }
-    const roots = downloadRoots() || [];
-    if (!roots.some((root) => isInsideDir(root, dir))) {
+    const roots = downloadRootsForCtx(ctx);
+    if (!roots.some((root) => isInsideDirResolved(root, dir))) {
       return `${method}: downloadPath is outside the download directory whitelist (${roots.join(", ")})`;
     }
     return null;
@@ -502,7 +542,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     const files = params && Array.isArray(params.files) ? params.files : [];
     const roots = uploadRootsFor ? uploadRootsFor(callerKey(ctx)) || [] : [];
     for (const file of files) {
-      if (typeof file !== "string" || !roots.some((root) => isInsideDir(root, file))) {
+      if (typeof file !== "string" || !roots.some((root) => isInsideDirResolved(root, file))) {
         return "remote file uploads may only read files inside the caller's own directories";
       }
     }
@@ -549,12 +589,12 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         return `CDP method ${method} is not allowed`;
       }
       if (DOWNLOAD_POLICY_METHODS.has(method)) {
-        const verdict = checkDownloadPolicy(method, params);
+        const verdict = checkDownloadPolicy(method, params, ctx);
         if (verdict) return verdict;
       }
     } else {
       if (DOWNLOAD_POLICY_METHODS.has(method)) {
-        const verdict = checkDownloadPolicy(method, params);
+        const verdict = checkDownloadPolicy(method, params, ctx);
         if (verdict) return verdict;
       } else if (!BROWSER_LEVEL_ALLOWED.has(method)) {
         return `CDP method ${method} is not allowed`;
@@ -777,7 +817,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
               name: caller.tokenName || (Number.isInteger(caller.uid) ? `uid ${caller.uid}` : "dev"),
               client: caller.client || "",
             },
-            spaces: { total: state.spaces().length, mine: mine.length },
+            // Z8: a remote caller only sees its own space count; the total is
+            // other callers' business.
+            spaces: caller.kind === "remote"
+              ? { total: mine.length, mine: mine.length }
+              : { total: state.spaces().length, mine: mine.length },
             remote: remotePort ? { host: remoteHost, port: remotePort } : null,
           },
         };

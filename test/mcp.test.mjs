@@ -239,6 +239,11 @@ test("MCP HTTP: bearer auth, origin check, tools/call and 401 on a revoked token
 
   const badOrigin = await post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { Authorization: "Bearer fnab_ok", Origin: "http://evil.example" });
   assert.equal(badOrigin.status, 403);
+  // Z7: same host but a different port is a different origin.
+  const otherPort = await post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { Authorization: "Bearer fnab_ok", Origin: "http://127.0.0.1:9999" });
+  assert.equal(otherPort.status, 403);
+  const otherScheme = await post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { Authorization: "Bearer fnab_ok", Origin: `https://127.0.0.1:${port}` });
+  assert.equal(otherScheme.status, 403);
 
   const okOrigin = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { Authorization: "Bearer fnab_ok", Origin: `http://127.0.0.1:${port}` });
   assert.equal(okOrigin.status, 200);
@@ -454,6 +459,9 @@ test("MCP fixes A1-A4: token checked on every HTTP method, version, page label, 
   const wrongType = await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "snapshot", arguments: { space: "s", maxLength: "abc" } } }, { getClient: async () => client });
   assert.equal(wrongType.result.isError, true);
   assert.match(wrongType.result.content[0].text, /EGO_INVALID_ARGUMENT/);
+  const extra = await handleRpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "goto", arguments: { space: "s", url: "https://example.com/", extra: 1 } } }, { getClient: async () => client });
+  assert.equal(extra.result.isError, true);
+  assert.match(extra.result.content[0].text, /unknown argument: extra/);
   assert.equal(runs.length, 0, "invalid arguments must not run a script");
 
   // A3: a requested label that resolved to another page is reported.

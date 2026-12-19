@@ -119,10 +119,30 @@ async function main() {
       return defaultDownloadDir();
     }
   };
+  // Z1/Z2/Z4: remote callers download into their own staging directory inside
+  // the sandbox (never the shared ego-state root), so a remote script cannot
+  // overwrite another caller's space files and cannot read the shared download
+  // directory when downloads are off.
+  const remoteDownloadsBase = path.join(fnbHome(), "remote-downloads");
+  const safeKeyOf = (key) => String(key || "remote").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const remoteDownloadDirFor = (key) => path.join(remoteDownloadsBase, safeKeyOf(key));
+  const callerDownloadDir = (caller) =>
+    caller && caller.kind === "remote" ? remoteDownloadDirFor(`token:${caller.tokenId || "remote"}`) : downloadDirPath();
   const downloadRoots = () => [downloadDirPath(), egoStateBase];
+  const downloadRootsFor = (ctx) => {
+    const caller = ctx && ctx.caller;
+    if (caller && caller.kind === "remote") {
+      return [remoteDownloadDirFor(`token:${caller.tokenId || "remote"}`)];
+    }
+    return [downloadDirPath(), egoStateBase];
+  };
   const uploadRootsFor = (key) => {
-    const safeKey = String(key || "remote").replace(/[^a-zA-Z0-9._-]/g, "_");
-    return [path.join(egoStateBase, safeKey), path.join(shotsDir, safeKey), downloadDirPath()];
+    const safeKey = safeKeyOf(key);
+    const roots = [path.join(egoStateBase, safeKey), path.join(shotsDir, safeKey)];
+    // Remote callers may only upload from their own directories (Z2).
+    if (!key.startsWith("token:")) roots.push(downloadDirPath());
+    else roots.push(remoteDownloadDirFor(key));
+    return roots;
   };
   await mkdir(shotsDir, { recursive: true }).catch(() => {});
   await cleanupShots(shotsDir);
@@ -187,7 +207,7 @@ async function main() {
     // D6: bind the remote token port to loopback by default; LAN exposure is an
     // explicit admin opt-in (设置 → 安全) or FNAB_REMOTE_HOST.
     const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
-    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost, downloadRoots, uploadRootsFor });
+    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost, downloadRoots, downloadRootsFor, uploadRootsFor });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -208,10 +228,18 @@ async function main() {
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
       peerSecret,
-      filePolicy: () => ({ allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads(), downloadDir: downloadDirPath() }),
+      filePolicy: (caller) => ({ allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads(), downloadDir: callerDownloadDir(caller) }),
       gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
-      nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key, downloadDirPath()) : []),
+      nodeArgsForCaller: (key) => {
+        if (!key.startsWith("token:")) return [];
+        const downloads = remoteDownloadDirFor(key);
+        // Pre-create the staging dirs: the host may read downloads but only
+        // write its own waiters/ marker directory (no symlink creation).
+        mkdirSync(downloads, { recursive: true, mode: 0o700 });
+        mkdirSync(path.join(downloads, "waiters"), { recursive: true, mode: 0o700 });
+        return remoteSandboxArgs(egoStateBase, shotsDir, key, downloads);
+      },
       spawnForCaller: (key) => (key.startsWith("token:") ? remoteSandboxNetwork() : null),
       audit,
       stateDirForCaller: (key) => {
@@ -224,6 +252,7 @@ async function main() {
           // Node's permission model only allows paths that already exist.
           mkdirSync(stateDir, { recursive: true, mode: 0o700 });
           mkdirSync(env.FNAB_SHOTS_DIR, { recursive: true, mode: 0o700 });
+          mkdirSync(path.join(remoteDownloadDirFor(key), "waiters"), { recursive: true, mode: 0o700 });
         }
         return env;
       },

@@ -39,9 +39,14 @@ unless enabled.
   (or set FNAB_REMOTE / FNAB_TOKEN).
 - HTTP: enable 设置 → 安全 → MCP 服务 in the app (default off, port 18771, loopback only);
   clients POST JSON-RPC to `/mcp` with `Authorization: Bearer fnab_xxxxxxxx`.
-- See `docs/6-mcp.md` for the tool table and security notes.
+- Tool table and security notes: run `fn-agent-browser skill --mcp` or read the MCP
+  section of this guide (the app package does not ship a `docs/` directory).
 
 ### From a remote machine (token)
+
+The remote port listens on `127.0.0.1` only by default. To connect from another
+machine, the NAS admin must first enable 设置 → 安全 → 「允许局域网其他设备访问远程端口」
+(or use an SSH tunnel / Tailscale / WireGuard).
 
 ```bash
 fn-agent-browser nodejs --remote <NAS-IP>:18770 --token fnab_xxxxxxxx <<'JS'
@@ -58,8 +63,9 @@ JS
   `remote-client.mjs` (repo root) and run
   `node remote-client.mjs --remote host:18770 --token fnab_... < script.js`.
 - The token identifies the remote caller; the same SDK API and space rules apply.
-- Port 18770 is the remote port (set by the app). It is plain TCP: expose it only on
-  LAN / Tailscale / a WireGuard tunnel, or forward it over SSH.
+- Port 18770 is the remote port (set by the app) and binds `127.0.0.1` unless the admin
+  enables LAN access. It is plain TCP: expose it only on LAN / Tailscale / a WireGuard
+  tunnel, or forward it over SSH.
 
 ### Output, navigation result and spaces
 
@@ -139,8 +145,10 @@ JS
   and `await page.waitForEvent("download")` work only when the NAS administrator
   enabled file uploads / downloads in 设置 → 安全; otherwise they throw
   `EGO_NOT_SUPPORTED`. Downloads can only be saved into the whitelisted
-  download directory (default `<data>/downloads`); remote callers may only
-  upload files from their own directories.
+  download directory (default: the fnOS app-files folder
+  `/vol*/@appshare/fn-agent-browser`, or `<data>/downloads` when the share is
+  missing); remote callers download into their own staging directory and may
+  only upload files from their own directories.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
   (`"agent"` or `"user"`), `recentTabTitles` (most recent tabs first),
   `tabCount` and `lastActiveAt` — enough to recognize a space when resuming work.
@@ -167,8 +175,9 @@ JS
   load reports an error.
 - Downloads are disabled by default: `Page.setDownloadBehavior` and
   `Browser.setDownloadBehavior` are refused unless the admin enabled downloads,
-  and then only with a `downloadPath` inside the whitelisted download
-  directory. `Target.attachToTarget` must use `flatten: true`.
+  and then only with a `downloadPath` inside the caller's whitelisted download
+  directory (remote callers: their own staging directory; `behavior: "default"`
+  is refused for remote callers). `Target.attachToTarget` must use `flatten: true`.
 
 ### Screenshots for remote callers
 
@@ -181,10 +190,12 @@ PNG written to that file instead — use a path inside its own output directory
 error instead of being ignored.
 
 `page.fetch()` runs inside the page and obeys browser CORS. For cross-origin data
-call Node's global `fetch()` directly in the script (the script runs on the NAS, so
-there is no CORS and it uses the NAS network), e.g. `const res = await fetch(url)`.
-`page.evaluate()` against a same-origin API or `page.cdp("Page.captureScreenshot")`
-also work. File uploads and downloads require the administrator to enable them
+use `page.fetch()` (same-origin or CORS-enabled endpoints), `page.evaluate()` against
+a same-origin API, or `page.cdp("Page.captureScreenshot")`. Node's global `fetch()`
+in the script does **not** work for remote callers: since 1.1.0 a remote host runs in
+its own network namespace with no network access (`ENETUNREACH` / `EAI_AGAIN`). Local
+(uid-authorized) scripts still have the NAS network, but prefer the browser APIs so
+the same script works remotely. File uploads and downloads require the administrator to enable them
 in 设置 → 安全: `page.setInputFiles`, `page.waitForFileChooser` and
 `page.waitForEvent("download")` throw `EGO_NOT_SUPPORTED` while the switches are
 off.

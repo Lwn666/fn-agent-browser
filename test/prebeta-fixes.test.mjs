@@ -4,7 +4,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, stat, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, stat, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import { makeHome, runCli, stopBridge, SDK_PATH, BIN_PATH } from "./helpers.mjs";
 
@@ -264,4 +264,97 @@ test("G8: uploads/downloads stay disabled until the admin enables them; download
   const info = await stat(down.path);
   assert.ok(info.size > 0);
   assert.match(on.stdout, /EVIL=blocked/);
+});
+
+test("Z1–Z8: remote downloads are isolated per caller, symlinks resolved, locale set, bridgeInfo total hidden", async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/file") {
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="hello.txt"' });
+      res.end("downloaded-content");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end('<!doctype html><title>Files</title><a id="dl" href="/file" download="hello.txt">dl</a>');
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const downloadDir = await mkdtemp(path.join(os.tmpdir(), "fnb-dl-"));
+  const env = {
+    FNAB_HOME: home,
+    FNAB_ALLOW_LOOPBACK: "1",
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(path.resolve(path.dirname(new URL(import.meta.url).pathname), ".."), "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(async () => {
+    await stopBridge(home);
+    await new Promise((r) => server.close(r));
+    await rm(downloadDir, { recursive: true, force: true });
+  });
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const tok = await api(gatewayPort, "POST", "/api/tokens", { name: "z-remote" });
+  assert.equal(tok.status, 200);
+  await api(gatewayPort, "POST", "/api/files", { allowDownloads: true, allowUploads: true, downloadDir });
+
+  // A symlink inside the download directory must not let a remote upload escape.
+  await symlink(path.join(home, "state.json"), path.join(downloadDir, "escape.json"));
+  const remote = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", tok.data.token],
+    { env: { FNAB_HOME: "/nonexistent-use-remote" }, input: `
+      const fs = await import("node:fs/promises");
+      const task = await createTaskSpace("z-remote-space");
+      const p = task.page("p1");
+      await p.goto(${JSON.stringify(base + "/")});
+      // Z3: remote waitForEvent(download) works and the file lands in the caller's staging dir
+      const pending = p.waitForEvent("download", { timeout: 8000 });
+      await p.click("#dl");
+      const dl = await pending;
+      console.log("DL=" + JSON.stringify({ name: dl.suggestedFilename(), failure: await dl.failure(), path: await dl.path() }));
+      console.log("SIZE=" + (await fs.stat(await dl.path())).size);
+      // Z1: cannot point downloads at another caller's state root
+      try { await task.cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: ${JSON.stringify(path.join(home, "ego-state"))} }); console.log("Z1=allowed"); } catch (e) { console.log("Z1=blocked"); }
+      // Z5: default behavior refused for remote callers
+      try { await task.cdp("Browser.setDownloadBehavior", { behavior: "default" }); console.log("Z5=allowed"); } catch (e) { console.log("Z5=blocked"); }
+      // Z4: cannot read the shared download directory
+      try { await fs.readdir(${JSON.stringify(downloadDir)}); console.log("Z4=readable"); } catch (e) { console.log("Z4=denied"); }
+      // Z2: cannot create a symlink in its own state dir
+      try { await fs.symlink(${JSON.stringify(path.join(home, "state.json"))}, process.env.EGO_BROWSER_STATE_DIR + "/esc"); console.log("SYM=created"); } catch (e) { console.log("SYM=denied"); }
+      // Z8: bridgeInfo total does not include other callers' spaces
+      console.log("INFO=" + JSON.stringify((await bridgeInfo()).spaces));
+    ` },
+  );
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+  const dl = JSON.parse((remote.stdout.match(/DL=(.*)/) || [])[1]);
+  assert.equal(dl.name, "hello.txt");
+  assert.equal(dl.failure, null);
+  assert.match(dl.path, /remote-downloads/);
+  assert.match(remote.stdout, /SIZE=18/);
+  assert.match(remote.stdout, /Z1=blocked/);
+  assert.match(remote.stdout, /Z5=blocked/);
+  assert.match(remote.stdout, /Z4=denied/);
+  assert.match(remote.stdout, /SYM=denied/);
+  const info = JSON.parse((remote.stdout.match(/INFO=(.*)/) || [])[1]);
+  assert.equal(info.total, info.mine);
+
+  // Z2 via upload: a symlink inside the caller's staging dir cannot read state.json
+  const remote2 = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", tok.data.token],
+    { env: { FNAB_HOME: "/nonexistent-use-remote" }, input: `
+      const fs = await import("node:fs/promises");
+      const path = await import("node:path");
+      const dir = path.join(${JSON.stringify(home)}, "remote-downloads", ${JSON.stringify("token_" + tok.data.id)});
+      const link = path.join(dir, "upload-escape.json");
+      try { await fs.symlink(${JSON.stringify(path.join(home, "state.json"))}, link); console.log("SYM2=created"); } catch (e) { console.log("SYM2=denied"); }
+      try { await fs.readFile(link); console.log("READ=escaped"); } catch (e) { console.log("READ=denied"); }
+    ` },
+  );
+  assert.equal(remote2.status, 0, remote2.stdout + remote2.stderr);
+  assert.match(remote2.stdout, /SYM2=denied/);
+  assert.match(remote2.stdout, /READ=denied/);
 });

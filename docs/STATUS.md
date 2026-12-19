@@ -1,11 +1,11 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 17:10（+08:00）
+更新时间：2026-12-19 17:45（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.2**，包 `dist/fn-agent-browser-1.2.2.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.1）、`docs/QA.md`（内测 QA 清单，P0/P1/P2 分级 + 结果记录表）、`docs/6-mcp.md`（MCP 接入）。
+- 当前版本 **1.2.3**，包 `dist/fn-agent-browser-1.2.3.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.3）、`docs/QA.md`（内测 QA 清单，P0/P1/P2 分级 + 结果记录表）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -14,7 +14,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.2.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.3.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -216,6 +216,20 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 接管提示：bridge 空闲时排队通知并在下一轮以 stderr 返回；`wait_for_agent_control` 改为 1s 轮询，交还后返回并附交还通知
 - 接入类型：auth 携带 `client`（mcp/cli/script）；`bridge_info.caller.client`；空间 callerName 与操作日志显示「令牌名 · MCP/CLI/脚本」
 - 测试 131/131（mcp.test.mjs 8 项）
+
+## 1.2.3 已完成并安装（综合报告 20261219-1619 Z1–Z9）
+
+- Z1：远程调用方下载目录改为独立暂存 `<home>/remote-downloads/<token_key>/`（仅该目录在其白名单内），不再共享 `ego-state` 根；无法指向其他调用方目录
+- Z2：`isInsideDirResolved` 用 realpath 解析后比较（下载 + 上传），符号链接逃逸被拒；远程宿主 `--allow-fs-read=<其暂存目录>` + `--allow-fs-write=<暂存目录>/waiters`（只读父目录，无法建链接）；上传白名单远程不再含共享下载目录
+- Z3：远程 `page.waitForEvent("download")` 可用（waiters/ 可写）；文件落在自己的暂存目录
+- Z4：`remoteSandboxArgs` 只给远程自己的暂存目录读权限（开关关闭时同样存在但为空/无共享数据），不再给共享下载目录
+- Z5：`behavior: "default"` 对远程调用方拒绝；白名单校验用 realpath
+- Z6：Chrome 启动 env 补 `LANG/LC_ALL=C.UTF-8`
+- Z7：MCP HTTP `sameOrigin` 比较协议+主机+端口
+- Z8：`bridgeInfo().spaces.total` 对远程 = 自己的空间数
+- Z9：SKILL.md 更正宿主 fetch 断网、18770 默认仅本机、默认下载目录、MCP 文档引用（`skill --mcp` 说明）
+- MCP：`additionalProperties: false` 生效（多余参数报 `EGO_INVALID_ARGUMENT`）
+- 测试 132/132
 
 ## 已知未完成（按报告优先级）
 

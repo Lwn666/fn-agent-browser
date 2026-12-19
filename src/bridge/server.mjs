@@ -243,7 +243,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     finish();
                   }
                 });
-                entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy() : null });
+                entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy(caller) : null });
               }),
           );
         }

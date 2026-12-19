@@ -30,9 +30,16 @@ export function remoteSandboxArgs(stateBase, shotsDir, callerKey, downloadsDir =
     `--allow-fs-write=${stateDir}`,
     `--allow-fs-write=${outputDir}`,
   ];
-  // The whitelisted download directory is readable so a remote caller can
-  // wait for its download and saveAs it into its own output directory.
-  if (downloadsDir) args.push(`--allow-fs-read=${path.resolve(downloadsDir)}`);
+  // The caller's download staging directory is readable so it can poll for
+  // its download and saveAs it into its own output directory. Only the
+  // waiters/ marker directory is writable: with no write access to the parent
+  // the script cannot plant a symlink there (Z2) and cannot touch other
+  // callers' files (Z1).
+  if (downloadsDir) {
+    const downloads = path.resolve(downloadsDir);
+    args.push(`--allow-fs-read=${downloads}`);
+    args.push(`--allow-fs-write=${path.join(downloads, "waiters")}`);
+  }
   return args;
 }
 
