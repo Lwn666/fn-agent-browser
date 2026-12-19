@@ -1,4 +1,4 @@
-# 开发计划与进度（截至 2026-12-19 10:05，v1.0.24 已安装测试中 / v1.0.25 已构建待安装）
+# 开发计划与进度（截至 2026-12-19 10:25，v1.0.26 已安装）
 
 > 进度口径：以测试报告（`fnab-remote-review-*.md`）实测为准。✅ 已完成并实测；🟡 部分完成；⬜ 未开始；⏸ 等待外部条件（证书/真机/测试）。
 
@@ -49,7 +49,7 @@
 - [x] click 前悬停 mouseMoved 不阻塞，并发下 popup/click 不卡顿（Q3）
 - [x] 网关管理接口（授权/回环/令牌）写审计日志
 
-### 远程开发体验与高阶能力（1.0.24–1.0.25）
+### 远程开发体验与高阶能力（1.0.24–1.0.26）
 - [x] G6 `--json` 结构化输出
 - [x] G2 令牌自助管理 CLI（`token list/create/revoke`）
 - [x] G17 Chrome 崩溃自动拉起（cdp-hub）
@@ -59,6 +59,10 @@
 - [x] G16 `page.readableText()`
 - [x] G11 `page.cookies()/setCookie()/clearCookies()`、`page.storage()/setStorage()/clearStorage()`
 - [x] G3/U5 `--repl` 长驻会话（CLI 与 remote-client，`--repl --json`）
+- [x] R1 `--json` 连接前失败也输出 JSON 文档（`CLI_USAGE` / `CLI_CONNECT_FAILED`），支持 `--json nodejs` 简写
+- [x] R2 `console.warn`/`console.error` 走 stderr，不再混入 stdout / `--json` 文档（补丁 013）
+- [x] R3 远程 `page.pdf({path})` / `page.screenshot({path})` 显式路径生效（补丁 014）
+- [x] 手机端 UI 重设计（播出监视器风格：状态色条、取景器角标、SVG 图标底栏、底部抽屉）
 
 ---
 
@@ -96,7 +100,7 @@
 
 ---
 
-## 下一批计划（1.0.26）
+## 下一批计划（1.0.27）
 
 1. G5 远程可观测性（远程调用方查询版本/健康/自身统计）
 2. G12 网络拦截/监听便利封装（`page.onRequest()` / 网络日志）

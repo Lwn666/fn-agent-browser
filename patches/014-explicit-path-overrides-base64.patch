@@ -1,0 +1,56 @@
+diff --git a/package/ego-browser/src/driver/observe.ts b/package/ego-browser/src/driver/observe.ts
+index 68c94ea..0e2fe9b 100644
+--- a/package/ego-browser/src/driver/observe.ts
++++ b/package/ego-browser/src/driver/observe.ts
+@@ -213,9 +213,12 @@ export async function captureScreenshotForSession(
+     }
+   }
+   const result = await cdp("Page.captureScreenshot", params, sessionId);
++  // fn-agent-browser: an explicit `path` always wins over the remote base64
++  // default; only a call that named no file returns the inline base64 payload.
+   if (
+     options.encoding === "base64" ||
+     (options.encoding === undefined &&
++      path === undefined &&
+       Boolean((globalThis as { FNAB_SCREENSHOT_BASE64_DEFAULT?: unknown }).FNAB_SCREENSHOT_BASE64_DEFAULT))
+   ) {
+     return result.data;
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index f19b98f..67e7910 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -3045,9 +3045,12 @@ class Page {
+       if (!data) {
+         throw new Error("page.pdf failed: Page.printToPDF returned no data");
+       }
++      // fn-agent-browser: an explicit `path` always wins over the remote base64
++      // default; only a call that named no file returns the inline base64 payload.
+       if (
+         options.encoding === "base64" ||
+         (options.encoding === undefined &&
++          options.path === undefined &&
+           Boolean(
+             (globalThis as { FNAB_SCREENSHOT_BASE64_DEFAULT?: unknown })
+               .FNAB_SCREENSHOT_BASE64_DEFAULT,
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index bb07a7c..42018ca 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -295,7 +295,7 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+       raw: option("boolean", "Bypass device-pixel-ratio correction."),
+       encoding: option(
+         "string",
+-        "Return the image as a base64 string instead of writing a file (fnOS remote agents).",
++        "Return the image as a base64 string instead of writing a file. Remote callers (fnOS) get base64 by default unless path is given.",
+         ["base64"],
+       ),
+     },
+@@ -305,7 +305,7 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+     signature:
+       "await page.pdf({ path?, encoding?, landscape?, printBackground?, paperWidth?, paperHeight?, scale? })",
+     summary:
+-      "Print this Page to PDF (fn-agent-browser). Returns a base64 string when encoding is \"base64\" (also the default for remote callers) or the file path.",
++      "Print this Page to PDF (fn-agent-browser). Returns a base64 string when encoding is \"base64\" (the default for remote callers when path is omitted) or the file path; an explicit path writes the file.",
+     options: {
+       path: option(
+         "string",

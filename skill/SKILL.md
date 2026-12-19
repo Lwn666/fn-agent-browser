@@ -54,12 +54,18 @@ JS
   progress immediately.
 - `fn-agent-browser nodejs --json` prints one JSON document
   `{ ok, code, durationMs, mode, stdout, stderr, error?, errorCode? }` instead of
-  raw streams — handy for scripts that parse results.
+  raw streams — handy for scripts that parse results. Failures before the script
+  runs (bad arguments, missing token, bridge not running, rejected token) also
+  print such a document with `ok:false` and `errorCode` `CLI_USAGE` or
+  `CLI_CONNECT_FAILED`; `fn-agent-browser --json nodejs …` works as a shorthand.
+  `console.warn` / `console.error` lines go to `stderr` (process stderr), so the
+  JSON `stdout` field carries only what the script printed with `console.log`.
 - `fn-agent-browser token list | create <name> | revoke <id>` manages remote
   tokens from the CLI (local authorized users only).
 - `await page.pdf({ path?, encoding?, landscape?, printBackground?, paperWidth?,
   paperHeight?, scale? })` prints the page to PDF; returns a path, or base64
-  when `encoding: "base64"` (remote callers default to base64).
+  when `encoding: "base64"` (remote callers default to base64 when `path` is
+  omitted; an explicit `path` always writes the file and returns that path).
 - `await page.consoleLogs({ wait?, clear? })` returns page `console.*` entries
   `{ type, text, url?, lineNumber? }` captured since the last call.
 - If Chrome exits unexpectedly the bridge relaunches it automatically; open
@@ -112,7 +118,10 @@ JS
 `page.screenshot()` writes a PNG on the NAS and returns its path, which a remote
 caller cannot read. Remote callers get base64 PNG by default; local callers can
 pass `page.screenshot({ encoding: "base64" })` to get the same (also supports
-`fullPage` and `clip`).
+`fullPage` and `clip`). A remote caller that passes an explicit `path` gets the
+PNG written to that file instead — use a path inside its own output directory
+(`globalThis.EGO_BROWSER_OUTPUT_DIR`); paths outside the sandbox fail with an
+error instead of being ignored.
 
 `page.fetch()` runs inside the page and obeys browser CORS. For cross-origin data
 call Node's global `fetch()` directly in the script (the script runs on the NAS, so

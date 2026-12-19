@@ -22,15 +22,17 @@ test("G6: --json emits one structured result document", async (t) => {
   t.after(() => stopBridge(home));
   const env = { FNAB_HOME: home };
 
-  const ok = await runCli(["nodejs", "--sdk-path", SDK_PATH, "--json", "-e", 'console.log("hello"); console.error("note")'], { env });
+  const ok = await runCli(["nodejs", "--sdk-path", SDK_PATH, "--json", "-e", 'console.log("hello"); console.warn("careful"); console.error("note")'], { env });
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
   const doc = JSON.parse(ok.stdout.trim());
   assert.equal(doc.ok, true);
   assert.equal(doc.code, 0);
   assert.equal(doc.mode, "local");
   assert.match(doc.stdout, /hello/);
-  // The SDK's round console writes warn/error into the stdout stream with a prefix.
-  assert.match(doc.stdout, /note/);
+  // R2: console.warn / console.error lines go to stderr, never into the JSON stdout field.
+  assert.doesNotMatch(doc.stdout, /careful|note/);
+  assert.match(doc.stderr, /\[warn\] careful/);
+  assert.match(doc.stderr, /\[error\] note/);
   assert.equal(typeof doc.durationMs, "number");
 
   const bad = await runCli(
@@ -52,6 +54,88 @@ test("G6: --json emits one structured result document", async (t) => {
   assert.equal(doc3.code, 1);
   assert.equal(doc3.errorCode, "EGO_TEST_CODE");
   assert.match(doc3.error, /boom/);
+});
+
+test("R1: --json emits one JSON document for pre-connection failures too", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = { FNAB_HOME: home, FNAB_TOKEN: "", FNAB_REMOTE: "" };
+  t.after(() => stopBridge(home));
+  const parse = (r) => {
+    assert.equal(r.stderr, "", `stderr should stay quiet in --json mode: ${r.stderr}`);
+    return JSON.parse(r.stdout.trim());
+  };
+
+  const usage = await runCli(["nodejs", "--json", "--bogus"], { env });
+  assert.equal(usage.status, 2);
+  let doc = parse(usage);
+  assert.equal(doc.ok, false);
+  assert.equal(doc.code, 2);
+  assert.equal(doc.errorCode, "CLI_USAGE");
+  assert.match(doc.error, /--bogus/);
+  assert.match(doc.stderr, /Usage:/);
+
+  const noScript = await runCli(["nodejs", "--json"], { env });
+  assert.equal(noScript.status, 2);
+  doc = parse(noScript);
+  assert.equal(doc.errorCode, "CLI_USAGE");
+  assert.match(doc.error, /no script given/);
+
+  const noToken = await runCli(["nodejs", "--json", "--remote", "127.0.0.1:1", "-e", "1"], { env });
+  assert.equal(noToken.status, 2);
+  doc = parse(noToken);
+  assert.equal(doc.mode, "remote");
+  assert.equal(doc.errorCode, "CLI_USAGE");
+  assert.match(doc.error, /needs a token/);
+
+  const badAddr = await runCli(["nodejs", "--json", "--remote", "nope", "--token", "x", "-e", "1"], { env });
+  assert.equal(badAddr.status, 2);
+  doc = parse(badAddr);
+  assert.match(doc.error, /invalid remote address/);
+
+  const orphanHome = await makeHome();
+  const noBridge = await runCli(["nodejs", "--json", "-e", "console.log(1)"], {
+    env: { FNAB_HOME: orphanHome, FNAB_NO_AUTOSTART: "1" },
+  });
+  assert.equal(noBridge.status, 1);
+  doc = parse(noBridge);
+  assert.equal(doc.ok, false);
+  assert.equal(doc.errorCode, "CLI_CONNECT_FAILED");
+  assert.match(doc.error, /bridge is not running/);
+
+  const unknown = await runCli(["--json", "bogus"], { env });
+  assert.equal(unknown.status, 2);
+  doc = parse(unknown);
+  assert.equal(doc.errorCode, "CLI_USAGE");
+  assert.match(doc.error, /Unknown command: bogus/);
+
+  // Shorthand `--json nodejs …` works; a bad token is reported as JSON.
+  const fullEnv = {
+    ...env,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env: fullEnv, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const badToken = await runCli(
+    ["--json", "nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", "fnab_wrong", "-e", "1"],
+    { env: { FNAB_HOME: home } },
+  );
+  assert.equal(badToken.status, 1);
+  doc = parse(badToken);
+  assert.equal(doc.mode, "remote");
+  assert.equal(doc.errorCode, "CLI_CONNECT_FAILED");
+  assert.match(doc.error, /invalid or revoked token/);
+
+  const shorthand = await runCli(["--json", "nodejs", "--sdk-path", SDK_PATH, "-e", 'console.log("SHORT_OK")'], { env });
+  assert.equal(shorthand.status, 0, shorthand.stdout + shorthand.stderr);
+  doc = parse(shorthand);
+  assert.equal(doc.ok, true);
+  assert.match(doc.stdout, /SHORT_OK/);
 });
 
 test("G2: token list/create/revoke through the CLI", async (t) => {

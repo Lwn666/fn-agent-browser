@@ -136,6 +136,10 @@ async function readVersion() {
 }
 
 async function runNodejs(args) {
+  // --json callers must always get exactly one JSON document on stdout, even
+  // when the run fails before a connection is made (usage, token, bridge).
+  const wantJson = args.includes("--json");
+  const startedAt = Date.now();
   let remote = process.env.FNAB_REMOTE || "";
   let token = process.env.FNAB_TOKEN || "";
   let evalCode = null;
@@ -143,6 +147,25 @@ async function runNodejs(args) {
   let json = false;
   let repl = false;
   const rest = [];
+  const fail = (message, code, errorCode, stderrText) => {
+    if (wantJson) {
+      const text = stderrText === undefined ? `${message}\n` : stderrText;
+      const doc = {
+        ok: false,
+        code,
+        durationMs: Date.now() - startedAt,
+        mode: remote ? "remote" : "local",
+        stdout: "",
+        stderr: text.endsWith("\n") ? text : `${text}\n`,
+        error: message,
+        errorCode,
+      };
+      process.stdout.write(`${JSON.stringify(doc)}\n`);
+      return code;
+    }
+    process.stderr.write(stderrText === undefined ? `${message}\n` : stderrText);
+    return code;
+  };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--json") json = true;
     else if (args[i] === "--repl") repl = true;
@@ -150,26 +173,25 @@ async function runNodejs(args) {
     else if (args[i] === "--token" && i + 1 < args.length) token = args[++i];
     else if ((args[i] === "-e" || args[i] === "--eval") && i + 1 < args.length) evalCode = args[++i];
     else if (args[i] === "--sdk-path" && i + 1 < args.length) rest.push(args[i], args[++i]);
-    else if (args[i].startsWith("-")) { process.stderr.write(USAGE); return 2; }
+    else if (args[i] === "--remote" || args[i] === "--token" || args[i] === "-e" || args[i] === "--eval" || args[i] === "--sdk-path") {
+      return fail(`${args[i]} needs a value`, 2, "CLI_USAGE", USAGE);
+    }
+    else if (args[i].startsWith("-")) return fail(`unknown option: ${args[i]}`, 2, "CLI_USAGE", USAGE);
     else if (scriptFile === null) scriptFile = args[i];
-    else { process.stderr.write(USAGE); return 2; }
+    else return fail(`unexpected argument: ${args[i]}`, 2, "CLI_USAGE", USAGE);
   }
   const parsed = parseSdkPathArgs(rest);
-  if (parsed.error) {
-    process.stderr.write(USAGE);
-    return 2;
-  }
+  if (parsed.error) return fail("--sdk-path needs a bundle path", 2, "CLI_USAGE", USAGE);
   let script = "";
   if (evalCode !== null) script = evalCode;
   else if (scriptFile !== null) {
     try { script = await readFile(path.resolve(scriptFile), "utf8"); }
-    catch (error) { process.stderr.write(`cannot read script file: ${error.message}\n`); return 2; }
+    catch (error) { return fail(`cannot read script file: ${error.message}`, 2, "CLI_USAGE"); }
   } else if (!repl) {
     script = await readStdin();
   }
   if (!repl && !script.trim()) {
-    process.stderr.write("no script given (use stdin, -e \"<code>\" or a script file)\n");
-    return 2;
+    return fail("no script given (use stdin, -e \"<code>\" or a script file)", 2, "CLI_USAGE");
   }
   // In remote mode an explicit --sdk-path refers to a file on THIS machine,
   // so without one we send null and let the host use its bundled SDK.
@@ -178,29 +200,24 @@ async function runNodejs(args) {
   if (remote) {
     const addr = parseRemoteAddr(remote);
     if (!addr) {
-      process.stderr.write(`invalid remote address: ${remote} (expected host:port)\n`);
-      return 2;
+      return fail(`invalid remote address: ${remote} (expected host:port)`, 2, "CLI_USAGE");
     }
     if (!token) {
-      process.stderr.write("remote mode needs a token (--token or FNAB_TOKEN)\n");
-      return 2;
+      return fail("remote mode needs a token (--token or FNAB_TOKEN)", 2, "CLI_USAGE");
     }
     try {
       socket = await connectRemote(addr, token);
     } catch (error) {
-      process.stderr.write(`${error.message}\n`);
-      return 1;
+      return fail(error.message, 1, "CLI_CONNECT_FAILED");
     }
   } else {
     try {
       socket = await ensureBridge();
     } catch (error) {
-      process.stderr.write(`${error.message}\n`);
-      return 1;
+      return fail(error.message, 1, "CLI_CONNECT_FAILED");
     }
   }
   if (repl) return await runRepl(socket, sdkPath, json);
-  const startedAt = Date.now();
   const collected = { stdout: "", stderr: "" };
   return await new Promise((resolve) => {
     let invalid = false;
@@ -433,7 +450,29 @@ async function runSkill(args) {
   }
 }
 
+function jsonCliError(message, code) {
+  const doc = {
+    ok: false,
+    code,
+    durationMs: 0,
+    mode: process.env.FNAB_REMOTE ? "remote" : "local",
+    stdout: "",
+    stderr: `${message}\n`,
+    error: message,
+    errorCode: "CLI_USAGE",
+  };
+  process.stdout.write(`${JSON.stringify(doc)}\n`);
+  return code;
+}
+
 export async function main(argv) {
+  // `fn-agent-browser --json nodejs …` is accepted as a shorthand for the
+  // documented `nodejs --json`; other unknown commands still emit a JSON
+  // document when --json was requested, so stdout is never empty for callers.
+  if (argv[0] === "--json") {
+    if (argv[1] === "nodejs") return runNodejs(["--json", ...argv.slice(2)]);
+    return jsonCliError(argv[1] === undefined ? "Unknown command: --json" : `Unknown command: ${argv[1]}`, 2);
+  }
   const [cmd, ...rest] = argv;
   if (cmd === "--version" || cmd === "-v") {
     process.stdout.write(`${await readVersion()}\n`);
@@ -446,6 +485,7 @@ export async function main(argv) {
   if (cmd === "skill") return runSkill(rest);
   if (cmd === "token") return runToken(rest);
   if (cmd === "nodejs") return runNodejs(rest);
+  if (rest.includes("--json")) return jsonCliError(`Unknown command: ${cmd}`, 2);
   process.stderr.write(`Unknown command: ${cmd}\n${USAGE}`);
   return 2;
 }

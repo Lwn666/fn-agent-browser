@@ -1,0 +1,191 @@
+diff --git a/package/ego-browser/src/output-sink.ts b/package/ego-browser/src/output-sink.ts
+index e80ae84..4489a21 100644
+--- a/package/ego-browser/src/output-sink.ts
++++ b/package/ego-browser/src/output-sink.ts
+@@ -27,7 +27,11 @@ type LifecycleLike = {
+ 
+ export type RoundConsole = Pick<Console, "log" | "info" | "warn" | "error">;
+ 
+-let buffer: string[] = [];
++// fn-agent-browser: each buffered chunk remembers its stream so warn/error
++// lines reach stderr instead of mixing into the script's stdout.
++type BufferedChunk = { stream: "stdout" | "stderr"; chunk: string };
++type OutputStream = "stdout" | "stderr";
++let buffer: BufferedChunk[] = [];
+ let hardStopMessage: string | null = null;
+ let flushed = false;
+ let lifecycleHooked = false;
+@@ -38,34 +42,56 @@ let hardStopsSuppressed = 0;
+ // hard-stop suppression no longer applies in this mode (lines already sent
+ // cannot be recalled); the hard-stop guidance is still appended on flush.
+ let liveOutput: WritableLike | null = null;
++// fn-agent-browser: separate streaming target for stderr lines (console.warn /
++// console.error). Null keeps the historical behaviour of sharing liveOutput.
++let liveErrorOutput: WritableLike | null = null;
+ 
+ /** fn-agent-browser: switch round output between buffered and streaming mode. */
+ export function setLiveOutput(stream: WritableLike | null): void {
+   liveOutput = stream;
+ }
+ 
++/** fn-agent-browser: streaming target for round stderr lines. */
++export function setLiveErrorOutput(stream: WritableLike | null): void {
++  liveErrorOutput = stream;
++}
++
+ /** Buffer one already-formatted cliLog chunk (the trailing newline is included). */
+-export function bufferOutput(chunk: string): void {
+-  if (liveOutput) {
++export function bufferOutput(chunk: string, stream: OutputStream = "stdout"): void {
++  if (stream === "stderr") {
++    if (liveErrorOutput) {
++      liveErrorOutput.write(chunk);
++      return;
++    }
++    if (liveOutput) {
++      liveOutput.write(chunk);
++      return;
++    }
++  } else if (liveOutput) {
+     liveOutput.write(chunk);
+     return;
+   }
+-  buffer.push(chunk);
++  buffer.push({ stream, chunk });
+ }
+ 
+ /** Create the console object injected into one agent round. */
+ export function createRoundConsole(
+   writeLine: (line: string) => void = bufferOutput,
++  writeErrLine?: (line: string) => void,
+ ): RoundConsole {
+   const append = (prefix: string, args: unknown[]) => {
+     const body = args.map(formatCliLogValue).join(" ");
+     writeLine(`${prefix}${body}\n`);
+   };
++  const appendErr = (prefix: string, args: unknown[]) => {
++    const body = args.map(formatCliLogValue).join(" ");
++    (writeErrLine || writeLine)(`${prefix}${body}\n`);
++  };
+   return Object.freeze({
+     log: (...args: unknown[]) => append("", args),
+     info: (...args: unknown[]) => append("", args),
+-    warn: (...args: unknown[]) => append("[warn] ", args),
+-    error: (...args: unknown[]) => append("[error] ", args),
++    warn: (...args: unknown[]) => appendErr("[warn] ", args),
++    error: (...args: unknown[]) => appendErr("[error] ", args),
+   });
+ }
+ 
+@@ -90,7 +116,11 @@ export function markHardStop(message: string): void {
+  * so we stay silent and only drop the buffer. Non-hard-stop output is flushed either way,
+  * so an ordinary failure still shows what the script logged before it threw.
+  */
+-export function flushSink(stream: WritableLike, thrown: boolean): void {
++export function flushSink(
++  stream: WritableLike,
++  thrown: boolean,
++  errorStream: WritableLike = stream,
++): void {
+   if (flushed) return;
+   flushed = true;
+   const pageNotices = consumeUnhandledPageNotices();
+@@ -105,7 +135,9 @@ export function flushSink(stream: WritableLike, thrown: boolean): void {
+       );
+     }
+   } else {
+-    for (const chunk of buffer) stream.write(chunk);
++    for (const item of buffer) {
++      (item.stream === "stderr" ? errorStream : stream).write(item.chunk);
++    }
+     const status = formatRoundStatus(pageNotices);
+     if (status.remainingNotices.length > 0) {
+       stream.write(formatPageNotices(status.remainingNotices));
+diff --git a/package/ego-browser/src/run.ts b/package/ego-browser/src/run.ts
+index 82216cc..836bcc6 100644
+--- a/package/ego-browser/src/run.ts
++++ b/package/ego-browser/src/run.ts
+@@ -14,6 +14,7 @@ import {
+   finalizeRoundStatus,
+   flushSink,
+   resetSink,
++  setLiveErrorOutput,
+   setLiveOutput,
+ } from "./output-sink.js";
+ 
+@@ -83,16 +84,24 @@ export async function runMain(options: RunMainOptions = {}) {
+     return 2;
+   }
+ 
+-  await execute(code, stdout);
++  await execute(code, stdout, stderr);
+   return 0;
+ }
+ 
+-async function execute(code: string, stdout: WritableLike) {
++async function execute(
++  code: string,
++  stdout: WritableLike,
++  stderr: WritableLike,
++) {
+   resetSink();
+   // fn-agent-browser: FNAB_STREAM_OUTPUT=1 streams console output as it is
+-  // produced instead of buffering the whole round.
+-  setLiveOutput(process.env.FNAB_STREAM_OUTPUT === "1" ? stdout : null);
+-  const context = await executionContext();
++  // produced instead of buffering the whole round. console.warn / console.error
++  // lines go to the run's stderr writer so they never mix into stdout (and into
++  // a --json result document).
++  const streaming = process.env.FNAB_STREAM_OUTPUT === "1";
++  setLiveOutput(streaming ? stdout : null);
++  setLiveErrorOutput(streaming ? stderr : null);
++  const context = await executionContext(stderr);
+   // Helpers remain globally visible for loaded agent modules, but console is a
+   // lexical round parameter so the CLI never replaces Node's process console.
+   const globalHelpers = { ...context };
+@@ -105,7 +114,7 @@ async function execute(code: string, stdout: WritableLike) {
+   try {
+     fn = new AsyncFunction(...names, `"use strict";\n${code}`);
+   } catch (error) {
+-    flushSink(stdout, true);
++    flushSink(stdout, true, stderr);
+     throw userScriptSyntaxError(code, error);
+   }
+   try {
+@@ -115,11 +124,11 @@ async function execute(code: string, stdout: WritableLike) {
+     // completion (drop the buffer, stay silent) and let it propagate. A script that
+     // failed for another reason still reports where its task spaces were left.
+     await finalizeRoundStatus();
+-    flushSink(stdout, true);
++    flushSink(stdout, true, stderr);
+     throw addPageContextHint(error);
+   }
+   await finalizeRoundStatus();
+-  flushSink(stdout, false);
++  flushSink(stdout, false, stderr);
+ }
+ 
+ function userScriptSyntaxError(code: string, original: unknown): SyntaxError {
+@@ -154,7 +163,7 @@ function userScriptSyntaxError(code: string, original: unknown): SyntaxError {
+     : new SyntaxError(originalMessage);
+ }
+ 
+-export async function executionContext() {
++export async function executionContext(stderr?: WritableLike) {
+   const agentHelpers = await helpers.loadAgentHelpers();
+   // Single source of truth for the agent-facing surface: the same helperContext()
+   // that installEgoSdk() exposes in the browser runtime, so the CLI and SDK paths
+@@ -166,7 +175,12 @@ export async function executionContext() {
+     bufferOutput(`${args.map(formatCliLogValue).join(" ")}\n`);
+   };
+   // A lexical parameter shadows Node's global console without mutating it.
+-  context.console = createRoundConsole();
++  // fn-agent-browser: warn/error lines are tagged for the stderr stream when the
++  // caller supplies one.
++  context.console = createRoundConsole(
++    (line: string) => bufferOutput(line),
++    stderr ? (line: string) => bufferOutput(line, "stderr") : undefined,
++  );
+   return context;
+ }
+ 

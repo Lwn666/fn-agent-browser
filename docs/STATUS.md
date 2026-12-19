@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 10:05（+08:00）
+更新时间：2026-12-19 10:25（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.24**，包 `dist/fn-agent-browser-1.0.24.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.26**，包 `dist/fn-agent-browser-1.0.26.fpk`（158MB），已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.24.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.26.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -22,7 +22,7 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 
 - 本机：`/usr/local/bin/fn-agent-browser nodejs <<'JS' … JS`（uid 白名单，设置页「本机授权」）
 - 远程：`fn-agent-browser nodejs --remote <NAS>:18770 --token fnab_...`，或单文件 `remote-client.mjs`
-- 远程截图：远程调用方 `page.screenshot()` 默认返回 base64
+- 远程截图：远程调用方 `page.screenshot()` 默认返回 base64；显式传 `path`（`globalThis.EGO_BROWSER_OUTPUT_DIR` 内）则写文件并返回路径
 
 ## 1.0.20 已完成（对应报告勾选）
 
@@ -75,13 +75,21 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 网关 `/api/authorized`、`/api/loopback`、`/api/tokens`（创建/吊销）写入审计日志
 - 测试 93/93；安装版实测：Q1 直连 403、无 DevTools 端口、`--json`/`token list`/`page.pdf`/`page.consoleLogs` 正常、并发 popup 1213ms
 
-## 1.0.25 已完成开发（构建+推送，暂未安装：测试对话正在测 1.0.24）
+## 1.0.25 已完成（随 1.0.26 一起安装）
 
 - G14 `page.setViewport({width,height,deviceScaleFactor?,mobile?})` / `page.resetViewport()`
 - G16 `page.readableText({maxLength?})`
 - G11 `page.cookies()` / `setCookie(name,value,{path?,maxAge?,secure?,sameSite?})` / `clearCookies()`、`page.storage()` / `setStorage(key,value,{session?})` / `clearStorage({session?})`（同源，页面上下文；HttpOnly 不可见）
 - G3 `--repl`：CLI 与 remote-client 单连接每行一段脚本；`--repl --json` 每行一个 JSON 结果文档；`.exit` 或 EOF 结束
 - SDK 补丁 012；测试 96/96（新增 test/capabilities.test.mjs、repl 测试）
+
+## 1.0.26 已完成并安装（1007 报告 R1–R3 + UI 重设计）
+
+- **手机端 UI 重设计**（`web/index.html`）：「播出监视器」方向——石墨蓝底、顶部 3px 状态色条（Agent 控制=琥珀 `#f2b544`、你已接管=珊瑚红 `#ef6350`、空闲=灰）、大号空间名 + 下方状态徽标（脉冲点）、取景器四角随控制方变色、底栏 5 个 SVG 图标按钮（键盘/回车/退格/鼠标/更多）、「更多」与设置/帮助改为底部抽屉、空间条显示令牌名、空状态三步引导；所有旧 id 与脚本逻辑保留（新增 `#brand`/`#pickerChev`/取景器 `.vf`，`body[data-control]` 驱动状态色）；下拉框只显示空间名（控制方在徽标/空间条）
+- R1 `--json` 连接前失败也输出 JSON：用法/参数错误、无脚本、脚本文件读不到、非法远程地址、缺令牌（`CLI_USAGE`，rc=2）；桥接未启动、令牌错误/连接失败（`CLI_CONNECT_FAILED`，rc=1）；支持 `fn-agent-browser --json nodejs …` 简写；`--json` 模式下 stderr 实际保持安静，文本进文档的 `stderr` 字段
+- R2 `console.warn` / `console.error` 走 stderr：SDK 补丁 013（`output-sink` 缓冲项带流标记、`runMain` 的 stderr writer 独立路由 warn/error；流式/缓冲两种模式一致）；`--json` 文档 `stdout` 只含 `console.log`，`stderr` 含 `[warn]`/`[error]` 行
+- R3 远程调用方显式 `path` 生效：SDK 补丁 014——`page.pdf({path})` 与 `page.screenshot({path})` 传了 `path` 就写文件并返回路径（远程写自己输出目录；沙箱外路径报 `ERR_ACCESS_DENIED` 而非静默忽略）；只省略 `path` 时远程才默认 base64
+- SDK 补丁 013（console-stderr）、014（explicit-path-overrides-base64）；测试 98/98（新增 R1、R3 测试，G6 测试改为断言 warn/error 进 stderr）
 
 ## 已知未完成（按报告优先级）
 

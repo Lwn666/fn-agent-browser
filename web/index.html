@@ -3,129 +3,234 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#121920">
 <title>Agent 浏览器</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0f141b; color: #e8eef5; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
-  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  header { flex: none; padding: 8px 10px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); background: #161d27; border-bottom: 1px solid #253041; }
-  .topline { display: flex; align-items: center; gap: 8px; }
-  body.fnapp .topline { padding-right: 82px; }
-  body.fnapp header { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
-  .title { font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #273244; color: #9fb0c7; white-space: nowrap; }
-  .badge.user { background: #1f4d2e; color: #9ae6b4; }
-  .badge.agent { background: #243447; color: #90cdf4; }
-  .controls { display: flex; gap: 8px; margin-top: 8px; }
-  select, button { font-size: 13px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e8eef5; padding: 6px 10px; }
-  button { cursor: pointer; }
-  button:disabled { opacity: .45; }
-  select { flex: 1; min-width: 0; }
-  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-  button.user { background: #15803d; border-color: #15803d; color: #fff; }
-  button.ghost { background: #1e293b; }
-  #tabs { flex: none; display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; background: #121922; border-bottom: 1px solid #253041; }
-  #tabs:empty { display: none; }
-  .tab { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #334155; background: #1a2330; color: #b6c4d8; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-  .tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #0b1017; touch-action: none; user-select: none; }
-  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; background: #111; }
-  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #7f8ea3; font-size: 14px; text-align: center; padding: 24px; line-height: 1.7; }
-  #hint { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; padding: 4px 12px; border-radius: 999px; background: rgba(15, 20, 27, .82); color: #cbd5e1; pointer-events: none; white-space: nowrap; }
-  footer { flex: none; background: #161d27; border-top: 1px solid #253041; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
-  #composeBar { display: none; font-size: 13px; padding: 4px 8px; margin-bottom: 4px; background: #1e293b; border-radius: 6px; color: #fde68a; }
-  #keys { display: flex; gap: 6px; padding-bottom: 2px; }
-  #keys button { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 13px; white-space: nowrap; transition: background .08s, transform .08s; }
-  #keys #moreBtn { flex: 0.9 1 0; }
-  #keys button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-  #keys button.pressed, #keys button:active { background: #3b82f6; border-color: #60a5fa; color: #fff; transform: scale(.93); }
-  #controlBtn.pressed, #controlBtn:active { transform: scale(.95); filter: brightness(1.2); }
-  #keys button.pressed::after { content: ""; }
-  #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.01; border: 0; padding: 0; font-size: 16px; }
-  #cursor { position: absolute; width: 17px; height: 17px; margin: 0; pointer-events: none; display: none; z-index: 6; filter: drop-shadow(0 1px 2px rgba(0,0,0,.75)); }
-  #cursor.on { display: block; }
-  #selectBox { position: absolute; border: 1.5px solid #60a5fa; background: rgba(96,165,250,.25); pointer-events: none; display: none; z-index: 7; border-radius: 3px; }
-  #selectBox.on { display: block; }
-  #copyPanel { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); width: min(560px, 92vw); background: #161d27; border: 1px solid #334155; border-radius: 10px; padding: 10px; display: none; z-index: 25; box-shadow: 0 4px 18px rgba(0,0,0,.5); }
-  #copyPanel.open { display: block; }
-  #copyText { font-size: 13px; line-height: 1.5; max-height: 110px; overflow: auto; background: #0f141b; border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-all; margin-bottom: 8px; }
-  #copyPanel .row-btns { display: flex; gap: 8px; justify-content: flex-end; }
-  body.fs-pseudo #app { background: #000; }
-  body.fs-pseudo header, body.fs-pseudo #tabs { display: none; }
-  body.fs-pseudo footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: rgba(22, 29, 39, .94); }
-  #fsExit { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; z-index: 14; display: none; background: rgba(22, 29, 39, .92); border: 1px solid #475569; color: #fff; padding: 7px 12px; border-radius: 999px; font-size: 13px; }
-  body.fs-pseudo #fsExit { display: block; }
-  #takeoverBar { flex: none; display: none; align-items: center; gap: 8px; padding: 6px 10px; background: #14532d; color: #d1fae5; font-size: 13px; border-bottom: 1px solid #166534; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  body {
+    background: #0b1015; color: #e9eff5;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    --ink: #0b1015; --panel: #121920; --raise: #18222b; --line: #222e38; --line-2: #32414e;
+    --text: #e9eff5; --muted: #8c9cab; --faint: #5b6a78;
+    --agent: #f2b544; --you: #ef6350;
+    --tally: #2c3945;
+    --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", monospace;
+  }
+  body[data-control="agent"] { --tally: var(--agent); }
+  body[data-control="user"] { --tally: var(--you); }
+
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--ink); }
+
+  /* ---- header: space picker + tally ---- */
+  header { flex: none; position: relative; background: var(--panel); border-bottom: 1px solid var(--line); padding: 0 14px; padding-top: env(safe-area-inset-top, 0px); }
+  header::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--tally); transition: background .25s; }
+  .head { display: flex; align-items: center; gap: 10px; height: 54px; }
+  body.fnapp .head { padding-right: 84px; }
+  .picker { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+  .brand { font-size: 19px; font-weight: 600; letter-spacing: -.01em; color: var(--text); white-space: nowrap; }
+  .picker select {
+    -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; margin: 0; border: 0; outline: none;
+    background: transparent; color: var(--text); font-family: inherit; font-size: 19px; font-weight: 600; line-height: 1.25;
+    letter-spacing: -.01em; padding: 4px 22px 4px 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; cursor: pointer;
+  }
+  .picker select option { background: var(--panel); color: var(--text); font-size: 15px; }
+  .picker .chev { position: absolute; right: 2px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--faint); pointer-events: none; }
+  #controlBtn { flex: none; min-width: 76px; height: 38px; padding: 0 15px; border-radius: 10px; font-size: 14px; letter-spacing: .02em; }
+  .status { display: flex; align-items: center; height: 26px; padding-bottom: 6px; }
+  .badge { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+  .badge::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .badge.agent { color: var(--agent); }
+  .badge.agent::before { background: var(--agent); animation: blink 2.2s ease-in-out infinite; }
+  .badge.user { color: var(--you); }
+  .badge.user::before { background: var(--you); }
+  @keyframes blink { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .badge.agent::before { animation: none; } }
+
+  /* ---- takeover banner ---- */
+  #takeoverBar { flex: none; display: none; align-items: center; gap: 10px; padding: 8px 14px; background: rgba(239, 99, 80, .12); border-bottom: 1px solid rgba(239, 99, 80, .28); color: #ffd5ce; font-size: 13px; }
   #takeoverBar.on { display: flex; }
-  #takeoverBar .txt { flex: 1; }
-  #takeoverBar button { background: #15803d; border-color: #22c55e; color: #fff; padding: 4px 10px; font-size: 12px; }
-  #empty .guide { max-width: 560px; width: 100%; text-align: left; }
-  #empty .guide h3 { margin: 0 0 6px; font-size: 16px; color: #dbe6f3; }
-  #empty .guide p { margin: 0 0 10px; color: #8b9bb0; font-size: 13px; }
-  #empty .guide .step { display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-start; }
-  #empty .guide .num { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #2563eb; color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
-  #empty .guide pre { margin: 4px 0 0; padding: 8px 10px; background: #0b1017; border: 1px solid #253041; border-radius: 8px; color: #cbd5e1; font-size: 12px; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, monospace; }
-  #empty .guide .btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  #empty .guide button { padding: 8px 14px; }
-  #keys .sep { flex: none; width: 1px; background: #334155; margin: 4px 2px; }
-  #morePanel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 28; background: #161d27; border-top: 1px solid #334155; border-radius: 14px 14px 0 0; padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px)); display: none; box-shadow: 0 -6px 24px rgba(0,0,0,.45); }
-  #morePanel.open { display: block; }
-  #morePanel h3 { margin: 0 0 8px; font-size: 14px; color: #cbd5e1; }
-  #morePanel .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  #morePanel .grid button { padding: 12px 4px; font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  #morePanel .grid button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-  #morePanel .grid .ico { font-size: 18px; line-height: 1; }
-  #morePanel .close-row { margin-top: 10px; text-align: right; }
-  #sheetMask { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 27; display: none; }
-  #sheetMask.open { display: block; }
-  #sheet { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
-  #sheet.open { display: flex; }
-  #sheetBox { background: #161d27; border: 1px solid #334155; border-radius: 12px; width: min(480px, 100%); max-height: 84vh; display: flex; flex-direction: column; overflow: hidden; }
-  #sheetTabs { display: flex; gap: 4px; padding: 10px 10px 0; border-bottom: 1px solid #253041; flex-wrap: wrap; }
-  #sheetTabs button { border-radius: 8px 8px 0 0; border-bottom: 0; background: transparent; border-color: transparent; color: #94a3b8; padding: 8px 12px; }
-  #sheetTabs button.active { background: #1e293b; border-color: #334155; color: #e8eef5; }
-  #sheetBody { padding: 14px; overflow: auto; }
-  #sheetBody h2 { margin: 0 0 8px; font-size: 15px; }
-  #sheetBody p { font-size: 12px; color: #94a3b8; line-height: 1.55; margin: 4px 0 10px; }
-  #sheetBody pre { background: #0f141b; border: 1px solid #253041; border-radius: 8px; padding: 10px; font-size: 12px; color: #cbd5e1; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, monospace; max-height: 240px; overflow: auto; }
-  #sheetBody .field { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e8eef5; font-size: 13px; }
-  #sheetBody .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-  #sheetBody .about-kv { font-size: 13px; line-height: 1.9; color: #cbd5e1; }
-  #sheetBody .about-kv span { color: #64748b; display: inline-block; min-width: 92px; }
-  .sheet-close { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 50%; padding: 0; font-size: 20px; line-height: 1; background: #1e293b; border: 1px solid #334155; color: #cbd5e1; }
-  #sheetBox { position: relative; }
-  #agentsBar { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px; background: #121922; border-bottom: 1px solid #253041; scrollbar-width: none; }
+  #takeoverBar .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #takeoverBar button { flex: none; padding: 5px 12px; font-size: 12px; border-radius: 8px; background: var(--agent); border-color: var(--agent); color: #1b1406; font-weight: 600; }
+
+  /* ---- space chips ---- */
+  #agentsBar { flex: none; display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; background: var(--ink); border-bottom: 1px solid var(--line); scrollbar-width: none; }
   #agentsBar::-webkit-scrollbar { display: none; }
   #agentsBar:empty { display: none; }
-  .agent-chip { flex: none; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #334155; background: #1a2330; color: #b6c4d8; white-space: nowrap; }
-  .agent-chip.active { background: #2563eb; border-color: #2563eb; color: #fff; }
-  .agent-chip .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #60a5fa; margin-right: 5px; vertical-align: 1px; }
-  .agent-chip.user .dot { background: #4ade80; }
-  #helpSheet { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
-  #helpSheet.open { display: flex; }
-  #helpBox { position: relative; background: #161d27; border: 1px solid #334155; border-radius: 12px; width: min(480px, 100%); max-height: 84vh; overflow: auto; padding: 14px; }
-  #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: rgba(30, 41, 59, .96); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; }
-  #panel { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 30; align-items: center; justify-content: center; padding: 16px; }
-  #panel.open { display: flex; }
-  #panelBox { background: #161d27; border: 1px solid #334155; border-radius: 12px; width: min(420px, 100%); max-height: 80vh; overflow: auto; padding: 14px; }
-  #panelBox h2 { margin: 0 0 8px; font-size: 15px; }
-  #panelBox p { font-size: 12px; color: #94a3b8; line-height: 1.5; margin: 4px 0 10px; }
-  .user-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; }
-  .user-row input { width: 18px; height: 18px; }
-  .user-row .uid { color: #7f8ea3; font-size: 12px; margin-left: auto; }
-  .panel-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  .agent-chip {
+    flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 9px; align-items: center;
+    padding: 7px 14px 7px 12px; border-radius: 11px; border: 1px solid var(--line); background: transparent;
+    color: var(--muted); font: inherit; font-size: 12.5px; line-height: 1.3; text-align: left; max-width: 210px;
+    overflow: hidden; white-space: nowrap;
+  }
+  .agent-chip .dot { grid-row: 1 / 3; width: 8px; height: 8px; border-radius: 50%; background: var(--agent); opacity: .55; }
+  .agent-chip .chipwho { font-size: 10.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+  .agent-chip.user .dot { background: var(--you); }
+  .agent-chip.active { border-color: var(--line-2); background: var(--raise); color: var(--text); }
+  .agent-chip.active .dot { opacity: 1; }
+  .agent-chip.active .chipwho { color: var(--muted); }
+
+  /* ---- tabs ---- */
+  #tabs { flex: none; display: flex; gap: 4px; padding: 6px 14px; overflow-x: auto; background: var(--ink); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+  #tabs::-webkit-scrollbar { display: none; }
+  #tabs:empty { display: none; }
+  .tab { flex: none; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 4px 11px; font-size: 12px; color: var(--faint); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab.active { background: var(--raise); border-color: var(--line); color: var(--text); }
+
+  /* ---- stage ---- */
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #05080b; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; background: #0d1116; }
+  .vf { position: absolute; inset: 9px; pointer-events: none; z-index: 4; }
+  .vf i { position: absolute; width: 13px; height: 13px; border: 0 solid var(--tally); opacity: .6; }
+  .vf i:nth-child(1) { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
+  .vf i:nth-child(2) { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
+  .vf i:nth-child(3) { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
+  .vf i:nth-child(4) { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
+  #hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 5; font-size: 11.5px; letter-spacing: .04em; padding: 4px 11px; border-radius: 999px; background: rgba(8, 12, 16, .72); border: 1px solid var(--line); color: var(--muted); pointer-events: none; white-space: nowrap; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  #cursor { position: absolute; width: 17px; height: 17px; margin: 0; pointer-events: none; display: none; z-index: 6; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .75)); }
+  #cursor.on { display: block; }
+  #selectBox { position: absolute; border: 1.5px solid var(--you); background: rgba(239, 99, 80, .18); pointer-events: none; display: none; z-index: 7; border-radius: 2px; }
+  #selectBox.on { display: block; }
+
+  /* ---- empty state ---- */
+  #empty { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 22px; overflow: auto; }
+  .guide { width: 100%; max-width: 540px; text-align: left; }
+  .guide h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+  .guide > p { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .guide .step { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); align-items: flex-start; }
+  .guide .step > div { flex: 1; min-width: 0; }
+  .guide .num { flex: none; width: 22px; font: 500 11px/22px var(--mono); color: var(--agent); letter-spacing: .02em; }
+  .guide .step b { display: block; font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .guide .sub { margin-top: 3px; font-size: 12px; color: var(--faint); line-height: 1.55; }
+  .guide pre { margin: 8px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: #bfccd8; font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 190px; overflow: auto; }
+  .guide .btns { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .guide .btns button { padding: 9px 14px; }
+
+  /* ---- bottom bar ---- */
+  footer { flex: none; background: var(--panel); border-top: 1px solid var(--line); padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)); }
+  #composeBar { display: none; font-size: 13px; padding: 5px 10px; margin: 2px 6px 4px; background: var(--raise); border-radius: 8px; color: var(--agent); }
+  #keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; max-width: 640px; margin: 0 auto; }
+  #keys button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 52px;
+    padding: 4px 2px; border: 0; border-radius: 10px; background: transparent; color: var(--muted);
+    font: inherit; font-size: 10.5px; letter-spacing: .02em; white-space: nowrap;
+    transition: background .08s, color .08s, transform .08s;
+  }
+  #keys button.active { color: #ffc2b9; background: rgba(239, 99, 80, .14); box-shadow: inset 0 0 0 1px rgba(239, 99, 80, .32); }
+  #keys button:active { background: var(--raise); color: var(--text); }
+  #keys button.pressed { background: var(--raise); color: var(--text); transform: scale(.93); }
+  #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; border: 0; padding: 0; font-size: 16px; }
+
+  /* ---- icons ---- */
+  svg.ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+  /* ---- buttons ---- */
+  button {
+    font-family: inherit; font-size: 13px; border-radius: 9px; border: 1px solid var(--line-2);
+    background: var(--raise); color: var(--text); padding: 8px 14px; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+    transition: background .12s, transform .08s, filter .12s;
+  }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--you); border-color: var(--you); color: #1b0d0b; font-weight: 600; }
+  button.user { background: var(--agent); border-color: var(--agent); color: #1b1406; font-weight: 600; }
+  button.ghost { background: transparent; border-color: var(--line-2); color: var(--muted); }
+  button.ghost:active { background: var(--raise); color: var(--text); }
+  #controlBtn.pressed { transform: scale(.95); filter: brightness(1.15); }
+
+  /* ---- fullscreen ---- */
+  #fsExit { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; z-index: 14; display: none; background: rgba(18, 25, 32, .9); border: 1px solid var(--line-2); border-radius: 999px; color: var(--text); padding: 7px 13px; font-size: 13px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  body.fs-pseudo #fsExit { display: block; }
+  body.fs-pseudo header, body.fs-pseudo #agentsBar, body.fs-pseudo #takeoverBar, body.fs-pseudo #tabs { display: none; }
+  body.fs-pseudo footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: rgba(18, 25, 32, .92); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+
+  /* ---- copy panel ---- */
+  #copyPanel { position: fixed; left: 50%; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 10px; display: none; z-index: 25; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
+  #copyPanel.open { display: block; }
+  #copyText { font-size: 13px; line-height: 1.55; max-height: 110px; overflow: auto; background: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; white-space: pre-wrap; word-break: break-all; margin-bottom: 8px; }
+  #copyPanel .row-btns { display: flex; gap: 8px; justify-content: flex-end; }
+
+  /* ---- more panel ---- */
+  #morePanel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 28; background: var(--panel); border-top: 1px solid var(--line-2); border-radius: 18px 18px 0 0; padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px)); display: none; box-shadow: 0 -10px 30px rgba(0, 0, 0, .5); }
+  #morePanel.open { display: block; }
+  #morePanel::before { content: ""; display: block; width: 34px; height: 4px; border-radius: 2px; background: var(--line-2); margin: 0 auto 10px; }
+  #morePanel .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; max-width: 600px; margin: 0 auto; }
+  #morePanel .grid button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 62px; padding: 6px 2px; border: 1px solid transparent; border-radius: 11px; background: transparent; color: var(--muted); font-size: 11.5px; }
+  #morePanel .grid button:active, #morePanel .grid button.pressed { background: var(--raise); color: var(--text); }
+  #morePanel .grid button.active { color: #ffc2b9; border-color: rgba(239, 99, 80, .32); background: rgba(239, 99, 80, .1); }
+  #morePanel .grid .ico { width: 20px; height: 20px; }
+  .kbd { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 5px; font: 500 11px/1 var(--mono); color: var(--muted); letter-spacing: .01em; }
+  #morePanel .close-row { margin-top: 8px; text-align: center; max-width: 600px; margin-left: auto; margin-right: auto; }
+  #morePanel .close-row button { width: 100%; padding: 9px; color: var(--muted); background: transparent; }
+  #sheetMask { position: fixed; inset: 0; background: rgba(3, 6, 9, .6); z-index: 27; display: none; }
+  #sheetMask.open { display: block; }
+
+  /* ---- sheets ---- */
+  #sheet, #helpSheet { position: fixed; inset: 0; background: rgba(3, 6, 9, .62); display: none; z-index: 30; align-items: flex-end; justify-content: center; }
+  #sheet.open, #helpSheet.open { display: flex; }
+  #sheetBox, #helpBox { position: relative; width: min(540px, 100%); max-height: 88vh; max-height: 88dvh; background: var(--panel); border: 1px solid var(--line-2); border-bottom: 0; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 -10px 40px rgba(0, 0, 0, .5); }
+  .sheet-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--raise); border: 1px solid var(--line); color: var(--muted); font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+  #sheetTabs { flex: none; display: flex; gap: 0; padding: 8px 52px 0 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+  #sheetTabs::-webkit-scrollbar { display: none; }
+  #sheetTabs button { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--faint); font-size: 13px; padding: 10px; margin-bottom: -1px; white-space: nowrap; }
+  #sheetTabs button.active { color: var(--text); border-bottom-color: var(--text); }
+  #sheetBody, #helpBody { padding: 4px 16px calc(18px + env(safe-area-inset-bottom, 0px)); overflow: auto; }
+  #helpBody { padding-top: 14px; }
+  #sheetBody h2, #helpBody h2 { margin: 10px 0 6px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  #sheetBody p, #helpBody p { font-size: 12.5px; color: var(--muted); line-height: 1.65; margin: 4px 0 10px; }
+  #sheetBody pre, #helpBody pre { background: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12px/1.6 var(--mono); color: #bfccd8; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; margin: 8px 0; }
+  #sheetBody code, #helpBody code { font-family: var(--mono); font-size: .92em; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .field { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--ink); color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
+  .field:focus { border-color: #4a5e70; }
+  .field::placeholder { color: var(--faint); }
+  .field.grow { flex: 1; min-width: 0; width: auto; }
+  .field-label { margin: 12px 0 6px; font-size: 12px; color: var(--muted); }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+  .btn-row button { white-space: nowrap; }
+  .ghost.sm { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+  #sheetBody p.warn, #helpBody p.warn { margin: 8px 0 10px; padding: 8px 11px; font-size: 12px; line-height: 1.6; color: #e8c37a; background: rgba(242, 181, 68, .07); border-left: 2px solid rgba(242, 181, 68, .55); border-radius: 0 8px 8px 0; }
+  .user-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; font-size: 13.5px; border-bottom: 1px solid var(--line); }
+  .user-row:last-of-type { border-bottom: 0; }
+  .user-row input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--agent); flex: none; }
+  .user-row .uid { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
+  .about-kv { font-size: 13px; line-height: 1.95; color: var(--text); margin: 6px 0 10px; }
+  .about-kv > div { display: flex; gap: 8px; }
+  .about-kv span { color: var(--faint); flex: none; min-width: 76px; font-size: 12.5px; }
+  #toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: rgba(24, 34, 43, .97); border: 1px solid var(--line-2); color: var(--text); padding: 9px 15px; border-radius: 11px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
 </style>
 </head>
 <body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M9.5 10h.01M12.5 10h.01M15.5 10h.01M17.5 10h.01M7 14h10"/></symbol>
+  <symbol id="i-enter" viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="M9 11l-4 4 4 4"/></symbol>
+  <symbol id="i-bksp" viewBox="0 0 24 24"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7z"/><path d="M12 9.5l5 5M17 9.5l-5 5"/></symbol>
+  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 3l14 7.5-6.2 1.6L10 19z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M9 5h6M9 19h6M12 5v14"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
+  <symbol id="i-top" viewBox="0 0 24 24"><path d="M5 4h14M12 20V9M7 13l5-5 5 5"/></symbol>
+  <symbol id="i-fs" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 4.1 2.1c-.7.5-1.6 1-1.6 2.2"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+</svg>
 <div id="app">
   <header>
-    <div class="topline">
-      <div class="title">Agent 浏览器</div>
-      <span class="badge" id="modeBadge">连接中</span>
-    </div>
-    <div class="controls">
-      <select id="spaceSelect"></select>
+    <div class="head">
+      <div class="picker">
+        <span class="brand" id="brand">Agent 浏览器</span>
+        <select id="spaceSelect" aria-label="选择任务空间"></select>
+        <svg class="chev" id="pickerChev" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
       <button class="primary" id="controlBtn" disabled>接管</button>
+    </div>
+    <div class="status">
+      <span class="badge" id="modeBadge">连接中</span>
     </div>
   </header>
   <div id="agentsBar"></div>
@@ -133,6 +238,7 @@
   <div id="tabs"></div>
   <main id="stage">
     <img id="frame" alt="">
+    <div class="vf" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <svg id="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2 L4 20 L9 15.5 L12.3 22 L15.2 20.6 L11.9 14.2 L18.5 14 Z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>
     <div id="selectBox"></div>
     <div id="hint">只读观察中</div>
@@ -140,9 +246,9 @@
       <div class="guide">
         <h3>还没有 Agent 任务</h3>
         <p>Agent 创建任务空间后，这里会实时显示它正在看的页面，你可以随时接管操作。</p>
-        <div class="step"><span class="num">1</span><div><b>授权本机用户，或创建远程令牌</b><div style="color:#8b9bb0;font-size:12px">点底部「更多 → 设置」完成。</div></div></div>
-        <div class="step"><span class="num">2</span><div style="flex:1;min-width:0"><b>让 Agent 运行接入命令</b><pre id="guideCmd"></pre></div></div>
-        <div class="step"><span class="num">3</span><div><b>回到这里观察或接管</b><div style="color:#8b9bb0;font-size:12px">点「接管」后可触屏、键盘、鼠标操作，交还后 Agent 继续。</div></div></div>
+        <div class="step"><span class="num">01</span><div><b>授权本机用户，或创建远程令牌</b><div class="sub">点底部「更多」→「设置」完成。</div></div></div>
+        <div class="step"><span class="num">02</span><div><b>让 Agent 运行接入命令</b><pre id="guideCmd"></pre></div></div>
+        <div class="step"><span class="num">03</span><div><b>回到这里观察或接管</b><div class="sub">点「接管」后可触屏、键盘、鼠标操作，交还后 Agent 继续。</div></div></div>
         <div class="btns">
           <button class="primary" id="guideCopy">复制接入命令</button>
           <button class="ghost" id="guideHelp">完整说明</button>
@@ -154,11 +260,11 @@
   <footer>
     <div id="composeBar"></div>
     <div id="keys">
-      <button id="kbdBtn">⌨ 键盘</button>
-      <button data-key="Enter">回车</button>
-      <button data-key="Backspace">⌫</button>
-      <button id="mouseBtn">🖱 鼠标</button>
-      <button id="moreBtn">更多 ▾</button>
+      <button id="kbdBtn"><svg class="ico"><use href="#i-kbd"/></svg><span>键盘</span></button>
+      <button data-key="Enter"><svg class="ico"><use href="#i-enter"/></svg><span>回车</span></button>
+      <button data-key="Backspace"><svg class="ico"><use href="#i-bksp"/></svg><span>退格</span></button>
+      <button id="mouseBtn"><svg class="ico"><use href="#i-cursor"/></svg><span>鼠标</span></button>
+      <button id="moreBtn"><svg class="ico"><use href="#i-more"/></svg><span>更多</span></button>
     </div>
     <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
   </footer>
@@ -173,22 +279,21 @@
 </div>
 <div id="sheetMask"></div>
 <div id="morePanel">
-  <h3>更多操作</h3>
   <div class="grid">
-    <button id="selBtn"><span class="ico">A</span>选字</button>
-    <button data-key="Tab"><span class="ico">⇥</span>Tab</button>
-    <button data-key="Escape"><span class="ico">⎋</span>Esc</button>
-    <button id="navBackBtn"><span class="ico">←</span>后退</button>
-    <button data-key="ArrowLeft"><span class="ico">←</span>左</button>
-    <button data-key="ArrowUp"><span class="ico">↑</span>上</button>
-    <button data-key="ArrowDown"><span class="ico">↓</span>下</button>
-    <button data-key="ArrowRight"><span class="ico">→</span>右</button>
-    <button id="navFwdBtn"><span class="ico">→</span>前进</button>
-    <button id="navTopBtn"><span class="ico">⇧</span>回顶</button>
-    <button id="fsBtn"><span class="ico">⛶</span>全屏</button>
-    <button id="helpBtn"><span class="ico">?</span>帮助</button>
-    <button id="navReloadBtn"><span class="ico">↻</span>刷新</button>
-    <button id="authBtn"><span class="ico">⚙</span>设置</button>
+    <button id="selBtn"><svg class="ico"><use href="#i-text"/></svg>选字</button>
+    <button data-key="Tab"><span class="kbd">Tab</span>Tab</button>
+    <button data-key="Escape"><span class="kbd">Esc</span>Esc</button>
+    <button id="navBackBtn"><svg class="ico"><use href="#i-left"/></svg>后退</button>
+    <button data-key="ArrowLeft"><svg class="ico"><use href="#i-left"/></svg>左</button>
+    <button data-key="ArrowUp"><svg class="ico"><use href="#i-up"/></svg>上</button>
+    <button data-key="ArrowDown"><svg class="ico"><use href="#i-down"/></svg>下</button>
+    <button data-key="ArrowRight"><svg class="ico"><use href="#i-right"/></svg>右</button>
+    <button id="navFwdBtn"><svg class="ico"><use href="#i-right"/></svg>前进</button>
+    <button id="navTopBtn"><svg class="ico"><use href="#i-top"/></svg>回顶</button>
+    <button id="fsBtn"><svg class="ico"><use href="#i-fs"/></svg>全屏</button>
+    <button id="helpBtn"><svg class="ico"><use href="#i-help"/></svg>帮助</button>
+    <button id="navReloadBtn"><svg class="ico"><use href="#i-reload"/></svg>刷新</button>
+    <button id="authBtn"><svg class="ico"><use href="#i-settings"/></svg>设置</button>
   </div>
   <div class="close-row"><button class="ghost" id="moreClose">关闭</button></div>
 </div>
@@ -352,7 +457,11 @@
       var dot = document.createElement("span");
       dot.className = "dot";
       b.appendChild(dot);
-      b.appendChild(document.createTextNode((s.callerName || "Agent") + " · " + s.name + (s.control === "user" ? "（你已接管）" : "")));
+      b.appendChild(document.createTextNode(s.name));
+      var who = document.createElement("span");
+      who.className = "chipwho";
+      who.textContent = s.callerName || "Agent";
+      b.appendChild(who);
       b.addEventListener("click", function () {
         selectedId = s.id;
         resetView();
@@ -372,13 +481,16 @@
     state.spaces.forEach(function (s) {
       var opt = document.createElement("option");
       opt.value = String(s.id);
-      var who = s.callerName || "Agent";
-      opt.textContent = s.name + (s.control === "user" ? " · 你已接管" : " · " + who + " 控制中");
+      opt.textContent = s.name;
       sel.appendChild(opt);
     });
     renderAgentsBar();
     if (selectedId !== null) sel.value = String(selectedId);
     sel.disabled = state.spaces.length === 0;
+    sel.style.display = state.spaces.length ? "" : "none";
+    $("brand").style.display = state.spaces.length ? "none" : "";
+    $("pickerChev").style.display = state.spaces.length ? "" : "none";
+    document.title = state.spaces.length ? (selectedSpace() ? selectedSpace().name + " · Agent 浏览器" : "Agent 浏览器") : "Agent 浏览器";
     var space = selectedSpace();
     var badge = $("modeBadge");
     var btn = $("controlBtn");
@@ -394,6 +506,7 @@
       empty.style.display = "flex";
       frame.style.display = "none";
       $("takeoverBar").classList.remove("on");
+      document.body.dataset.control = "idle";
       return;
     }
     empty.style.display = "none";
@@ -402,6 +515,7 @@
     var bar = $("takeoverBar");
     var who = space.callerName || "Agent";
     if (space.control === "user") {
+      document.body.dataset.control = "user";
       badge.textContent = "你已接管";
       badge.className = "badge user";
       btn.textContent = "交还";
@@ -410,12 +524,13 @@
       bar.classList.add("on");
       bar.querySelector(".txt").textContent = "你已接管：" + who + " 的调用已暂停";
     } else {
+      document.body.dataset.control = "agent";
       bar.classList.remove("on");
       badge.textContent = who + " 控制中";
       badge.className = "badge agent";
       btn.textContent = "接管";
       btn.className = "primary";
-      hint.textContent = "只读观察中 · " + who + " 控制中 · 点「接管」后可操作";
+      hint.textContent = "只读观察中";
       hint.style.display = "block";
     }
   }
@@ -1101,7 +1216,7 @@
           (u.uid === state.packageUid ? "（应用用户，始终允许）" : "") + '</span><span class="uid">uid ' + u.uid + "</span></label>";
       }).join("");
       box.innerHTML = "<h2>本机授权</h2><p>勾选的系统用户可以在 NAS 上用 <code>fn-agent-browser</code> 命令行驱动浏览器。应用自身用户和 root 始终允许。</p>" +
-        rows + '<p style="margin-top:12px">其他系统用户 uid（逗号分隔）</p><input class="field" id="extraUids" value="' + escHtml(extraUids()) + '">' +
+        rows + '<p class="field-label">其他系统用户 uid（逗号分隔）</p><input class="field" id="extraUids" value="' + escHtml(extraUids()) + '">' +
         '<div class="btn-row"><button class="primary" id="saveAuth">保存授权</button></div>';
       $("saveAuth").addEventListener("click", saveAuth);
       return;
@@ -1110,14 +1225,14 @@
       var list = (state.tokens || []).map(function (t) {
         return '<div class="user-row"><span>' + escHtml(t.name) + '</span><span class="uid">' +
           (t.lastUsedAt ? "最近 " + escHtml(fmtTime(t.lastUsedAt, true)) : "未使用") +
-          '</span><button class="ghost" data-revoke="' + escHtml(t.id) + '" style="padding:2px 8px;font-size:12px">吊销</button></div>';
+          '</span><button class="ghost sm" data-revoke="' + escHtml(t.id) + '">吊销</button></div>';
       }).join("");
       var port = state.remotePort || 18770;
       var host = (location.host || "NAS").split(":")[0];
       box.innerHTML = "<h2>远程 Agent 令牌</h2><p>远程机器用令牌通过端口 " + port + " 驱动浏览器。令牌只在创建时显示一次，服务端只存哈希。</p>" +
-        '<p style="color:#fbbf24">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份访问 NAS 上有权限的文件与网络），请只发给可信的 Agent，不用时及时吊销。</p>' +
-        (list || '<p style="color:#64748b">还没有令牌</p>') +
-        '<div class="btn-row"><input class="field" id="tokenName" placeholder="令牌名称，如 laptop-agent" style="flex:1"><button class="primary" id="tokenCreate">创建</button></div>' +
+        '<p class="warn">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份访问 NAS 上有权限的文件与网络），请只发给可信的 Agent，不用时及时吊销。</p>' +
+        (list || '<p class="muted">还没有令牌</p>') +
+        '<div class="btn-row"><input class="field grow" id="tokenName" placeholder="令牌名称，如 laptop-agent"><button class="primary" id="tokenCreate">创建</button></div>' +
         '<div id="tokenNew"></div>' +
         '<pre>fn-agent-browser nodejs --remote ' + escHtml(host) + ":" + port + " --token &lt;令牌&gt; &lt;&lt;'JS'\n" +
         "console.log(await listTaskSpaces());\nJS</pre>";
