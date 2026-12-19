@@ -61,8 +61,9 @@ async function killStaleMcp(scriptPath) {
   }
 }
 
-async function killStaleProxies(publicSocket) {
-  if (!publicSocket) return;
+async function killStaleProxies(socketPaths) {
+  const paths = (Array.isArray(socketPaths) ? socketPaths : [socketPaths]).filter(Boolean);
+  if (paths.length === 0) return;
   let entries;
   try {
     entries = await readdir("/proc");
@@ -77,7 +78,7 @@ async function killStaleProxies(publicSocket) {
       const cmdline = await readFile(`/proc/${name}/cmdline`, "utf8");
       const args = cmdline.split("\0").filter(Boolean);
       if (!args.some((a) => a.includes("peercred-proxy.py"))) continue;
-      if (!args.includes(publicSocket)) continue;
+      if (!paths.some((p) => args.includes(p))) continue;
       process.kill(pid, "SIGTERM");
     } catch {
       // process exited or unreadable
@@ -127,6 +128,23 @@ async function cleanupShots(dir, maxAgeMs = 24 * 3600 * 1000) {
 }
 
 async function main() {
+  // Z15: register signal handlers before spawning anything so an early stop
+  // during startup still cleans up the proxies instead of orphaning them.
+  let proxy = null;
+  let gatewayProxy = null;
+  let signalHandler = null;
+  const earlyStop = () => {
+    for (const p of [proxy, gatewayProxy]) {
+      try { if (p) p.kill("SIGTERM"); } catch { /* ignore */ }
+    }
+    process.exit(0);
+  };
+  const onSignal = () => {
+    if (signalHandler) signalHandler();
+    else earlyStop();
+  };
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
   await mkdir(fnbHome(), { recursive: true, mode: 0o700 });
   await chmod(fnbHome(), 0o700).catch(() => {});
   if (await anotherBridgeAlive()) {
@@ -245,8 +263,6 @@ async function main() {
   let bridge = null;
   let gateway = null;
   let mcp = null;
-  let proxy = null;
-  let gatewayProxy = null;
   let gatewaySecret = null;
   const publicSocket = process.env.FNAB_PUBLIC_SOCKET || "";
   let gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
@@ -324,7 +340,7 @@ async function main() {
       },
     });
     if (publicSocket) {
-      await killStaleProxies(publicSocket);
+      await killStaleProxies([publicSocket, gatewaySocket]);
       const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
       proxy = spawn(
         "/usr/bin/python3",
@@ -507,8 +523,7 @@ async function main() {
     await rm(pidFile(), { force: true }).catch(() => {});
     process.exit(0);
   };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
+  signalHandler = shutdown;
 }
 
 // A background daemon must not die on a stray rejection from a caller's

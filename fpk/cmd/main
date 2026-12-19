@@ -150,6 +150,10 @@ stop_process() {
         fi
         rm -f "$PID_FILE"
     fi
+    # Z15: proxies left over from an early stop / crash would keep listening
+    # on the deleted sockets; kill them by their socket arguments.
+    if [ -n "$GATEWAY_SOCKET" ]; then pkill -f "peercred-proxy.py .*${GATEWAY_SOCKET}" 2>/dev/null || true; fi
+    if [ -n "$PUBLIC_SOCKET" ]; then pkill -f "peercred-proxy.py .*${PUBLIC_SOCKET}" 2>/dev/null || true; fi
     rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
     return 0
 }

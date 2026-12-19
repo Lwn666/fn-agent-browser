@@ -4,8 +4,8 @@
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.7**，包 `dist/fn-agent-browser-1.2.7.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.7，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
+- 当前版本 **1.2.8**，包 `dist/fn-agent-browser-1.2.8.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.8，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
 
@@ -14,7 +14,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.7.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.8.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -247,6 +247,12 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - `peercred-proxy.py` 处理 SIGTERM/SIGINT：stop 后代理进程退出并删除 socket
 - 启动顺序：先就绪网关再监听调用方 socket，消除刚连上时网关尚未监听的竞态
 - 测试 137/137（新增 Z13 用例）
+
+## 1.2.8 已完成并安装（1854 报告 Z14/Z15）
+
+- Z14：SDK 补丁 023（downloads.ts `hasOtherLiveWaiter` 仅删除普通文件，waiters/ 里的非空目录不再触发 EISDIR 使远程宿主崩溃）
+- Z15：`main.mjs` 启动最开始注册 SIGTERM/SIGINT；`fpk/cmd/main stop` 按 socket 路径清理遗留 peercred-proxy；启动时残留代理清理覆盖 gateway socket；清理安装版现有 2 个孤儿代理
+- 测试 138/138（新增 Z14 用例）
 
 ## 已知未完成（按报告优先级）
 

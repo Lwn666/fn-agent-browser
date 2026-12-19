@@ -212,3 +212,66 @@ test("Z13: symlinks in subdirectories of remote-readable dirs are scrubbed befor
   assert.match(remote.stdout, /READ=ENOENT/);
   for (const link of targets) assert.equal(existsSync(link), false, `link should be removed: ${link}`);
 });
+
+test("Z14: a non-empty directory in waiters/ does not crash the remote host on download cleanup", async (t) => {
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => {
+    if (req.url === "/file") {
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="hello.txt"' });
+      res.end("downloaded-content");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end('<!doctype html><title>Files</title><a id="dl" href="/file" download="hello.txt">dl</a>');
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const { mkdtemp } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const downloadDir = await mkdtemp(path.join(os.tmpdir(), "fnb-dl-"));
+  const env = {
+    FNAB_HOME: home,
+    FNAB_ALLOW_LOOPBACK: "1",
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(async () => {
+    await stopBridge(home);
+    await new Promise((r) => server.close(r));
+    const { rm } = await import("node:fs/promises");
+    await rm(downloadDir, { recursive: true, force: true });
+  });
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const tok = await api(gatewayPort, "POST", "/api/tokens", { name: "z14" });
+  assert.equal(tok.status, 200);
+  await api(gatewayPort, "POST", "/api/files", { allowDownloads: true, downloadDir });
+  const remote = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", tok.data.token],
+    { env: { FNAB_HOME: "/nonexistent-use-remote" }, input: `
+      const fs = await import("node:fs/promises");
+      const path = await import("node:path");
+      const task = await createTaskSpace("z14");
+      const p = task.page("p1");
+      await p.goto(${JSON.stringify(base + "/")});
+      const dir = path.join(globalThis.FNAB_DOWNLOAD_DIR, "waiters", "evil-sub");
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "x"), "x");
+      const pending = p.waitForEvent("download", { timeout: 8000 });
+      await p.click("#dl");
+      const dl = await pending;
+      console.log("DL=" + dl.suggestedFilename() + " FAIL=" + (await dl.failure()));
+      console.log("AFTER=" + (await p.title()));
+      await fs.rm(dir, { recursive: true, force: true });
+    ` },
+  );
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+  assert.match(remote.stdout, /DL=hello\.txt FAIL=null/);
+  assert.match(remote.stdout, /AFTER=Files/);
+});

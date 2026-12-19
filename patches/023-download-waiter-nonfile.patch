@@ -1,0 +1,20 @@
+diff --git a/package/ego-browser/src/driver/downloads.ts b/package/ego-browser/src/driver/downloads.ts
+index 0a0309b..7e2b337 100644
+--- a/package/ego-browser/src/driver/downloads.ts
++++ b/package/ego-browser/src/driver/downloads.ts
+@@ -432,7 +432,14 @@ function hasOtherLiveWaiter(): boolean {
+       }
+     }
+     if (stale) {
+-      rmSync(path, { force: true });
++      // fn-agent-browser: a remote script may create a non-empty directory
++      // here; rmSync without recursive throws EISDIR and crashes the host.
++      // Only plain files are waiter markers.
++      try {
++        if (statSync(path).isFile()) rmSync(path, { force: true });
++      } catch {
++        // ignore non-file entries
++      }
+       continue;
+     }
+     return true;
