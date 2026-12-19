@@ -83,13 +83,22 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     fallbackSender = ctx.sendToHost;
   }
 
-  function sendToCaller(key, payload) {
-    const sender = key ? hostSenders.get(key) : null;
-    if (sender) {
-      sender(payload);
+  function sendToCaller(key, payload, { broadcast = false } = {}) {
+    if (key) {
+      const sender = hostSenders.get(key);
+      if (sender) {
+        sender(payload);
+        return true;
+      }
+      // The owner is known but not connected right now: dropping is correct.
+      return false;
+    }
+    if (broadcast && hostSenders.size > 0) {
+      // Browser-wide events (no page/session owner) go to every caller; each
+      // host's SDK keeps only the events for its own sessions.
+      for (const sender of hostSenders.values()) sender(payload);
       return true;
     }
-    if (!key && hostSenders.size > 1) return false; // ambiguous: don't leak
     if (fallbackSender) {
       fallbackSender(payload);
       return true;
@@ -224,7 +233,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       } catch {
         // forward as-is
       }
-      sendToCaller(owner || null, { type: "cdpEvent", message });
+      sendToCaller(owner || null, { type: "cdpEvent", message }, { broadcast: true });
     });
     cdp.onSdkSendError((message, code) => {
       sendToCaller(null, { type: "cdpSendError", message, code });

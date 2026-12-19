@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -32,6 +32,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     entry.host = createHostLink({
       hostScript,
       env: stateDirForCaller ? stateDirForCaller(key) : undefined,
+      nodeArgs: nodeArgsForCaller ? nodeArgsForCaller(key, caller) : [],
       onExit() {
         for (const [id, resolve] of [...entry.pendingRounds.entries()]) {
           entry.pendingRounds.delete(id);

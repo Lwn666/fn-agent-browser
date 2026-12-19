@@ -170,3 +170,48 @@ test("bridge rejects a peer that does not carry the proxy secret", async (t) => 
   const ok = await exchange("s3cret");
   assert.equal(ok.type, "pong");
 });
+
+test(
+  "peercred proxy rejects the configured uid (remote scripts run as the app user)",
+  { skip: !existsSync(python) && "python3 not available" },
+  async (t) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-reject-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const publicPath = path.join(dir, "public.sock");
+    const internalPath = path.join(dir, "internal.sock");
+    const internal = net.createServer((conn) => {
+      conn.on("data", () => {});
+    });
+    await new Promise((resolve, reject) => {
+      internal.once("error", reject);
+      internal.listen(internalPath, resolve);
+    });
+    const proxy = spawn(
+      python,
+      [path.join(root, "src/fpk/peercred-proxy.py"), publicPath, internalPath, "--reject-uid", String(process.getuid())],
+      { stdio: "ignore" },
+    );
+    let client = null;
+    t.after(async () => {
+      if (client) client.destroy();
+      proxy.kill("SIGTERM");
+      await new Promise((resolve) => internal.close(resolve));
+    });
+    for (let i = 0; i < 50 && !client; i++) {
+      client = await new Promise((resolve) => {
+        const s = net.createConnection(publicPath);
+        s.once("connect", () => resolve(s));
+        s.once("error", () => resolve(null));
+      });
+      if (!client) await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(client, "public socket was not created");
+    const reply = await new Promise((resolve, reject) => {
+      createJsonLineReader(client, (msg) => resolve(msg));
+      client.on("error", reject);
+      writeJsonLine(client, { type: "ping" });
+    });
+    assert.equal(reply.type, "fatal");
+    assert.match(reply.message, /not available to the application user/);
+  },
+);

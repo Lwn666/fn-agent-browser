@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -7,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../shared/paths.mjs";
 import { createBindings } from "./bindings.mjs";
+import { remoteSandboxArgs } from "./sandbox.mjs";
 import { CdpConnection } from "./cdp.mjs";
 import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
@@ -112,8 +114,9 @@ async function main() {
   let bridge = null;
   let gateway = null;
   let proxy = null;
+  let gatewayProxy = null;
   const publicSocket = process.env.FNAB_PUBLIC_SOCKET || "";
-  const gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
+  let gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
   const gatewayPort = process.env.FNAB_GATEWAY_PORT ? Number(process.env.FNAB_GATEWAY_PORT) : 0;
   const remotePort = process.env.FNAB_REMOTE_PORT ? Number(process.env.FNAB_REMOTE_PORT) : 0;
   const remoteHost = process.env.FNAB_REMOTE_HOST || "0.0.0.0";
@@ -126,9 +129,17 @@ async function main() {
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
     const appVersion = await readVersion();
     const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion });
+    // Route each CDP event to the caller that owns its page (browser-wide
+    // events are broadcast). Without this the bridge cannot tell whose event
+    // it is and would have to drop or guess.
+    cdp.setEventOwnerResolver(bindings.resolveEventOwner);
 
+    // The app user owns the sockets, and remote agent scripts run as that user,
+    // so "the app user itself" is not a local human: it must not be treated as
+    // a trusted local caller (that would hand a remote token the local path).
+    const selfUid = process.getuid();
     const authorizePeer = publicSocket
-      ? (uid) => uid === process.getuid() || uid === 0 || state.isAuthorized(uid)
+      ? (uid) => uid === 0 || (uid !== selfUid && state.isAuthorized(uid))
       : undefined;
     const peerSecret = publicSocket ? randomBytes(24).toString("hex") : null;
     bridge = createBridge({
@@ -138,10 +149,21 @@ async function main() {
       authorizePeer,
       peerSecret,
       remote: { verifyToken: (token) => state.verifyToken(token) },
+      nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key) : []),
       audit,
-      stateDirForCaller: (key) => ({
-        EGO_BROWSER_STATE_DIR: path.join(egoStateBase, key.replace(/[^a-zA-Z0-9._-]/g, "_")),
-      }),
+      stateDirForCaller: (key) => {
+        const safeKey = key.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const stateDir = path.join(egoStateBase, safeKey);
+        const env = { EGO_BROWSER_STATE_DIR: stateDir };
+        // Remote callers write screenshots into their own directory only.
+        if (key.startsWith("token:")) {
+          env.FNAB_SHOTS_DIR = path.join(shotsDir, safeKey);
+          // Node's permission model only allows paths that already exist.
+          mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+          mkdirSync(env.FNAB_SHOTS_DIR, { recursive: true, mode: 0o700 });
+        }
+        return env;
+      },
     });
     await bridge.listen();
     if (remotePort) {
@@ -151,9 +173,11 @@ async function main() {
     if (publicSocket) {
       await killStaleProxies(publicSocket);
       const proxyScript = path.join(here, "../fpk/peercred-proxy.py");
-      proxy = spawn("/usr/bin/python3", [proxyScript, publicSocket, socketPath()], {
-        stdio: ["pipe", "ignore", "pipe"],
-      });
+      proxy = spawn(
+        "/usr/bin/python3",
+        [proxyScript, publicSocket, socketPath(), "--reject-uid", String(selfUid)],
+        { stdio: ["pipe", "ignore", "pipe"] },
+      );
       proxy.stdin.on("error", () => {});
       proxy.stdin.end(`${peerSecret}\n`);
       proxy.stderr.on("data", (chunk) => process.stderr.write(`[peercred-proxy] ${chunk}`));
@@ -169,6 +193,34 @@ async function main() {
         if (ok) break;
         await new Promise((r) => setTimeout(r, 100));
       }
+    }
+
+    if (gatewaySocket) {
+      // Serve the fnOS gateway through a SO_PEERCRED proxy so a script running
+      // as the app user cannot open app.sock itself and forge admin headers.
+      const gatewayProxyScript = path.join(here, "../fpk/peercred-proxy.py");
+      const gatewayInternal = path.join(fnbHome(), "run/gateway-internal.sock");
+      await mkdir(path.dirname(gatewayInternal), { recursive: true, mode: 0o700 }).catch(() => {});
+      await rm(gatewayInternal, { force: true }).catch(() => {});
+      gatewayProxy = spawn(
+        "/usr/bin/python3",
+        [gatewayProxyScript, gatewaySocket, gatewayInternal, "--no-inject-peer", "--reject-uid", String(selfUid), "--mode", "660"],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+      gatewayProxy.stderr.on("data", (chunk) => process.stderr.write(`[gateway-proxy] ${chunk}`));
+      for (let i = 0; i < 50; i++) {
+        const ok = await new Promise((resolve) => {
+          const probe = net.createConnection(gatewaySocket);
+          probe.once("connect", () => {
+            probe.destroy();
+            resolve(true);
+          });
+          probe.once("error", () => resolve(false));
+        });
+        if (ok) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      gatewaySocket = gatewayInternal;
     }
 
     if (gatewaySocket || gatewayPort) {
@@ -196,6 +248,11 @@ async function main() {
     }
     try {
       if (proxy) proxy.kill("SIGTERM");
+    } catch {
+      // best effort
+    }
+    try {
+      if (gatewayProxy) gatewayProxy.kill("SIGTERM");
     } catch {
       // best effort
     }
@@ -229,6 +286,11 @@ async function main() {
     }
     try {
       if (proxy) proxy.kill("SIGTERM");
+    } catch {
+      // best effort
+    }
+    try {
+      if (gatewayProxy) gatewayProxy.kill("SIGTERM");
     } catch {
       // best effort
     }

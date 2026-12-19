@@ -221,3 +221,137 @@ test("blocked subresources do not abort the caller's round", async (t) => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /ROUND_SURVIVED=Leak Page/);
 });
+
+test("P1: events still reach callers after a second caller appears", async (t) => {
+  const server = await startServer();
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(async () => {
+    await stopBridge(home);
+    await server.close();
+  });
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const token = (await api(gatewayPort, "POST", "/api/tokens", { name: "event-agent" })).data.token;
+
+  // A remote caller connects first so the bridge has seen two callers.
+  const remote = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", token],
+    { env, input: 'await createTaskSpace("event-remote"); console.log("REMOTE_OK")' },
+  );
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+
+  const local = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env,
+    input: `
+    const task = await createTaskSpace("event-local");
+    const page = task.page("p1");
+    await page.goto("data:text/html,<button id=go onclick=\\"window.open('about:blank','_blank')\\">go</button>");
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup", { timeout: 8000 }),
+      page.click("#go"),
+    ]);
+    console.log("POPUP=" + Boolean(popup));
+    console.log("EVENTS=" + (await drainEvents()).length >= 0);
+    `,
+  });
+  assert.equal(local.status, 0, local.stdout + local.stderr);
+  assert.match(local.stdout, /POPUP=true/, local.stdout);
+});
+
+test("P1: a JS dialog can be handled after another caller connected", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(() => stopBridge(home));
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const token = (await api(gatewayPort, "POST", "/api/tokens", { name: "dialog-agent" })).data.token;
+  const remote = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", token],
+    { env, input: 'await createTaskSpace("dialog-remote"); console.log("REMOTE_OK")' },
+  );
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+
+  const local = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env,
+    input: `
+    const task = await createTaskSpace("dialog-local");
+    const page = task.page("p1");
+    await page.goto("data:text/html,<button id=al onclick=\\"document.title='confirmed';confirm('sure?')\\">al</button>");
+    const started = Date.now();
+    await page.click("#al");
+    const elapsed = Date.now() - started;
+    await page.acceptDialog();
+    console.log("ELAPSED_UNDER_5S=" + (elapsed < 5000));
+    console.log("TITLE=" + (await page.evaluate(() => document.title)));
+    `,
+  });
+  assert.equal(local.status, 0, local.stdout + local.stderr);
+  assert.match(local.stdout, /ELAPSED_UNDER_5S=true/, local.stdout);
+  assert.match(local.stdout, /TITLE=confirmed/, local.stdout);
+});
+
+test("K3: a remote script cannot read app private data or the Chrome profile", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(() => stopBridge(home));
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const token = (await api(gatewayPort, "POST", "/api/tokens", { name: "sandbox-agent" })).data.token;
+
+  const r = await runCli(
+    ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", token],
+    {
+      env,
+      input: `
+      const fs = await import("node:fs");
+      const out = {};
+      for (const p of [
+        ${JSON.stringify(path.join(home, "state.json"))},
+        ${JSON.stringify(path.join(home, "audit.log"))},
+        ${JSON.stringify(path.join(home, "chrome-profile"))},
+        "/etc/passwd",
+      ]) {
+        try { fs.readFileSync(p); out[p] = "readable"; } catch (e) { out[p] = "blocked:" + e.code; }
+      }
+      try { (await import("node:child_process")).execSync("id"); out.exec = "allowed"; }
+      catch (e) { out.exec = "blocked:" + e.code; }
+      console.log("SANDBOX=" + JSON.stringify(out));
+      `,
+    },
+  );
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const line = r.stdout.split("\n").find((l) => l.startsWith("SANDBOX="));
+  assert.ok(line, r.stdout);
+  const out = JSON.parse(line.slice(8));
+  for (const [key, value] of Object.entries(out)) {
+    assert.match(value, /^blocked:/, `${key} should be blocked: ${value}`);
+  }
+});

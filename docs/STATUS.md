@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 07:55（+08:00）
+更新时间：2026-12-19 08:35（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.22**，包 `dist/fn-agent-browser-1.0.22.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.23**，包 `dist/fn-agent-browser-1.0.23.fpk`（158MB），已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.22.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.23.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -54,6 +54,14 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - M5：Target.attachToTarget 要求 flatten:true
 - 副作用修复：被策略拦截的子资源不再中止当前轮次（仅 Document 请求发 cdpSendError）
 - 测试 85/85；安装版实测：双调用方并发 30/30 各自正确、POLICY 全拒、冒充 uid 返回 missing peer credentials、子资源拦截后轮次继续
+
+## 1.0.23 已完成（对应 20261219-0812 报告）
+
+- P1 高危回归（事件全丢）：`cdp.setEventOwnerResolver(bindings.resolveEventOwner)` 已在 main.mjs 接线；无归属的浏览器级事件广播给各调用方；安装版实测双调用方下 popup/dialog/drainEvents 恢复
+- K1 网关 socket：app.sock 经 SO_PEERCRED 代理（`--reject-uid <应用uid>`），远程脚本伪造 X-Trim-Isadmin 连接被拒；nginx/root 仍可访问（实测 5666 网关 200）
+- K2 公共 socket：代理同样拒绝应用自身 uid，远程脚本不能冒充本机调用方；本机授权用户（984）正常
+- K3/S2/S3：远程调用方宿主在 Node 权限模型下运行（`--permission`，只读应用代码 + 自己的状态/输出目录，禁止子进程），实测读 state.json/audit.log/chrome-profile/`/etc/passwd`/execSync 均 ERR_ACCESS_DENIED；远程截图写入独立目录
+- 测试 89/89
 
 ## 已知未完成（按报告优先级）
 

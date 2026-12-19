@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 
-export function createHostLink({ hostScript, onMessage, onExit, env }) {
+export function createHostLink({ hostScript, onMessage, onExit, env, nodeArgs = [] }) {
   let proc = null;
 
   function ensure() {
     if (proc && proc.exitCode === null && !proc.killed) return proc;
-    const child = spawn(process.execPath, [hostScript], {
+    const child = spawn(process.execPath, [...nodeArgs, hostScript], {
       stdio: ["pipe", "pipe", "pipe"],
       env: env ? { ...process.env, ...env } : process.env,
     });
