@@ -83,7 +83,13 @@ JS
   edit them.
 - `fn-agent-browser nodejs --repl` (and `remote-client.mjs --repl`) runs one
   script per input line on a single connection; `--repl --json` prints one JSON
-  document per line. `.exit` or EOF ends the session.
+  document per line with the same fields as `nodejs --json` (`ok, code,
+  durationMs, mode, stdout, stderr, error?, errorCode?`; warn/error and error
+  stacks land in `stderr`). `.exit` or EOF ends the session.
+- `-e` and a script-file argument are mutually exclusive (combining them is a
+  `CLI_USAGE` error). `--json` applies to the `nodejs` command only
+  (`fn-agent-browser --json nodejs …` works as a shorthand); `token` / `skill`
+  reject `--json` with a clear message.
 - `await page.goto(url)` resolves to `{ url, title, status }` (the landing URL,
   document title and HTTP status) plus any `popups`/`dialog` receipt fields.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`

@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 10:25（+08:00）
+更新时间：2026-12-19 10:50（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.26**，包 `dist/fn-agent-browser-1.0.26.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.27**，包 `dist/fn-agent-browser-1.0.27.fpk`（158MB），已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.26.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.27.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -90,6 +90,16 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - R2 `console.warn` / `console.error` 走 stderr：SDK 补丁 013（`output-sink` 缓冲项带流标记、`runMain` 的 stderr writer 独立路由 warn/error；流式/缓冲两种模式一致）；`--json` 文档 `stdout` 只含 `console.log`，`stderr` 含 `[warn]`/`[error]` 行
 - R3 远程调用方显式 `path` 生效：SDK 补丁 014——`page.pdf({path})` 与 `page.screenshot({path})` 传了 `path` 就写文件并返回路径（远程写自己输出目录；沙箱外路径报 `ERR_ACCESS_DENIED` 而非静默忽略）；只省略 `path` 时远程才默认 base64
 - SDK 补丁 013（console-stderr）、014（explicit-path-overrides-base64）；测试 98/98（新增 R1、R3 测试，G6 测试改为断言 warn/error 进 stderr）
+
+## 1.0.27 已完成并安装（1037 报告 T1–T2 + 主题/横屏 UI）
+
+- **深色/浅色自动跟随**：`web/index.html` 全部颜色改为 CSS 变量令牌，`@media (prefers-color-scheme: light)` 提供浅色主题（浅灰底/白面板/深色文字，琥珀与珊瑚红加深保证对比度，按钮文字在浅色下改白），`theme-color` 提供 dark/light 两个 meta 随系统切换；`color-scheme: dark light` 让原生控件跟随
+- **横屏适配**：横屏（orientation: landscape）顶部栏缩成单行（空间名 · 状态徽标 · 接管/交还），底栏按钮横向紧凑（图标+文字一行），空状态引导改双栏；`#empty` 用 `margin:auto` 居中修复长引导被裁剪（截图中 01 步被切的问题）
+- **横屏自动隐藏上下栏**：进入横屏（或全屏）自动隐藏 `#topChrome` 与 footer，画面占满整屏；轻点画面恢复工具栏并固定，闲置 4.5 秒或再点画面自动隐藏；恢复工具栏的那次点击不会转发给远程页面；隐藏时底部有「轻点画面显示工具栏」提示（3 秒淡出）；竖屏行为不变；全屏（fs-pseudo）下轻点画面切换工具栏
+- T1 `--repl --json` 每行文档补齐字段：`{ok, code, durationMs, mode, stdout, stderr, error?, errorCode?}`；`console.warn/error` 与错误堆栈进入 `stderr` 字段（不再混入 stdout），非 `--json` REPL 仍直写 process.stdout/stderr
+- T2 `-e` 与脚本文件同时给出改为报错 `cannot combine -e with a script file`（CLI_USAGE，rc=2，`--json` 时输出 JSON 文档），不再静默忽略脚本文件
+- `--json` 只用于 `nodejs`：`--json token list` / `--json --version` / `--json skill` 现在给出明确提示（CLI_USAGE），不再只报 `Unknown command`
+- 测试 101/101（新增 T1、T2、--json 命令提示测试）
 
 ## 已知未完成（按报告优先级）
 

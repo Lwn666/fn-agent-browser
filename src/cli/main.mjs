@@ -180,6 +180,9 @@ async function runNodejs(args) {
     else if (scriptFile === null) scriptFile = args[i];
     else return fail(`unexpected argument: ${args[i]}`, 2, "CLI_USAGE", USAGE);
   }
+  if (evalCode !== null && scriptFile !== null) {
+    return fail("cannot combine -e with a script file; pass one or the other", 2, "CLI_USAGE");
+  }
   const parsed = parseSdkPathArgs(rest);
   if (parsed.error) return fail("--sdk-path needs a bundle path", 2, "CLI_USAGE", USAGE);
   let script = "";
@@ -217,7 +220,7 @@ async function runNodejs(args) {
       return fail(error.message, 1, "CLI_CONNECT_FAILED");
     }
   }
-  if (repl) return await runRepl(socket, sdkPath, json);
+  if (repl) return await runRepl(socket, sdkPath, json, remote ? "remote" : "local");
   const collected = { stdout: "", stderr: "" };
   return await new Promise((resolve) => {
     let invalid = false;
@@ -276,36 +279,49 @@ async function runNodejs(args) {
  * sent as its own round; output is written before the next line is read. A line
  * starting with "exit" or EOF ends the session.
  */
-async function runRepl(socket, sdkPath, json) {
+async function runRepl(socket, sdkPath, json, mode) {
   const readline = await import("node:readline");
   let round = null;
   let closed = false;
-  const settle = (code) => {
+  const settle = (code, failure) => {
     const r = round;
     round = null;
-    if (r) r.resolve({ code, out: r.out, startedAt: r.startedAt });
+    if (r) r.resolve({ code, out: r.out, err: r.err, failure: failure || null, startedAt: r.startedAt });
   };
   createJsonLineReader(
     socket,
     (msg) => {
       if (msg.type === "out") {
-        if (round) round.out += msg.chunk;
+        if (round) {
+          if (msg.stream === "stderr") round.err += msg.chunk;
+          else round.out += msg.chunk;
+        }
         if (!json) (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
       } else if (msg.type === "done") {
-        settle(msg.code);
+        settle(msg.code, msg.failure);
       } else if (msg.type === "fatal") {
-        process.stderr.write(`${msg.message}\n`);
+        if (json) {
+          if (round) round.err += `${msg.message}\n`;
+        } else {
+          process.stderr.write(`${msg.message}\n`);
+        }
         closed = true;
-        settle(1);
+        settle(1, { message: msg.message, errorCode: "EGO_OPERATION_FAILED" });
       }
     },
     (info) => {
-      if (info && info.overflow && !json) process.stderr.write(`protocol error: ${info.message}\n`);
+      if (info && info.overflow) {
+        if (json) {
+          if (round) round.err += `protocol error: ${info.message}\n`;
+        } else {
+          process.stderr.write(`protocol error: ${info.message}\n`);
+        }
+      }
     },
   );
   socket.on("close", () => {
     closed = true;
-    settle(1);
+    settle(1, { message: "connection closed", errorCode: null });
   });
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
   for await (const rawLine of rl) {
@@ -314,13 +330,20 @@ async function runRepl(socket, sdkPath, json) {
     if (!line) continue;
     if (line === ".exit" || line === "exit") break;
     const result = await new Promise((resolve) => {
-      round = { resolve, out: "", startedAt: Date.now() };
+      round = { resolve, out: "", err: "", startedAt: Date.now() };
       writeJsonLine(socket, { type: "run", sdkPath, script: line });
     });
     if (json) {
-      process.stdout.write(
-        `${JSON.stringify({ ok: result.code === 0, code: result.code, durationMs: Date.now() - result.startedAt, stdout: result.out })}\n`,
-      );
+      const doc = {
+        ok: result.code === 0,
+        code: result.code,
+        durationMs: Date.now() - result.startedAt,
+        mode,
+        stdout: result.out,
+        stderr: result.err,
+        ...(result.failure ? { error: result.failure.message, errorCode: result.failure.errorCode } : {}),
+      };
+      process.stdout.write(`${JSON.stringify(doc)}\n`);
     }
   }
   socket.end();
@@ -471,6 +494,9 @@ export async function main(argv) {
   // document when --json was requested, so stdout is never empty for callers.
   if (argv[0] === "--json") {
     if (argv[1] === "nodejs") return runNodejs(["--json", ...argv.slice(2)]);
+    if (argv[1] && ["token", "skill", "--version", "-v", "help", "--help", "-h"].includes(argv[1])) {
+      return jsonCliError(`--json only applies to the nodejs command; run "fn-agent-browser ${argv.slice(1).join(" ")}" without --json`, 2);
+    }
     return jsonCliError(argv[1] === undefined ? "Unknown command: --json" : `Unknown command: ${argv[1]}`, 2);
   }
   const [cmd, ...rest] = argv;
@@ -481,6 +507,11 @@ export async function main(argv) {
   if (!cmd || cmd === "help" || cmd === "-h" || cmd === "--help") {
     process.stdout.write(USAGE);
     return 0;
+  }
+  if (cmd === "skill" || cmd === "token") {
+    if (rest.includes("--json")) {
+      return jsonCliError(`--json only applies to the nodejs command; run "fn-agent-browser ${cmd} ..." without --json`, 2);
+    }
   }
   if (cmd === "skill") return runSkill(rest);
   if (cmd === "token") return runToken(rest);

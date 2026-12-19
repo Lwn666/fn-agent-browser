@@ -3,25 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#121920">
+<meta name="theme-color" content="#121920" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <title>Agent 浏览器</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { color-scheme: dark light; }
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
   body {
-    background: #0b1015; color: #e9eff5;
+    background: var(--ink); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     --ink: #0b1015; --panel: #121920; --raise: #18222b; --line: #222e38; --line-2: #32414e;
     --text: #e9eff5; --muted: #8c9cab; --faint: #5b6a78;
     --agent: #f2b544; --you: #ef6350;
     --tally: #2c3945;
+    --on-agent: #1b1406; --on-you: #1b0d0b;
+    --stage: #05080b; --frame-bg: #0d1116; --hint-bg: rgba(8, 12, 16, .72);
+    --glass: rgba(18, 25, 32, .9); --glass-2: rgba(18, 25, 32, .92);
+    --mask: rgba(3, 6, 9, .62); --pre-text: #bfccd8; --focus: #4a5e70;
+    --warn-text: #e8c37a; --you-strong: #ffc2b9; --you-text: #ffd5ce;
+    --you-wash: rgba(239, 99, 80, .12); --you-wash-2: rgba(239, 99, 80, .14);
+    --you-wash-3: rgba(239, 99, 80, .18); --you-edge: rgba(239, 99, 80, .28);
+    --you-edge-2: rgba(239, 99, 80, .32);
+    --agent-wash: rgba(242, 181, 68, .07); --agent-edge: rgba(242, 181, 68, .55);
+    --toast-bg: rgba(24, 34, 43, .97);
     --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", monospace;
+  }
+  /* Light theme follows the system / fnOS app appearance. Every surface colour
+     above is a token so the two themes cannot drift apart. */
+  @media (prefers-color-scheme: light) {
+    body {
+      --ink: #eef1f4; --panel: #ffffff; --raise: #f2f5f8; --line: #e1e6ec; --line-2: #c8d1db;
+      --text: #18222c; --muted: #586878; --faint: #8b98a6;
+      --agent: #a8690c; --you: #c8402f;
+      --tally: #cfd7df;
+      --on-agent: #ffffff; --on-you: #ffffff;
+      --stage: #e3e8ed; --frame-bg: #ffffff; --hint-bg: rgba(255, 255, 255, .88);
+      --glass: rgba(255, 255, 255, .92); --glass-2: rgba(255, 255, 255, .94);
+      --mask: rgba(20, 28, 36, .38); --pre-text: #33414f; --focus: #8a99a8;
+      --warn-text: #8a5a05; --you-strong: #b5382a; --you-text: #9e2d21;
+      --you-wash: rgba(200, 64, 47, .09); --you-wash-2: rgba(200, 64, 47, .12);
+      --you-wash-3: rgba(200, 64, 47, .16); --you-edge: rgba(200, 64, 47, .26);
+      --you-edge-2: rgba(200, 64, 47, .32);
+      --agent-wash: rgba(168, 105, 12, .08); --agent-edge: rgba(168, 105, 12, .45);
+      --toast-bg: rgba(255, 255, 255, .98);
+    }
   }
   body[data-control="agent"] { --tally: var(--agent); }
   body[data-control="user"] { --tally: var(--you); }
 
   #app { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--ink); }
+  #topChrome { flex: none; display: flex; flex-direction: column; }
 
   /* ---- header: space picker + tally ---- */
   header { flex: none; position: relative; background: var(--panel); border-bottom: 1px solid var(--line); padding: 0 14px; padding-top: env(safe-area-inset-top, 0px); }
@@ -49,10 +82,10 @@
   @media (prefers-reduced-motion: reduce) { .badge.agent::before { animation: none; } }
 
   /* ---- takeover banner ---- */
-  #takeoverBar { flex: none; display: none; align-items: center; gap: 10px; padding: 8px 14px; background: rgba(239, 99, 80, .12); border-bottom: 1px solid rgba(239, 99, 80, .28); color: #ffd5ce; font-size: 13px; }
+  #takeoverBar { flex: none; display: none; align-items: center; gap: 10px; padding: 8px 14px; background: var(--you-wash); border-bottom: 1px solid var(--you-edge); color: var(--you-text); font-size: 13px; }
   #takeoverBar.on { display: flex; }
   #takeoverBar .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #takeoverBar button { flex: none; padding: 5px 12px; font-size: 12px; border-radius: 8px; background: var(--agent); border-color: var(--agent); color: #1b1406; font-weight: 600; }
+  #takeoverBar button { flex: none; padding: 5px 12px; font-size: 12px; border-radius: 8px; background: var(--agent); border-color: var(--agent); color: var(--on-agent); font-weight: 600; }
 
   /* ---- space chips ---- */
   #agentsBar { flex: none; display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; background: var(--ink); border-bottom: 1px solid var(--line); scrollbar-width: none; }
@@ -79,23 +112,25 @@
   .tab.active { background: var(--raise); border-color: var(--line); color: var(--text); }
 
   /* ---- stage ---- */
-  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #05080b; touch-action: none; user-select: none; -webkit-user-select: none; }
-  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; background: #0d1116; }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--stage); touch-action: none; user-select: none; -webkit-user-select: none; }
+  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; background: var(--frame-bg); }
   .vf { position: absolute; inset: 9px; pointer-events: none; z-index: 4; }
   .vf i { position: absolute; width: 13px; height: 13px; border: 0 solid var(--tally); opacity: .6; }
   .vf i:nth-child(1) { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
   .vf i:nth-child(2) { right: 0; top: 0; border-right-width: 2px; border-top-width: 2px; }
   .vf i:nth-child(3) { left: 0; bottom: 0; border-left-width: 2px; border-bottom-width: 2px; }
   .vf i:nth-child(4) { right: 0; bottom: 0; border-right-width: 2px; border-bottom-width: 2px; }
-  #hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 5; font-size: 11.5px; letter-spacing: .04em; padding: 4px 11px; border-radius: 999px; background: rgba(8, 12, 16, .72); border: 1px solid var(--line); color: var(--muted); pointer-events: none; white-space: nowrap; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  #hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 5; font-size: 11.5px; letter-spacing: .04em; padding: 4px 11px; border-radius: 999px; background: var(--hint-bg); border: 1px solid var(--line); color: var(--muted); pointer-events: none; white-space: nowrap; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
   #cursor { position: absolute; width: 17px; height: 17px; margin: 0; pointer-events: none; display: none; z-index: 6; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .75)); }
   #cursor.on { display: block; }
-  #selectBox { position: absolute; border: 1.5px solid var(--you); background: rgba(239, 99, 80, .18); pointer-events: none; display: none; z-index: 7; border-radius: 2px; }
+  #selectBox { position: absolute; border: 1.5px solid var(--you); background: var(--you-wash-3); pointer-events: none; display: none; z-index: 7; border-radius: 2px; }
   #selectBox.on { display: block; }
 
   /* ---- empty state ---- */
-  #empty { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 22px; overflow: auto; }
-  .guide { width: 100%; max-width: 540px; text-align: left; }
+  /* `margin: auto` centres a short guide but keeps a tall one scrollable from
+     the top (plain centring clipped it in landscape). */
+  #empty { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 20px 22px; overflow: auto; -webkit-overflow-scrolling: touch; }
+  .guide { width: 100%; max-width: 540px; text-align: left; margin: auto 0; }
   .guide h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
   .guide > p { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.65; }
   .guide .step { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); align-items: flex-start; }
@@ -103,7 +138,7 @@
   .guide .num { flex: none; width: 22px; font: 500 11px/22px var(--mono); color: var(--agent); letter-spacing: .02em; }
   .guide .step b { display: block; font-size: 13.5px; font-weight: 600; color: var(--text); }
   .guide .sub { margin-top: 3px; font-size: 12px; color: var(--faint); line-height: 1.55; }
-  .guide pre { margin: 8px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: #bfccd8; font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 190px; overflow: auto; }
+  .guide pre { margin: 8px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--pre-text); font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 190px; overflow: auto; }
   .guide .btns { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
   .guide .btns button { padding: 9px 14px; }
 
@@ -117,7 +152,7 @@
     font: inherit; font-size: 10.5px; letter-spacing: .02em; white-space: nowrap;
     transition: background .08s, color .08s, transform .08s;
   }
-  #keys button.active { color: #ffc2b9; background: rgba(239, 99, 80, .14); box-shadow: inset 0 0 0 1px rgba(239, 99, 80, .32); }
+  #keys button.active { color: var(--you-strong); background: var(--you-wash-2); box-shadow: inset 0 0 0 1px var(--you-edge-2); }
   #keys button:active { background: var(--raise); color: var(--text); }
   #keys button.pressed { background: var(--raise); color: var(--text); transform: scale(.93); }
   #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; border: 0; padding: 0; font-size: 16px; }
@@ -134,17 +169,27 @@
     transition: background .12s, transform .08s, filter .12s;
   }
   button:disabled { opacity: .4; cursor: default; }
-  button.primary { background: var(--you); border-color: var(--you); color: #1b0d0b; font-weight: 600; }
-  button.user { background: var(--agent); border-color: var(--agent); color: #1b1406; font-weight: 600; }
+  button.primary { background: var(--you); border-color: var(--you); color: var(--on-you); font-weight: 600; }
+  button.user { background: var(--agent); border-color: var(--agent); color: var(--on-agent); font-weight: 600; }
   button.ghost { background: transparent; border-color: var(--line-2); color: var(--muted); }
   button.ghost:active { background: var(--raise); color: var(--text); }
   #controlBtn.pressed { transform: scale(.95); filter: brightness(1.15); }
 
   /* ---- fullscreen ---- */
-  #fsExit { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; z-index: 14; display: none; background: rgba(18, 25, 32, .9); border: 1px solid var(--line-2); border-radius: 999px; color: var(--text); padding: 7px 13px; font-size: 13px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  #fsExit { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); right: 10px; z-index: 14; display: none; background: var(--glass); border: 1px solid var(--line-2); border-radius: 999px; color: var(--text); padding: 7px 13px; font-size: 13px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
   body.fs-pseudo #fsExit { display: block; }
-  body.fs-pseudo header, body.fs-pseudo #agentsBar, body.fs-pseudo #takeoverBar, body.fs-pseudo #tabs { display: none; }
-  body.fs-pseudo footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: rgba(18, 25, 32, .92); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  body.chrome-hidden #fsExit { display: none; }
+  body.fs-pseudo footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: var(--glass-2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  /* Immersive viewing: tapping the picture hides the bars; tapping again restores
+     them. The handle is the only chrome left while they are hidden. */
+  #chromeToggle { position: fixed; z-index: 15; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); display: none; pointer-events: none; }
+  body.chrome-hidden #chromeToggle { display: flex; }
+  body.chrome-hidden #chromeToggle { animation: revealFade 2.4s ease-out forwards; }
+  @keyframes revealFade { 0% { opacity: .85; } 70% { opacity: .55; } 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { body.chrome-hidden #chromeToggle { animation: none; opacity: .55; } }
+  #chromeToggle span { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line-2); color: var(--muted); font-size: 12px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  #chromeToggle svg { width: 15px; height: 15px; }
+  body.chrome-hidden #topChrome, body.chrome-hidden footer { display: none; }
 
   /* ---- copy panel ---- */
   #copyPanel { position: fixed; left: 50%; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 10px; display: none; z-index: 25; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
@@ -159,16 +204,16 @@
   #morePanel .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; max-width: 600px; margin: 0 auto; }
   #morePanel .grid button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 62px; padding: 6px 2px; border: 1px solid transparent; border-radius: 11px; background: transparent; color: var(--muted); font-size: 11.5px; }
   #morePanel .grid button:active, #morePanel .grid button.pressed { background: var(--raise); color: var(--text); }
-  #morePanel .grid button.active { color: #ffc2b9; border-color: rgba(239, 99, 80, .32); background: rgba(239, 99, 80, .1); }
+  #morePanel .grid button.active { color: var(--you-strong); border-color: var(--you-edge-2); background: var(--you-wash); }
   #morePanel .grid .ico { width: 20px; height: 20px; }
   .kbd { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 5px; font: 500 11px/1 var(--mono); color: var(--muted); letter-spacing: .01em; }
   #morePanel .close-row { margin-top: 8px; text-align: center; max-width: 600px; margin-left: auto; margin-right: auto; }
   #morePanel .close-row button { width: 100%; padding: 9px; color: var(--muted); background: transparent; }
-  #sheetMask { position: fixed; inset: 0; background: rgba(3, 6, 9, .6); z-index: 27; display: none; }
+  #sheetMask { position: fixed; inset: 0; background: var(--mask); z-index: 27; display: none; }
   #sheetMask.open { display: block; }
 
   /* ---- sheets ---- */
-  #sheet, #helpSheet { position: fixed; inset: 0; background: rgba(3, 6, 9, .62); display: none; z-index: 30; align-items: flex-end; justify-content: center; }
+  #sheet, #helpSheet { position: fixed; inset: 0; background: var(--mask); display: none; z-index: 30; align-items: flex-end; justify-content: center; }
   #sheet.open, #helpSheet.open { display: flex; }
   #sheetBox, #helpBox { position: relative; width: min(540px, 100%); max-height: 88vh; max-height: 88dvh; background: var(--panel); border: 1px solid var(--line-2); border-bottom: 0; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 -10px 40px rgba(0, 0, 0, .5); }
   .sheet-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--raise); border: 1px solid var(--line); color: var(--muted); font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; }
@@ -180,17 +225,17 @@
   #helpBody { padding-top: 14px; }
   #sheetBody h2, #helpBody h2 { margin: 10px 0 6px; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
   #sheetBody p, #helpBody p { font-size: 12.5px; color: var(--muted); line-height: 1.65; margin: 4px 0 10px; }
-  #sheetBody pre, #helpBody pre { background: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12px/1.6 var(--mono); color: #bfccd8; white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; margin: 8px 0; }
+  #sheetBody pre, #helpBody pre { background: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 12px/1.6 var(--mono); color: var(--pre-text); white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; margin: 8px 0; }
   #sheetBody code, #helpBody code { font-family: var(--mono); font-size: .92em; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
   .field { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--ink); color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
-  .field:focus { border-color: #4a5e70; }
+  .field:focus { border-color: var(--focus); }
   .field::placeholder { color: var(--faint); }
   .field.grow { flex: 1; min-width: 0; width: auto; }
   .field-label { margin: 12px 0 6px; font-size: 12px; color: var(--muted); }
   .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
   .btn-row button { white-space: nowrap; }
   .ghost.sm { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
-  #sheetBody p.warn, #helpBody p.warn { margin: 8px 0 10px; padding: 8px 11px; font-size: 12px; line-height: 1.6; color: #e8c37a; background: rgba(242, 181, 68, .07); border-left: 2px solid rgba(242, 181, 68, .55); border-radius: 0 8px 8px 0; }
+  #sheetBody p.warn, #helpBody p.warn { margin: 8px 0 10px; padding: 8px 11px; font-size: 12px; line-height: 1.6; color: var(--warn-text); background: var(--agent-wash); border-left: 2px solid var(--agent-edge); border-radius: 0 8px 8px 0; }
   .user-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; font-size: 13.5px; border-bottom: 1px solid var(--line); }
   .user-row:last-of-type { border-bottom: 0; }
   .user-row input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--agent); flex: none; }
@@ -198,7 +243,53 @@
   .about-kv { font-size: 13px; line-height: 1.95; color: var(--text); margin: 6px 0 10px; }
   .about-kv > div { display: flex; gap: 8px; }
   .about-kv span { color: var(--faint); flex: none; min-width: 76px; font-size: 12.5px; }
-  #toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: rgba(24, 34, 43, .97); border: 1px solid var(--line-2); color: var(--text); padding: 9px 15px; border-radius: 11px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+  /* ---- landscape: compact bars, hide them unless the user taps ---- */
+  @media (orientation: landscape) {
+    /* One compact row: title · state badge · 接管. `display: contents` lifts the
+       picker and button out of .head so the badge can sit between them. */
+    header { display: flex; align-items: center; gap: 10px; height: calc(42px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px)); }
+    .head { display: contents; }
+    .picker { order: 1; }
+    .status { order: 2; height: auto; padding: 0; flex: none; }
+    #controlBtn { order: 3; }
+    body.fnapp .head { padding-right: 0; }
+    body.fnapp header { padding-right: 92px; }
+    header::before { height: 2px; }
+    .brand, .picker select { font-size: 15px; }
+    #controlBtn { min-width: 64px; height: 30px; padding: 0 12px; font-size: 13px; border-radius: 8px; }
+    .badge { font-size: 11.5px; gap: 6px; }
+    #agentsBar { padding: 5px 12px; gap: 5px; }
+    .agent-chip { padding: 4px 11px 4px 10px; font-size: 12px; max-width: 190px; }
+    .agent-chip .chipwho { font-size: 10px; }
+    #takeoverBar { padding: 5px 12px; font-size: 12px; }
+    #tabs { padding: 4px 12px; }
+    footer { padding: 3px 6px calc(3px + env(safe-area-inset-bottom, 0px)); }
+    #keys button { height: 40px; flex-direction: row; gap: 7px; font-size: 12px; }
+    #keys { max-width: none; }
+    .vf { inset: 6px; }
+    .vf i { width: 10px; height: 10px; }
+    #hint { top: 8px; font-size: 11px; }
+    #toast { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+    #copyPanel { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+    #morePanel .grid button { height: 52px; }
+    #sheetBox, #helpBox { width: min(720px, 100%); max-height: 94vh; max-height: 94dvh; }
+  }
+  /* Landscape with a short viewport: the guide becomes two columns so the
+     command block and the steps fit without scrolling. */
+  @media (orientation: landscape) and (max-height: 560px) {
+    #empty { padding: 12px 22px; }
+    .guide { max-width: 900px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); column-gap: 24px; align-items: start; margin: auto 0; }
+    .guide h3 { grid-column: 1 / -1; margin-bottom: 2px; font-size: 15px; }
+    .guide > p { grid-column: 1 / -1; margin-bottom: 4px; font-size: 12px; }
+    .guide .step { padding: 8px 0; }
+    .guide .step b { font-size: 13px; }
+    .guide pre { max-height: 132px; font-size: 11px; }
+    .guide .btns { grid-column: 1 / -1; margin-top: 10px; }
+    .guide .btns button { padding: 7px 12px; }
+    .vf { inset: 4px; }
+  }
+
+  #toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--toast-bg); border: 1px solid var(--line-2); color: var(--text); padding: 9px 15px; border-radius: 11px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
 </style>
 </head>
 <body>
@@ -217,9 +308,11 @@
   <symbol id="i-fs" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 4.1 2.1c-.7.5-1.6 1-1.6 2.2"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
 </svg>
 <div id="app">
+  <div id="topChrome">
   <header>
     <div class="head">
       <div class="picker">
@@ -236,6 +329,7 @@
   <div id="agentsBar"></div>
   <div id="takeoverBar"><span class="txt">你已接管：Agent 的调用已暂停</span><button id="barBackBtn">交还</button></div>
   <div id="tabs"></div>
+  </div>
   <main id="stage">
     <img id="frame" alt="">
     <div class="vf" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -269,6 +363,7 @@
     <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
   </footer>
 </div>
+<div id="chromeToggle" aria-hidden="true"><span><svg class="ico"><use href="#i-eye"/></svg>轻点画面显示工具栏</span></div>
 <button id="fsExit">退出全屏</button>
 <div id="copyPanel">
   <div id="copyText"></div>
@@ -337,6 +432,116 @@
   var imeFocused = false;
   var toastTimer = 0;
 
+  // ---- immersive chrome: landscape auto-hides the bars, a tap restores them ----
+  // In landscape the bars are fixed overlays, so hiding them gives the picture
+  // the whole screen without resizing the stage. They come back on a tap of the
+  // picture and slide away again after a few idle seconds. Portrait is unchanged.
+  var chromeHidden = false;
+  var chromePinned = false;
+  var chromeHintTimer = 0;
+  var chromeIdleTimer = 0;
+  var CHROME_IDLE_MS = 4500;
+  function isLandscape() {
+    return window.innerWidth > window.innerHeight;
+  }
+  function inFullscreenLike() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains("fs-pseudo"));
+  }
+  function chromeBarVisible() {
+    return !document.body.classList.contains("chrome-hidden");
+  }
+  function chromeBlocked() {
+    // Never yank the bars away while the user is typing or has a panel open.
+    return $("morePanel").classList.contains("open") || $("sheet").classList.contains("open") ||
+      $("helpSheet").classList.contains("open") || $("copyPanel").classList.contains("open") ||
+      document.activeElement === ime;
+  }
+  function setChromeHidden(hidden) {
+    chromeHidden = !!hidden;
+    document.body.classList.toggle("chrome-hidden", chromeHidden);
+    clearTimeout(chromeIdleTimer);
+    chromeIdleTimer = 0;
+    // The hint pill fades on its own; reset the animation so the next hide replays it.
+    var hint = $("chromeToggle");
+    if (hint) {
+      hint.style.animation = "none";
+      void hint.offsetWidth;
+      hint.style.animation = "";
+    }
+    clearTimeout(chromeHintTimer);
+    if (chromeHidden) {
+      chromeHintTimer = setTimeout(function () {
+        if (chromeHidden && hint) hint.style.visibility = "hidden";
+      }, 3200);
+    } else if (hint) {
+      hint.style.visibility = "";
+      scheduleChromeIdleHide();
+    }
+    // The bars are in flow, so the stage just changed size: re-fit the picture.
+    layoutFrame();
+  }
+  function scheduleChromeIdleHide() {
+    clearTimeout(chromeIdleTimer);
+    chromeIdleTimer = 0;
+    if (!isLandscape() || !chromePinned || chromeHidden) return;
+    chromeIdleTimer = setTimeout(function () {
+      if (!isLandscape() || !chromePinned || chromeHidden) return;
+      if (chromeBlocked()) { scheduleChromeIdleHide(); return; }
+      setChromePinned(false);
+    }, CHROME_IDLE_MS);
+  }
+  function setChromePinned(pinned) {
+    chromePinned = !!pinned;
+    document.body.classList.toggle("chrome-pinned", chromePinned);
+    setChromeHidden(!chromePinned);
+    if (chromePinned) scheduleChromeIdleHide();
+  }
+  function applyOrientationChrome() {
+    if (isLandscape()) {
+      // Entering landscape starts immersive; a manual pin survives relayouts.
+      if (!chromePinned) setChromeHidden(true);
+    } else if (inFullscreenLike()) {
+      // Fullscreen in portrait toggles chrome by tap; leave the current state.
+    } else {
+      chromePinned = false;
+      document.body.classList.remove("chrome-pinned");
+      setChromeHidden(false);
+    }
+  }
+  // Hidden bars have no "更多" button, so a tap on the picture brings them back
+  // (and is consumed instead of clicking the remote page).
+  function toggleChromeFromStage() {
+    if (chromeHidden) {
+      setChromePinned(true);
+      return true;
+    }
+    // Fullscreen in portrait toggles both ways; landscape restores only (taps
+    // otherwise belong to the page).
+    if (inFullscreenLike() && !isLandscape()) {
+      setChromePinned(false);
+      return true;
+    }
+    return false;
+  }
+  // Taps on non-interactive areas (empty-state background, letterbox) restore
+  // the bars too; taps on guide buttons keep their own action.
+  stage.addEventListener("pointerdown", function (ev) {
+    if (!chromeHidden) return;
+    var t = ev.target;
+    if (t && t.closest && t.closest("button, a, input, select, textarea, label")) return;
+    if (toggleChromeFromStage()) {
+      ev.stopPropagation();
+      ev.preventDefault();
+    }
+  }, true);
+  function noteChromeInteraction() {
+    if (chromePinned && !chromeHidden) scheduleChromeIdleHide();
+  }
+  ["topChrome", "morePanel", "copyPanel", "sheet", "helpSheet"].forEach(function (id) {
+    var el = $(id);
+    if (el) el.addEventListener("pointerdown", noteChromeInteraction, true);
+  });
+
   function fmtTime(iso, withDate) {
     if (!iso) return "";
     var d = new Date(iso);
@@ -381,6 +586,7 @@
     layoutFrame();
   }
   function relayoutSoon() {
+    applyOrientationChrome();
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(updateViewportBox);
     setTimeout(updateViewportBox, 120);
     setTimeout(updateViewportBox, 350);
@@ -720,9 +926,10 @@
       var pt = stagePoint(ev);
       pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
       if (pointers.size === 1) {
-        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode };
+        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode, revealTap: chromeHidden };
         gesture = null;
         if (mouseMode && !cursorPos) centerCursor();
+        if (!chromeHidden) noteChromeInteraction();
       } else if (pointers.size === 2) {
         var arr = Array.from(pointers.values());
         var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
@@ -817,6 +1024,12 @@
       drag = null;
       if (d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
       if (!d.moved && Date.now() - d.at < 700) {
+        if (d.revealTap) {
+          // The tap was spent restoring the bars; do not also click the page.
+          if (chromeHidden) toggleChromeFromStage();
+          return;
+        }
+        if (toggleChromeFromStage()) return;
         if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
         else {
           var pt = remotePoint(d.startX, d.startY);
@@ -951,6 +1164,13 @@
   function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains("fs-pseudo")); }
   function exitFullscreen() {
     document.body.classList.remove("fs-pseudo");
+    if (!isLandscape()) {
+      chromePinned = false;
+      document.body.classList.remove("chrome-pinned");
+      setChromeHidden(false);
+    } else {
+      scheduleChromeIdleHide();
+    }
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
     else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
   }
@@ -960,8 +1180,8 @@
   function sendCompose(text) {
     return sendInput({ type: "compose", text: text });
   }
-  ime.addEventListener("focus", function () { imeFocused = true; $("kbdBtn").classList.add("active"); });
-  ime.addEventListener("blur", function () { imeFocused = false; $("kbdBtn").classList.remove("active"); $("composeBar").style.display = "none"; });
+  ime.addEventListener("focus", function () { imeFocused = true; $("kbdBtn").classList.add("active"); clearTimeout(chromeIdleTimer); });
+  ime.addEventListener("blur", function () { imeFocused = false; $("kbdBtn").classList.remove("active"); $("composeBar").style.display = "none"; scheduleChromeIdleHide(); });
   ime.addEventListener("compositionstart", function () { composing = true; });
   ime.addEventListener("compositionupdate", function () {
     $("composeBar").textContent = "组合中：" + ime.value;
@@ -1044,14 +1264,15 @@
     var req = root.requestFullscreen || root.webkitRequestFullscreen;
     var enterPseudo = function () {
       document.body.classList.add("fs-pseudo");
+      setChromePinned(false);
       updateViewportBox();
-      toast("已进入沉浸模式（页面全屏被系统阻止）");
+      toast("已进入沉浸模式，轻点画面显示工具栏");
     };
     if (!req) { enterPseudo(); return; }
     try {
       var p = req.call(root);
-      if (p && p.then) p.then(function () { updateViewportBox(); }, enterPseudo);
-      else setTimeout(function () { if (!isFullscreen()) enterPseudo(); }, 300);
+      if (p && p.then) p.then(function () { updateViewportBox(); setChromePinned(false); }, enterPseudo);
+      else setTimeout(function () { if (!isFullscreen()) enterPseudo(); else { setChromePinned(false); } }, 300);
     } catch (e) { enterPseudo(); }
   });
   Array.prototype.forEach.call(document.querySelectorAll("button[data-key]"), function (btn) {
@@ -1324,6 +1545,7 @@
   }
 
   // ---- boot ----
+  applyOrientationChrome();
   updateViewportBox();
   loadHelp();
   refreshState();
