@@ -16,6 +16,8 @@ fi
 DATA_DIR="${TRIM_PKGVAR:-$APP_DIR/var}"
 LOG_FILE="$DATA_DIR/bridge.log"
 PID_FILE="$DATA_DIR/app.pid"
+WATCHDOG_FILE="$DATA_DIR/watchdog.pid"
+WATCHDOG_ENABLED="$DATA_DIR/watchdog.enabled"
 NODE_BIN="${FNAB_NODE_BIN:-}"
 if [ -z "$NODE_BIN" ]; then
     for cand in /var/apps/nodejs_v22/target/bin/node /vol1/@appcenter/nodejs_v22/bin/node; do
@@ -82,6 +84,7 @@ start_process() {
     while [ $i -lt 200 ]; do
         if [ -S "$PUBLIC_SOCKET" ] && [ -S "$GATEWAY_SOCKET" ]; then
             log_msg "running (pid=$child)"
+            start_watchdog
             return 0
         fi
         if ! kill -0 "$child" 2>/dev/null; then
@@ -97,7 +100,42 @@ start_process() {
     return 1
 }
 
+start_watchdog() {
+    # Z10: the bridge should never stay down after an unexpected exit. A tiny
+    # background loop restarts it when the pid disappears (stop removes the
+    # enabled flag first so a deliberate stop is not undone).
+    : > "$WATCHDOG_ENABLED"
+    if [ -r "$WATCHDOG_FILE" ]; then
+        old=$(head -n 1 "$WATCHDOG_FILE" 2>/dev/null | tr -d '[:space:]')
+        [ -n "$old" ] && kill -0 "$old" 2>/dev/null && return 0
+    fi
+    nohup bash -c '
+        self="$1"; flag="$2"; pidfile="$3"; log="$4"
+        while [ -f "$flag" ]; do
+            sleep 15
+            [ -f "$flag" ] || break
+            pid=$(head -n 1 "$pidfile" 2>/dev/null | tr -d "[:space:]")
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                continue
+            fi
+            echo "$(date "+%Y-%m-%d %H:%M:%S") - watchdog: bridge not running, restarting" >> "$log"
+            "$self" start >> "$log" 2>&1 || true
+        done
+    ' _ "$SCRIPT_DIR/$(basename -- "$0")" "$WATCHDOG_ENABLED" "$PID_FILE" "$LOG_FILE" </dev/null >/dev/null 2>&1 &
+    echo $! > "$WATCHDOG_FILE"
+}
+
+stop_watchdog() {
+    rm -f "$WATCHDOG_ENABLED"
+    if [ -r "$WATCHDOG_FILE" ]; then
+        wd=$(head -n 1 "$WATCHDOG_FILE" 2>/dev/null | tr -d '[:space:]')
+        [ -n "$wd" ] && kill "$wd" 2>/dev/null || true
+        rm -f "$WATCHDOG_FILE"
+    fi
+}
+
 stop_process() {
+    stop_watchdog
     if [ -r "$PID_FILE" ]; then
         pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then

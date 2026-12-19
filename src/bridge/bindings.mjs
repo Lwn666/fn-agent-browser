@@ -1070,11 +1070,32 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     });
   }
 
-  function resetSessions() {
-    sessionToTarget.clear();
-    policyApplied.clear();
-    automationSuppressed.clear();
-    routesBySpace.clear();
+  // Z11: reset only the sessions that belong to one profile's spaces. A new
+  // profile's first Chrome launch must not wipe the other profiles' sessions
+  // (that silently interrupted their running rounds).
+  function resetSessions(profileId) {
+    if (!profileId) {
+      sessionToTarget.clear();
+      policyApplied.clear();
+      automationSuppressed.clear();
+      routesBySpace.clear();
+      return;
+    }
+    const targets = new Set();
+    for (const space of state.spaces()) {
+      if ((space.profileId || "default") !== profileId) continue;
+      for (const targetId of space.tabs) targets.add(targetId);
+    }
+    for (const [sessionId, targetId] of [...sessionToTarget.entries()]) {
+      if (!targets.has(targetId)) continue;
+      sessionToTarget.delete(sessionId);
+      policyApplied.delete(sessionId);
+      automationSuppressed.delete(sessionId);
+    }
+    for (const spaceId of [...routesBySpace.keys()]) {
+      const space = state.getSpace(spaceId);
+      if (!space || (space.profileId || "default") === profileId) routesBySpace.delete(spaceId);
+    }
   }
 
   return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions };

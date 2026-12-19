@@ -473,13 +473,31 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
   }
 
-  function reset() {
-    sessions.clear();
-    attaching.clear();
-    layouts.clear();
-    policyApplied.clear();
-    sessionBySid.clear();
-    applyDownloadPolicy();
+  // Z11: reset only one profile's screencast sessions.
+  function reset(profileId) {
+    if (!profileId) {
+      sessions.clear();
+      attaching.clear();
+      layouts.clear();
+      policyApplied.clear();
+      sessionBySid.clear();
+      applyDownloadPolicy();
+      return;
+    }
+    const targets = new Set();
+    for (const space of state.spaces()) {
+      if ((space.profileId || "default") !== profileId) continue;
+      for (const targetId of space.tabs) targets.add(targetId);
+    }
+    for (const [targetId, entry] of [...sessions.entries()]) {
+      if (!targets.has(targetId)) continue;
+      sessions.delete(targetId);
+      sessionBySid.delete(entry.sessionId);
+      policyApplied.delete(entry.sessionId);
+      layouts.delete(targetId);
+      for (const resolve of entry.waiters) resolve(null);
+      entry.waiters.clear();
+    }
   }
 
   return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };

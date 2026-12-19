@@ -46,7 +46,19 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
     if (config.sensitive) args.push("--allow-sensitive");
     const proc = spawn(process.execPath, args, {
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0" },
+      env: { ...process.env, FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0", FNAB_MCP_PARENT_PID: String(process.pid) },
+      // Z12: if the bridge dies abnormally (crash / SIGKILL) the MCP child must
+      // not keep the port as an orphan serving stale code.
+      detached: false,
+    });
+    // Best-effort watchdog on our own pid: the child polls it and exits when
+    // the parent disappears (Linux has no parent-death signal by default here).
+    proc.on("spawn", () => {
+      try {
+        proc.stdin?.end?.();
+      } catch {
+        // ignore
+      }
     });
     proc.stderr.on("data", (chunk) => {
       const text = String(chunk);

@@ -4,8 +4,8 @@
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.4**，包 `dist/fn-agent-browser-1.2.4.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.4，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
+- 当前版本 **1.2.5**，包 `dist/fn-agent-browser-1.2.5.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.5，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
 
@@ -14,7 +14,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.4.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.5.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -230,6 +230,16 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - Z9：SKILL.md 更正宿主 fetch 断网、18770 默认仅本机、默认下载目录、MCP 文档引用（`skill --mcp` 说明）
 - MCP：`additionalProperties: false` 生效（多余参数报 `EGO_INVALID_ARGUMENT`）
 - 测试 132/132
+
+## 1.2.5 已完成并安装（1.2.4 报告 Z10–Z12 + 残留项）
+
+- Z10（高）：`server.mjs` 宿主退出处理改为调用 `pending.resolve()` 并清定时器（原来把 `{resolve,timer}` 当函数调 → `resolve is not a function` → 桥接崩溃）；`main.mjs` 加 uncaughtException/unhandledRejection 日志兜底；`fpk/cmd/main` 加 15s 看门狗（异常退出自动拉起，stop 取消）
+- Z11：`resetSessions(profileId)` / `viewer.reset(profileId)` 按 Profile 清理，第二个 Profile 的 Chrome 冷启动不再打断其他调用方的 round
+- Z12：MCP 子进程带 `FNAB_MCP_PARENT_PID` 看门狗，父进程消失即退出；新桥接启动时清理 ppid=1 的孤儿 `fnab-mcp.mjs --http`
+- Z2 残留：每轮远程调用前清理远程可读目录（state/shots/remote-downloads/waiters）中的符号链接
+- Z9：SKILL.md 去掉不存在的 `skill --mcp`，改为指向本文档 MCP 段/源码 `docs/6-mcp.md`
+- MCP：`OPTIONS` 预检仅对同源回显 `Access-Control-Allow-Origin`
+- 测试 136/136（新增 `test/z10-z12.test.mjs` 4 项）
 
 ## 已知未完成（按报告优先级）
 

@@ -1053,6 +1053,20 @@ function sameOrigin(req) {
 }
 
 async function runHttp(options) {
+  // Z12: when the bridge started us, exit if it disappears so a crashed bridge
+  // cannot leave an orphan MCP server holding the port with stale code.
+  const parentPid = Number(process.env.FNAB_MCP_PARENT_PID || 0);
+  if (Number.isInteger(parentPid) && parentPid > 0) {
+    const watchdog = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch {
+        process.stderr.write("[fnab-mcp] parent bridge is gone; exiting\n");
+        process.exit(0);
+      }
+    }, 2000);
+    watchdog.unref?.();
+  }
   const target = remoteHostPort(options.remote);
   if (!target) {
     process.stderr.write(`invalid --remote: ${options.remote}\n`);
@@ -1071,12 +1085,15 @@ async function runHttp(options) {
       res.end(text);
     };
     if (req.method === "OPTIONS") {
-      res.writeHead(204, {
-        "Access-Control-Allow-Origin": req.headers.origin || "*",
+      // Only echo the origin back when it is actually allowed; an arbitrary
+      // origin gets a bare 204 without CORS permission.
+      const headers = {
         "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept",
         "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
         "Access-Control-Max-Age": "600",
-      });
+      };
+      if (sameOrigin(req)) headers["Access-Control-Allow-Origin"] = req.headers.origin || "*";
+      res.writeHead(204, headers);
       res.end();
       return;
     }

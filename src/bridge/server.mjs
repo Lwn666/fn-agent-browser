@@ -38,11 +38,20 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       command: wrapper && wrapper.command ? wrapper.command : process.execPath,
       nodeArgs: wrapper && Array.isArray(wrapper.prefix) ? [...wrapper.prefix, ...baseArgs] : baseArgs,
       onExit() {
-        for (const [id, resolve] of [...entry.pendingRounds.entries()]) {
+        // Z10: pendingRounds values are { resolve, timer } objects, not bare
+        // functions. Calling the object threw inside the exit handler and took
+        // the whole bridge down when a remote script called process.exit().
+        for (const [id, pending] of [...entry.pendingRounds.entries()]) {
           entry.pendingRounds.delete(id);
+          if (pending && pending.timer) clearTimeout(pending.timer);
           if (entry.conn && !entry.conn.destroyed) writeJsonLine(entry.conn, { type: "done", code: 1 });
           if (audit) audit.record({ event: "round.end", caller: entry.currentCaller, round: id, code: 1, reason: "host-exit" });
-          resolve();
+          try {
+            if (pending && typeof pending.resolve === "function") pending.resolve();
+            else if (typeof pending === "function") pending();
+          } catch (error) {
+            process.stderr.write(`[bridge] round cleanup failed: ${(error && error.message) || error}\n`);
+          }
         }
       },
       onMessage(msg) {

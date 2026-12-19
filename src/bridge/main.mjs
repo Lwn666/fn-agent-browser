@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -27,6 +27,40 @@ const chromiumBinary = path.join(root, "vendor/chromium/chrome");
 // Reinstalling the app leaves the previous SO_PEERCRED proxy behind when the
 // old bridge died without its SIGTERM shutdown. Kill proxies bound to our
 // public socket path (only those — tests use unique temp paths).
+// Z12: an MCP server left behind by a crashed bridge would keep holding its
+// port with stale code; kill any fnab-mcp.mjs child that points at our script.
+async function killStaleMcp(scriptPath) {
+  let entries;
+  try {
+    entries = await readdir("/proc");
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (pid === process.pid) continue;
+    try {
+      const cmdline = await readFile(`/proc/${name}/cmdline`, "utf8");
+      const args = cmdline.split("\0").filter(Boolean);
+      if (!args.some((a) => a === scriptPath || a.endsWith("/fnab-mcp.mjs"))) continue;
+      if (!args.includes("--http")) continue;
+      // Only orphans (reparented to init) — never a live bridge's own child
+      // (tests run several bridges at once in the same tree).
+      try {
+        const status = await readFile(`/proc/${name}/status`, "utf8");
+        const ppid = Number((/^PPid:\s*(\d+)/m.exec(status) || [])[1]);
+        if (ppid !== 1) continue;
+      } catch {
+        continue;
+      }
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // process exited or unreadable
+    }
+  }
+}
+
 async function killStaleProxies(publicSocket) {
   if (!publicSocket) return;
   let entries;
@@ -128,6 +162,21 @@ async function main() {
   const remoteDownloadDirFor = (key) => path.join(remoteDownloadsBase, safeKeyOf(key));
   const callerDownloadDir = (caller) =>
     caller && caller.kind === "remote" ? remoteDownloadDirFor(`token:${caller.tokenId || "remote"}`) : downloadDirPath();
+  // Z2: Node's permission model does not resolve symlinks, so a link planted in
+  // a remote-readable directory could point at state.json. Local callers are
+  // already fully privileged (same app user), but scrub them anyway before
+  // every remote round.
+  const scrubSymlinks = (dir) => {
+    try {
+      for (const name of readdirSync(dir, { withFileTypes: true })) {
+        if (name.isSymbolicLink()) {
+          try { unlinkSync(path.join(dir, name.name)); } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      // directory may not exist
+    }
+  };
   const downloadRoots = () => [downloadDirPath(), egoStateBase];
   const downloadRootsFor = (ctx) => {
     const caller = ctx && ctx.caller;
@@ -177,8 +226,8 @@ async function main() {
             space.activeTargetId = null;
           }
         }
-        if (bindingsRef) bindingsRef.resetSessions();
-        if (viewerRef) viewerRef.reset();
+        if (bindingsRef) bindingsRef.resetSessions(profileId);
+        if (viewerRef) viewerRef.reset(profileId);
       } catch {
         // best effort
       }
@@ -228,7 +277,16 @@ async function main() {
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
       peerSecret,
-      filePolicy: (caller) => ({ allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads(), downloadDir: callerDownloadDir(caller) }),
+      filePolicy: (caller) => {
+        if (caller && caller.kind === "remote") {
+          const key = `token:${caller.tokenId || "remote"}`;
+          scrubSymlinks(path.join(egoStateBase, safeKeyOf(key)));
+          scrubSymlinks(path.join(shotsDir, safeKeyOf(key)));
+          scrubSymlinks(remoteDownloadDirFor(key));
+          scrubSymlinks(path.join(remoteDownloadDirFor(key), "waiters"));
+        }
+        return { allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads(), downloadDir: callerDownloadDir(caller) };
+      },
       gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
       nodeArgsForCaller: (key) => {
@@ -329,6 +387,7 @@ async function main() {
       gatewaySocket = gatewayInternal;
     }
 
+    await killStaleMcp(path.join(root, "fnab-mcp.mjs"));
     mcp = createMcpSupervisor({
       scriptPath: path.join(root, "fnab-mcp.mjs"),
       bridgePort: remotePort || 18770,
@@ -440,6 +499,16 @@ async function main() {
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 }
+
+// A background daemon must not die on a stray rejection from a caller's
+// connection or a child-process edge case (Z10). Log and keep serving; fatal
+// startup errors still exit through main().catch below.
+process.on("unhandledRejection", (reason) => {
+  process.stderr.write(`[bridge] unhandled rejection: ${(reason && reason.stack) || String(reason)}\n`);
+});
+process.on("uncaughtException", (error) => {
+  process.stderr.write(`[bridge] uncaught exception: ${(error && error.stack) || String(error)}\n`);
+});
 
 main().catch((error) => {
   process.stderr.write(`${(error && error.stack) || String(error)}\n`);
