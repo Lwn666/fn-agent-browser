@@ -95,3 +95,10 @@ npm run build-fpk        # 生成 dist/fn-agent-browser-<version>.fpk（未签�
 - **页面打不开内网地址**：默认屏蔽 127.0.0.1/localhost/169.254.169.254；需要时在面板临时允许回环。
 - **手机键盘不弹**：先点「接管」，再点页面里的输入框（只有远端焦点在输入框时才弹）；或手动点「键盘」。
 - **为什么包这么大**：内嵌完整 Chrome for Testing（约 300MB 二进制），避免安装时联网下载和版本漂移。
+
+## 许可
+
+本仓库代码以 MIT 许可发布（见 `LICENSE`）。内嵌/依赖的第三方组件：
+- ego-lite SDK（构建时按锁定提交拉取并打补丁）：MIT，Copyright (c) 2026 CitroLabs，补丁见 `patches/`
+- Chrome for Testing：由 `scripts/fetch-chromium.mjs` 从 Google 官方源下载，遵循其自带许可
+- `web/vendor/trim-web-app.js`：飞牛官方 `@trimjs/web-app`（npm 公开发布）
