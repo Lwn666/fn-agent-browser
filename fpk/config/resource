@@ -1,4 +1,8 @@
 {
+  "api-scope": [
+    "trim.file.sharedAccess",
+    "trim.file.path"
+  ],
   "usr-local-linker": {
     "bin": [
       "bin/fn-agent-browser"

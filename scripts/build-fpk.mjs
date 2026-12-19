@@ -70,7 +70,7 @@ function main() {
   cpSync(path.join(root, "fpk/app/ui"), path.join(app, "ui"), { recursive: true });
   cpSync(path.join(root, "fpk/bin"), path.join(app, "bin"), { recursive: true });
   mkdirSync(path.join(app, "www"), { recursive: true });
-  cpSync(path.join(root, "web/index.html"), path.join(app, "www/index.html"));
+  cpSync(path.join(root, "web"), path.join(app, "www"), { recursive: true });
   writeFileSync(path.join(app, "version.txt"), `${version}\n`);
   mkdirSync(path.join(app, "skill"), { recursive: true });
   cpSync(path.join(root, "skill/SKILL.md"), path.join(app, "skill/SKILL.md"));

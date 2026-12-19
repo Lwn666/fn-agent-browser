@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 13:45（+08:00）
+更新时间：2026-12-19 14:20（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.33**，包 `dist/fn-agent-browser-1.0.33.fpk`，已安装运行于 NAS。
+- 当前版本 **1.0.34**，包 `dist/fn-agent-browser-1.0.34.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.33.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.34.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -160,6 +160,22 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 设置→安全 说明更新：其他文件夹到飞牛「应用设置 → 可访问文件」用官方目录选择器授权后填其路径（该页由 manifest `disable_authorization_path = false` 提供，第三方页面无法直接调起飞牛内部选择器）
 - SDK 补丁 022：`waitForEvent("download")` 的落盘目录改用页面传下来的白名单下载目录（`globalThis.FNAB_DOWNLOAD_DIR`，默认 应用文件/fn-agent-browser）；远程沙箱对该目录加只读允许；`POST /api/files {downloadDir:""}` 可恢复默认目录
 - 测试 117/117
+
+## 1.0.34 已完成并安装（下载目录接入飞牛开放平台「应用共享授权路径」）
+
+- `fpk/config/resource` 增加 `api-scope: ["trim.file.sharedAccess", "trim.file.path"]` → 安装后系统把应用用户加入 `TrimApiUsers` 组并向 `cmd/main`/bridge 注入 `TRIM_API_TOKEN`
+- 新增 `src/bridge/trim-api.mjs`：经 Unix Socket `/var/run/trim_open_gateway_apiscope.socket` 调 `POST /api/v1/trimapp`（每次现读 `TRIM_API_TOKEN`，不落盘、不发前端）：
+  - `trim.file.getSharedAccessibleFolders` 查询管理员授权给本应用的文件夹
+  - `trim.file.delSharedAccessibleFolder` 移除授权
+  - `trim.file.convertPath` 把 `/vol1/...` 转成展示路径（`language` 必填）
+- gateway：`GET /api/shared-paths`（管理员）返回 `{ok, paths:[{path, displayPath}]}`；`POST /api/shared-paths/delete` 移除授权并审计 `admin.shared.remove`；静态提供 `/vendor/trim-web-app.js` 与 `/auth-callback.html`
+- 前端：`web/vendor/trim-web-app.js`（官方 `@trimjs/web-app@0.7.0`，52 KB）；设置→安全 新增「选择文件夹授权…」：
+  - 飞牛 App/桌面宿主内直接调 `sdk.pickSharedFile()` 打开官方目录选择器，选完自动设为下载目录并刷新列表
+  - 独立浏览器（`isStandaloneWeb`）走 `sdk.openAppAuth("pickSharedFile", {redirectUri: "<app>/auth-callback.html"})`，回调页 `parseAppAuthCallback` 解析结果后 `postMessage` / 本地存储回传并返回应用
+  - 旧版飞牛 App（宿主桥 `appApi < v1.0`，`pickSharedFile` 报 `requires appApi >= v1.0`）自动回退为打开飞牛网页版授权页 `/app-auth/pick-shared-file?...&redirectUri=<app>/auth-callback.html`，授权完成后回调返回应用
+  - 列出已授权文件夹（语义化展示路径），可「设为下载目录」或「移除」；移除当前下载目录时恢复默认目录
+- 实测：安装版 `app.sock` 调 `/app/fn-agent-browser/api/shared-paths` 返回 `{"ok":true,"paths":[]}`（真实开放平台接口连通）；`TrimApiUsers` 已包含 `fn-agent-browser`、bridge 环境变量有 `TRIM_API_TOKEN`；独立浏览器点击授权按钮跳到 `/app-auth/pick-shared-file?...`
+- 测试 120/120（新增 `test/shared-paths.test.mjs` 3 项）
 
 ## 已知未完成（按报告优先级）
 

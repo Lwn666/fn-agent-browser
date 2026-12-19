@@ -16,6 +16,7 @@ import { createAuditLog } from "./audit.mjs";
 import { createGateway } from "./gateway.mjs";
 import { createBridge } from "./server.mjs";
 import { createState } from "./state.mjs";
+import { createTrimApi } from "./trim-api.mjs";
 import { createViewer } from "./viewer.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -306,6 +307,7 @@ async function main() {
         version: appVersion,
         secret: gatewaySocket ? gatewaySecret : null,
         downloadDir: downloadDirPath,
+        trimApi: createTrimApi(),
         onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });

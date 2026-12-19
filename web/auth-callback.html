@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>目录授权回调 · Agent 浏览器</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #11161c; color: #e7edf4; }
+  @media (prefers-color-scheme: light) { body { background: #f4f6f8; color: #1c232b; } }
+  .box { max-width: 360px; padding: 24px; text-align: center; }
+  h1 { font-size: 17px; margin: 0 0 8px; }
+  p { margin: 0 0 14px; opacity: .8; }
+  a { color: inherit; }
+  .btn { display: inline-block; padding: 9px 18px; border-radius: 8px; background: #2f6fed; color: #fff; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1 id="title">正在处理授权结果…</h1>
+  <p id="desc"></p>
+  <a class="btn" id="back" href="../">返回 Agent 浏览器</a>
+</div>
+<script type="module">
+  function appBasePath() {
+    var p = location.pathname;
+    if (p.endsWith("/")) return p;
+    if (/\.html?$/.test(p)) return p.replace(/[^/]*$/, "");
+    return p + "/";
+  }
+  var base = appBasePath();
+  var rootUrl = base;
+  var titleEl = document.getElementById("title");
+  var descEl = document.getElementById("desc");
+  var backEl = document.getElementById("back");
+  backEl.setAttribute("href", rootUrl);
+  try {
+    var mod = await import(base + "vendor/trim-web-app.js");
+    var sdk = new mod.TrimApp();
+    var result = sdk.parseAppAuthCallback(window.location.href);
+    try {
+      localStorage.setItem("fnab:auth-result", JSON.stringify({ result: result, at: Date.now() }));
+    } catch (e) {}
+    if (result.status === "success") {
+      titleEl.textContent = "目录已授权";
+      descEl.textContent = result.path && result.path.length
+        ? "已授权 " + result.path.length + " 个文件夹，正在返回…"
+        : "授权完成，正在返回…";
+    } else if (result.status === "cancel") {
+      titleEl.textContent = "已取消授权";
+      descEl.textContent = "未选择文件夹，正在返回…";
+    } else {
+      titleEl.textContent = "授权未完成";
+      descEl.textContent = result.error === "access_denied"
+        ? "只有管理员可以授权文件夹。"
+        : (result.error ? "原因：" + result.error : "授权未成功，请返回应用重试。");
+    }
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage({ type: "fnab:auth-result", result: result }, window.location.origin);
+        setTimeout(function () { window.close(); }, 600);
+      } else {
+        setTimeout(function () { window.location.replace(rootUrl); }, 900);
+      }
+    } catch (e) {
+      setTimeout(function () { window.location.replace(rootUrl); }, 900);
+    }
+  } catch (e) {
+    titleEl.textContent = "授权结果解析失败";
+    descEl.textContent = String((e && e.message) || e);
+  }
+</script>
+</body>
+</html>

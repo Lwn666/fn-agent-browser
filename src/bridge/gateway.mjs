@@ -105,7 +105,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -144,15 +144,22 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 403, { error: "forbidden" });
     }
 
-    if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
+    const STATIC_FILES = {
+      "/": { file: "index.html", type: "text/html; charset=utf-8" },
+      "/index.html": { file: "index.html", type: "text/html; charset=utf-8" },
+      "/auth-callback.html": { file: "auth-callback.html", type: "text/html; charset=utf-8" },
+      "/vendor/trim-web-app.js": { file: "vendor/trim-web-app.js", type: "text/javascript; charset=utf-8" },
+    };
+    if (req.method === "GET" && STATIC_FILES[pathname]) {
+      const entry = STATIC_FILES[pathname];
       try {
-        const html = await readFile(path.join(wwwDir, "index.html"));
+        const data = await readFile(path.join(wwwDir, entry.file));
         res.writeHead(200, {
-          "Content-Type": "text/html; charset=utf-8",
+          "Content-Type": entry.type,
           "Cache-Control": "no-store",
-          "Content-Length": html.length,
+          "Content-Length": data.length,
         });
-        res.end(html);
+        res.end(data);
       } catch {
         res.writeHead(404, { "Content-Type": "text/plain" });
         res.end("not found");
@@ -275,6 +282,57 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (audit) audit.record({ event: "admin.files", user: String(req.headers["x-trim-userid"] || ""), ...files });
       try { viewer.refreshDownloadPolicy(); } catch { /* best effort */ }
       return sendJson(res, 200, files);
+    }
+
+    // fnOS 应用共享授权路径（管理员通过官方目录选择器授权给本应用的文件夹）。
+    async function sharedPathsPayload(req) {
+      if (!trimApi) return { ok: false, paths: [], error: "飞牛开放平台接口未初始化" };
+      const listed = await trimApi.listSharedFolders();
+      if (!listed.ok) {
+        return { ok: false, paths: [], error: listed.error || "读取授权目录失败", code: listed.code };
+      }
+      const paths = Array.isArray(listed.paths) ? listed.paths : [];
+      let display = {};
+      if (paths.length) {
+        const accept = String(req.headers["accept-language"] || "");
+        const language = /^\s*en/i.test(accept) ? "en-US" : "zh-CN";
+        try {
+          const converted = await trimApi.convertPaths(paths, language);
+          if (converted.ok) display = converted.map || {};
+        } catch {
+          // 展示路径只是辅助信息，转换失败时退回原始路径
+        }
+      }
+      return {
+        ok: true,
+        paths: paths.map((p) => ({ path: p, displayPath: display[p] || p })),
+      };
+    }
+
+    if (req.method === "GET" && pathname === "/api/shared-paths") {
+      const payload = await sharedPathsPayload(req);
+      return sendJson(res, 200, payload);
+    }
+
+    if (req.method === "POST" && pathname === "/api/shared-paths/delete") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      const target = typeof body.path === "string" ? body.path.trim() : "";
+      if (!target || !path.isAbsolute(target)) {
+        return sendJson(res, 400, { error: "path must be an absolute path" });
+      }
+      if (!trimApi) return sendJson(res, 503, { ok: false, error: "飞牛开放平台接口未初始化" });
+      const removed = await trimApi.deleteSharedFolder(target);
+      if (!removed.ok) {
+        return sendJson(res, 502, { ok: false, error: removed.error || "移除授权失败", code: removed.code });
+      }
+      if (audit) audit.record({ event: "admin.shared.remove", user: String(req.headers["x-trim-userid"] || ""), path: target });
+      const payload = await sharedPathsPayload(req);
+      return sendJson(res, 200, payload);
     }
 
     if (req.method === "GET" && pathname === "/api/help") {

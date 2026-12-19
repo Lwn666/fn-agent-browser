@@ -72,6 +72,7 @@
 - [x] 触摸/鼠标手势重做（touch/pointer 互斥、锚点缩放、增量平移、边界收紧）与 W1–W3（1.0.30）
 - [x] G12 剩余：`page.route()`/`page.unroute()`（1.0.31）
 - [x] G8 上传/下载可选开关 + 下载目录白名单；F1–F5、Y1–Y3、M1 goBack/goForward（1.0.32）
+- [x] 下载目录官方授权：飞牛开放平台「应用共享授权路径」api-scope + 官方目录选择器（pickSharedFile / openAppAuth）+ 授权列表/移除（1.0.34）
 
 ---
 
