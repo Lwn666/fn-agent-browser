@@ -97,7 +97,7 @@
 - [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`、`page.emulateDevice()` 高层 API
 - [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
 - [x] **G16 可读文本抽取**：`page.readableText()` 基于快照/正文提取
-- [ ] **G8 上传/下载（可选）**：若上架审核或用户需要，提供显式开关 + 下载目录白名单
+- [ ] **G8 上传/下载（可选，暂不做）**：上传/下载 API 明确报 `EGO_NOT_SUPPORTED`；若上架审核或用户需要，再提供显式开关 + 下载目录白名单
 
 ### P3 — 上架与验收
 - [ ] **G20 fpk 签名打包**：⏸ 需开发者在飞牛开发者中心申请证书（`developer.key/csr → crt` → `fnpack cert import` → 签名 build）。当前 `--nosign` 仅本地调试。
@@ -115,4 +115,4 @@
 3. G10 多 Profile（根治 N2：远程令牌绑定独立 Profile）
 4. D6 远程绑定默认 127.0.0.1 + TLS/隧道文档
 5. R2 视口与 screen 一致性
-6. 之后：G4 MCP、G20 签名（需证书）、G18 真机验收（需手机）
+6. 之后：G4 MCP（文档明确暂不做，CLI/JS 接入）、G20 签名（需证书）、G18 真机验收（需手机）
