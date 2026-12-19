@@ -1,0 +1,45 @@
+diff --git a/package/ego-browser/src/driver/page-actions.ts b/package/ego-browser/src/driver/page-actions.ts
+index 8e692bf..8f80176 100644
+--- a/package/ego-browser/src/driver/page-actions.ts
++++ b/package/ego-browser/src/driver/page-actions.ts
+@@ -291,7 +291,9 @@ export async function clickInPage(
+     );
+     const buttons = pressedButtons(button);
+     showAgentActionLabel(services, options.label ?? "Clicking element");
+-    await dispatchMouseEvent(
++    // fn-agent-browser: hover-before-click is cosmetic; do not let a busy
++    // renderer stall the press/release behind it.
++    void dispatchMouseEvent(
+       services,
+       target.sessionId,
+       {
+@@ -303,7 +305,7 @@ export async function clickInPage(
+         modifiers,
+       },
+       cursorPoint,
+-    );
++    ).catch(() => {});
+     if (target.frameId && target.sessionId === sessionId) {
+       // Moving into a same-process iframe can adjust the outer document's
+       // scroll position. Translate the frame-local point again before the
+@@ -1217,14 +1219,18 @@ export async function clickPointInPage(
+   const clickCount = options.clickCount ?? 1;
+   const buttons = pressedButtons(button);
+   showAgentActionLabel(services, options.label);
+-  await dispatchMouseEvent(services, sessionId, {
++  // fn-agent-browser: the pointer move before a click is cosmetic. Awaiting it
++  // can stall the click for seconds when the page's renderer is busy (another
++  // tab in the same renderer flooding Runtime.evaluate), so start it and let
++  // the press/release go ahead.
++  void dispatchMouseEvent(services, sessionId, {
+     type: "mouseMoved",
+     x,
+     y,
+     button: "none",
+     buttons: baseButtons,
+     modifiers,
+-  });
++  }).catch(() => {});
+   for (let count = 1; count <= clickCount; count += 1) {
+     await dispatchMouseEvent(services, sessionId, {
+       type: "mousePressed",

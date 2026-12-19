@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 08:50（+08:00）
+更新时间：2026-12-19 09:35（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.23**，包 `dist/fn-agent-browser-1.0.23.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.24**，包 `dist/fn-agent-browser-1.0.24.fpk`（158MB），已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.23.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.24.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -63,7 +63,7 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - K3/S2/S3：远程调用方宿主在 Node 权限模型下运行（`--permission`，只读应用代码 + 自己的状态/输出目录，禁止子进程），实测读 state.json/audit.log/chrome-profile/`/etc/passwd`/execSync 均 ERR_ACCESS_DENIED；远程截图写入独立目录
 - 测试 89/89
 
-## 1.0.24 已完成开发（按 ROADMAP，尚未安装：测试对话正在测 1.0.23）
+## 1.0.24 已交付（ROADMAP 新功能 + 0905 报告修复）
 
 - G6 `--json`：`nodejs --json` 输出单个 JSON（ok/code/durationMs/mode/stdout/stderr/error/errorCode），host 在 done 帧带 failure{message,errorCode}
 - G2 令牌自助：`fn-agent-browser token list|create <name>|revoke <id>`，经 bridge 的 `gateway` 消息代理到网关 HTTP（仅本地调用方，admin 头由 bridge 设置）
@@ -71,7 +71,9 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - G13/G15：SDK 补丁 010 —— `page.pdf({path?,encoding?,landscape?,printBackground?,paperWidth?,paperHeight?,scale?})`、`page.consoleLogs({wait?,clear?})`
 - `scripts/build-sdk.mjs` 改为在固定提交的干净检出上依次打补丁（不再依赖反向检查）
 - 安全加固（针对测试对话在途反馈）：Chrome 改走 `--remote-debugging-pipe`（无 DevTools TCP 端口，远程脚本无法扫描端口直连）；网关内部 socket 要求经 SO_PEERCRED 代理注入随机密钥头（直连被拒）
-- 测试 93/93；包 `dist/fn-agent-browser-1.0.24.fpk` 已构建；装包待 1.0.23 测试结束
+- Q1（0905 报告）：网关内部 socket 需经代理注入随机密钥头（直连 403）；Q2：Chrome 走 `--remote-debugging-pipe`，无 DevTools 端口；Q3：`page.click`/`mouse.click` 的悬停 `mouseMoved` 改为不阻塞（并发下 popup 1.2s 内，此前 5s+ 或超时），补丁 011
+- 网关 `/api/authorized`、`/api/loopback`、`/api/tokens`（创建/吊销）写入审计日志
+- 测试 93/93；安装版实测：Q1 直连 403、无 DevTools 端口、`--json`/`token list`/`page.pdf`/`page.consoleLogs` 正常、并发 popup 1213ms
 
 ## 已知未完成（按报告优先级）
 

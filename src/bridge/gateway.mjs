@@ -211,6 +211,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       }
       if (!Array.isArray(body.uids)) return sendJson(res, 400, { error: "uids array required" });
       const uids = state.setAuthorizedUids(body.uids.map(Number));
+      if (audit) audit.record({ event: "admin.authorized", user: String(req.headers["x-trim-userid"] || ""), uids });
       return sendJson(res, 200, { authorizedUids: uids });
     }
 
@@ -222,6 +223,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         return sendJson(res, 400, { error: error.message });
       }
       const allow = state.setAllowLoopback(!!body.allow);
+      if (audit) audit.record({ event: "admin.loopback", user: String(req.headers["x-trim-userid"] || ""), allow });
       try {
         bindings.refreshNetworkPolicy();
         viewer.refreshNetworkPolicy();
@@ -256,13 +258,16 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         return sendJson(res, 400, { error: error.message });
       }
       const created = state.createToken(body.name);
+      if (audit) audit.record({ event: "admin.token.create", user: String(req.headers["x-trim-userid"] || ""), tokenId: created.id, name: created.name });
       return sendJson(res, 200, { token: created.token, id: created.id, name: created.name, tokens: state.tokens() });
     }
 
     const tokenMatch = /^\/api\/tokens\/([^/]+)$/.exec(pathname);
     if (tokenMatch && req.method === "DELETE") {
-      const ok = state.revokeToken(decodeURIComponent(tokenMatch[1]));
+      const tokenId = decodeURIComponent(tokenMatch[1]);
+      const ok = state.revokeToken(tokenId);
       if (!ok) return sendJson(res, 404, { error: "token not found" });
+      if (audit) audit.record({ event: "admin.token.revoke", user: String(req.headers["x-trim-userid"] || ""), tokenId });
       return sendJson(res, 200, { ok: true, tokens: state.tokens() });
     }
 
@@ -354,6 +359,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         req.method = method;
         req.url = apiPath;
         req.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
+        // In-process calls come from the bridge itself, not the SO_PEERCRED proxy.
+        if (secret) req.headers[SECRET_HEADER] = secret;
         req.push(payload);
         req.push(null);
         let status = 200;

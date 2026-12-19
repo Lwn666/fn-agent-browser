@@ -343,15 +343,19 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       if (!targetId) {
         return `CDP session ${msg.sessionId} is not a known page session`;
       }
-      let targets;
-      try {
-        targets = (await cdp.send("Target.getTargets")).targetInfos || [];
-      } catch {
-        return null;
-      }
-      infos = targets;
-      if ((await classifyTarget(space, targetId, targets)) === "out") {
-        return `CDP session ${msg.sessionId} does not belong to task space ${space.id}`;
+      // A session on one of this space's own tabs is the common case: no need
+      // to enumerate every browser target on the shared CDP connection for it.
+      if (!space.tabs.includes(targetId)) {
+        let targets;
+        try {
+          targets = (await cdp.send("Target.getTargets")).targetInfos || [];
+        } catch {
+          return null;
+        }
+        infos = targets;
+        if ((await classifyTarget(space, targetId, targets)) === "out") {
+          return `CDP session ${msg.sessionId} does not belong to task space ${space.id}`;
+        }
       }
       // A page session is scoped to its own target: browser-wide domains and
       // policy controls are refused; target-addressed commands still have to
@@ -375,7 +379,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       return "Target.attachToTarget requires { flatten: true } so the session stays tracked";
     }
     if (TARGET_ADDRESSED.has(method)) {
-      if (typeof params.targetId === "string") {
+      if (typeof params.targetId === "string" && !space.tabs.includes(params.targetId)) {
         const verdict = await classifyTarget(space, params.targetId, await loadInfos());
         if (verdict === "out") {
           return `Target ${params.targetId} does not belong to task space ${space.id}`;
