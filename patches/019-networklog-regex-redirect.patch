@@ -1,0 +1,62 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 2e72eee..49c4c30 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -400,6 +400,15 @@ type PageNetworkFilter = {
+   status?: number;
+ };
+ 
++/** Stateless RegExp test: g/y flags would otherwise carry lastIndex across entries. */
++function regexTest(re: RegExp, value: string): boolean {
++  const stateless =
++    re.global || re.sticky
++      ? new RegExp(re.source, re.flags.replace(/[gy]/g, ""))
++      : re;
++  return stateless.test(value);
++}
++
+ function serializeRoutePattern(pattern: unknown, op: string): unknown {
+   if (pattern instanceof RegExp) {
+     return { source: pattern.source, flags: pattern.flags };
+@@ -423,11 +432,11 @@ function matchesNetworkFilter(
+       String(entry.resourceType || "").toLowerCase() === needle
+     );
+   }
+-  if (filter instanceof RegExp) return filter.test(entry.url);
++  if (filter instanceof RegExp) return regexTest(filter, entry.url);
+   if (typeof filter === "object") {
+     if (filter.url !== undefined) {
+       if (filter.url instanceof RegExp) {
+-        if (!filter.url.test(entry.url)) return false;
++        if (!regexTest(filter.url, entry.url)) return false;
+       } else if (!entry.url.toLowerCase().includes(String(filter.url).toLowerCase())) {
+         return false;
+       }
+@@ -465,6 +474,7 @@ type PageNetworkLogEntry = {
+   error?: string;
+   bytes?: number;
+   startedAt?: string;
++  redirectedTo?: string;
+ };
+ 
+ const consoleCaptureState = new Map<
+@@ -3402,6 +3412,19 @@ class Page {
+           const requestId = String(params.requestId || "");
+           if (event.method === "Network.requestWillBeSent") {
+             const req = params.request || {};
++            // A redirect reuses requestId with redirectResponse set: close the
++            // previous entry with that response instead of leaving it stateless.
++            if (params.redirectResponse && requestId) {
++              const prev = stateRef.byId.get(requestId);
++              const rr = params.redirectResponse;
++              if (prev) {
++                if (typeof rr.status === "number") prev.status = rr.status;
++                if (rr.statusText) prev.statusText = String(rr.statusText);
++                if (rr.mimeType) prev.mimeType = String(rr.mimeType);
++                prev.ok = !(typeof rr.status === "number" && rr.status >= 400);
++                prev.redirectedTo = String(req.url || "");
++              }
++            }
+             const entry: PageNetworkLogEntry = {
+               id: requestId,
+               url: String(req.url || ""),

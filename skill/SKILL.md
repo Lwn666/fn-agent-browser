@@ -118,8 +118,9 @@ JS
   `clear: false`. `ok` is true only when the request succeeded (no network
   error and HTTP status < 400); `error` carries the Chromium error text.
   `filter` accepts a case-insensitive URL substring or resourceType, a RegExp
-  tested against the URL, or an object `{ url?, resourceType?, method?,
-  status? }`.
+  tested against the URL (g/y flags are ignored), or an object `{ url?,
+  resourceType?, method?, status? }`. A redirect yields one entry per hop with
+  the same `id`; the earlier entry carries the 3xx `status` and `redirectedTo`.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
   (`"agent"` or `"user"`), `recentTabTitles` (most recent tabs first),
   `tabCount` and `lastActiveAt` — enough to recognize a space when resuming work.

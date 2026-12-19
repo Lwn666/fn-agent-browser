@@ -213,3 +213,53 @@ test("W1/W3: networkLog ok reflects success, and filter accepts string/RegExp/ob
   const byUpper = JSON.parse((r.stdout.match(/UPPER=(.*)/) || [])[1]);
   assert.ok(byUpper.length > 0, "resourceType filter should be case-insensitive");
 });
+
+test("X1/X3: networkLog regex filters are stateless and redirects close the first entry", async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/old") {
+      res.writeHead(302, { location: "/new" });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><title>New</title><h1>New</h1>");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const home = await makeHome();
+  t.after(async () => {
+    await stopBridge(home);
+    await new Promise((r) => server.close(r));
+  });
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env: { FNAB_HOME: home, FNAB_ALLOW_LOOPBACK: "1" },
+    input: `
+    const task = await createTaskSpace("net-x1");
+    const page = task.page("p1");
+    await page.goto(${JSON.stringify(base + "/old")});
+    const all = await page.networkLog({ wait: 300, clear: false });
+    console.log("ALL=" + JSON.stringify(all.map((e) => ({ id: e.id, url: e.url, status: e.status, ok: e.ok, to: e.redirectedTo || null }))));
+    const g1 = await page.networkLog({ clear: false, filter: /old|new/g });
+    const g2 = await page.networkLog({ clear: false, filter: /old|new/g });
+    const y1 = await page.networkLog({ clear: false, filter: /old|new/y });
+    const objG = await page.networkLog({ filter: { url: /old|new/g } });
+    console.log("REGEX=" + JSON.stringify({ g1: g1.length, g2: g2.length, y1: y1.length, objG: objG.length }));
+    `,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const all = JSON.parse((r.stdout.match(/ALL=(.*)/) || [])[1]);
+  const first = all.find((e) => e.url.endsWith("/old"));
+  const last = all.find((e) => e.url.endsWith("/new"));
+  assert.ok(first && last, JSON.stringify(all));
+  assert.equal(first.id, last.id);
+  assert.equal(first.status, 302);
+  assert.equal(first.ok, true);
+  assert.match(first.to, /\/new$/);
+  assert.equal(last.status, 200);
+  assert.equal(last.ok, true);
+  const regex = JSON.parse((r.stdout.match(/REGEX=(.*)/) || [])[1]);
+  assert.equal(regex.g1, 2, JSON.stringify(regex));
+  assert.equal(regex.g2, 2, JSON.stringify(regex));
+  assert.equal(regex.y1, 2, JSON.stringify(regex));
+  assert.equal(regex.objG, 2, JSON.stringify(regex));
+});

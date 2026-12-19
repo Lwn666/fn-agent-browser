@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 12:15（+08:00）
+更新时间：2026-12-19 12:35（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.30**（已安装）；1.0.31 已构建推送，等 1.0.30 测试报告后安装。包 `dist/fn-agent-browser-1.0.31.fpk`。
+- 当前版本 **1.0.31**，包 `dist/fn-agent-browser-1.0.31.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -127,11 +127,14 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 包含 1.0.29 的 V1–V4 与 R2（对比度 AA、横屏工具栏只由按钮切换、`--version --json`、SKILL 措辞、screen 尺寸 1280×800）
 - SDK 补丁 017；测试 108/108
 
-## 1.0.31 已完成开发（待安装；G12 剩余：page.route）
+## 1.0.31 已完成并安装（G12 剩余：page.route + 1222 报告 X1–X3）
 
 - `page.route(pattern, action)` / `page.unroute(pattern?)`：按空间存储请求规则，在 bridge 的 Fetch 拦截里（回环策略之后）执行；pattern 为 URL 子串、带 `*` 的通配符或 RegExp；action 为 `"abort"`、`"continue"` 或 `{ status?, headers?, contentType?, body? }`（也接受 `{ fulfill: {...} }`）直接返回响应；首条匹配生效
 - 规则挂在 space 上，调用方只能操作自己的空间；清空后若回环被允许则恢复关闭 Fetch 拦截
-- SDK 补丁 018；测试 109/109（新增 `test/route.test.mjs`）
+- X1：`networkLog` 的 RegExp filter 不再受 g/y 标志 lastIndex 影响（无状态测试）；对象 `{url: /…/g}` 同样
+- X2：去掉页面输入请求的失败重试（502 时不再重复发送点击），失败仍 toast 提示
+- X3：重定向时用 `redirectResponse` 补齐前一条目（3xx status / ok / redirectedTo），不再留下无状态条目
+- SDK 补丁 018、019；测试 110/110（新增 `test/route.test.mjs`、X1/X3 测试）
 
 ## 已知未完成（按报告优先级）
 

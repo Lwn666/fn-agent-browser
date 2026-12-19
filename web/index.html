@@ -816,22 +816,20 @@
     var space = selectedSpace();
     if (!space || space.control !== "user") { toast("先点「接管」才能操作"); return Promise.resolve(); }
     // Serialize: the remote page must see text before the Enter that submits it.
-    // A failed request is retried once (a transient 502 while the screencast
-    // re-attaches used to swallow taps), then reported.
+    // No automatic retry: a click that reached the page before a 502 must not
+    // be delivered twice; a failure is reported once instead.
     var body = JSON.stringify(event);
     var spaceId = space.id;
-    function attempt(n) {
+    inputChain = inputChain.then(function () {
       return api("space/" + spaceId + "/input", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: body
       }).catch(function (e) {
-        if (n > 0) return new Promise(function (r) { setTimeout(r, 120); }).then(function () { return attempt(n - 1); });
         inputFailures += 1;
         toast(e.message);
       });
-    }
-    inputChain = inputChain.then(function () { return attempt(1); });
+    });
     return inputChain;
   }
   function stagePoint(ev) {
