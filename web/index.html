@@ -1447,7 +1447,7 @@
         "console.log(await page.snapshot());",
         "JS",
         "",
-        "# 远程机器：",
+        "# 远程机器（先在 设置→安全 打开「允许局域网其他设备访问远程端口」）：",
         "fn-agent-browser nodejs --remote " + host + ":" + port + " --token <令牌> <<'JS'",
         "console.log(await listTaskSpaces());",
         "JS",
@@ -1595,7 +1595,7 @@
     box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、打包、常见问题）见应用 README。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 远程令牌」创建后得到的令牌替换）。</p>" +
       '<pre id="helpCmd">加载中…</pre>' +
       '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
-      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：在「远程令牌」创建令牌，创建后点「复制接入命令（含令牌）」一次复制即可。</p>" +
+      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：先到「设置 → 安全」打开「允许局域网其他设备访问远程端口」，再到「远程令牌」创建令牌，点「复制接入命令（含令牌）」一次复制即可。<br>Agent 技能说明：点「复制 Agent 技能说明」贴给 Agent；或在 NAS 上运行 <code>fn-agent-browser skill</code>（已授权用户）；应用目录里也有 <code>skill/SKILL.md</code>。</p>" +
       mcpQuickHtml();
     loadHelp().then(function () {
       var el = $("helpCmd");

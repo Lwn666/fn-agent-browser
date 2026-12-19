@@ -1,6 +1,6 @@
 # 小范围内测说明
 
-版本：1.2.3（未签名本地包，手动安装）
+版本：1.2.4（未签名本地包，手动安装）
 定位：给 AI Agent 用的真实浏览器（跑在飞牛 NAS 上），人在飞牛 App 里观察与接管。
 
 ## 1. 内测范围与前提
@@ -8,7 +8,8 @@
 - **网络**：远程端口默认只监听本机 `127.0.0.1`。需要从局域网其他机器用令牌接入时，在应用「设置 → 安全」打开「允许局域网其他设备访问远程端口（18770）」；它是明文 TCP，**不要**直接映射到公网；外网访问请走 SSH 隧道或 VPN（见 §5）。
 - **参与者**：3–5 个可信的人。每人一个远程令牌（各自绑定独立浏览器 Profile），或由管理员在「本机授权」勾选 NAS 系统用户。
 - **权限**：只有 fnOS 管理员能打开应用面板、创建/吊销令牌、改授权、管理 Profile。
-- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.3.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
+- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.4.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
+- **Agent 技能说明（skill）获取方式**：① 应用「更多 → 帮助」点「复制 Agent 技能说明」直接复制；② NAS 上已授权用户运行 `fn-agent-browser skill`（完整 SDK 参考加 `--sdk`）；③ 应用目录 `/vol1/@appcenter/fn-agent-browser/skill/SKILL.md`。MCP 方式不需要 skill 文本（工具带说明）。
 - **验收**：逐项过 `docs/QA.md`（按 P0/P1/P2 分级，含步骤与预期结果），结果按 §9 表格反馈。
 
 ## 2. 开通步骤
@@ -23,7 +24,7 @@
      - 「允许 Agent 下载/上传文件」默认关闭；下载目录可用「选择文件夹授权…」调用飞牛官方目录选择器授权文件夹并一键设为下载目录（旧版飞牛 App 会自动打开网页版授权页）。
      - 「浏览器 Profile」：可新建/删除独立 Profile，本机 Agent 可用 `createTaskSpace("名称", { profileId })` 指定。
      - 「MCP 服务」：默认关闭；打开后 Claude Code / Codex / Cursor 等 MCP 客户端可用 `POST /mcp`（端口 18771，Bearer 令牌）调用类型化工具（snapshot/goto/click/fill/screenshot…）；敏感工具（evaluate/cdp/Cookie/Storage/route/视口/PDF）需单独打开。详见 `docs/6-mcp.md`。
-3. 把 `fn-agent-browser skill` 的输出发给 Agent 作为使用说明。
+3. 把技能说明发给 Agent：帮助页「复制 Agent 技能说明」，或 NAS 上 `fn-agent-browser skill`（需先在本机授权勾选该用户）。
 4. 接 MCP 客户端（Claude Code / Codex / Cursor 等）：帮助页「MCP 快速接入」里有现成命令与配置，创建令牌后面板也会给出含令牌的 MCP 配置；详见 `docs/6-mcp.md`。
 
 ## 3. 给 Agent 的接入方式
@@ -82,10 +83,10 @@ JS
 
 | 编号 | 步骤 | 预期 |
 |---|---|---|
-| QA-001 | 应用中心 → 手动安装 `fn-agent-browser-1.2.3.fpk`，等待依赖 `nodejs_v22` 自动安装完成 | 安装成功；应用「关于」显示版本 1.2.3 |
+| QA-001 | 应用中心 → 手动安装 `fn-agent-browser-1.2.4.fpk`，等待依赖 `nodejs_v22` 自动安装完成 | 安装成功；应用「关于」显示版本 1.2.4 |
 | QA-002 | 点「启动」并打开应用（飞牛 App 或桌面网页） | 打开手机端观察页；空状态显示三步引导与「复制接入命令」 |
 | QA-003 | 看桌面/启动器图标 | 新图标：深色取景框 + 琥珀色指针（不是飞牛图标） |
-| QA-004 | `fn-agent-browser --version`（NAS 终端，已授权用户） | 输出 `1.2.3` |
+| QA-004 | `fn-agent-browser --version`（NAS 终端，已授权用户） | 输出 `1.2.4` |
 | QA-005 | 应用中心停止再启动应用 | 正常恢复；设置（令牌、开关、Profile）保留 |
 
 ### 1. 首次开通（P0）
