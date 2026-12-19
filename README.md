@@ -33,6 +33,7 @@ JS
 - 命令在 `/usr/local/bin/fn-agent-browser`（由应用自动链接）。
 - 脚本 API 与 ego-lite 的 ego-browser 一致：`createTaskSpace/useTaskSpace`、`page.goto/click/fill/snapshot`、弹窗、对话框、iframe 等。运行 `fn-agent-browser skill` 查看 fnOS 使用指南，`fn-agent-browser skill --sdk` 查看完整 SDK 参考。
 - 一个脚本一轮；跨轮状态靠空间名（`useTaskSpace("名字")`）保持。
+- 机器可读输出：`fn-agent-browser nodejs --json` 输出单个 JSON 文档（含错误码）；`--repl` 单连接逐行执行脚本。`await bridgeInfo()` 可查询版本、Chrome 版本、调用方身份与空间数。
 
 ### 远程（另一台机器）
 
@@ -61,18 +62,23 @@ JS
 - 「键盘」：点页面输入框会自动弹出手机键盘并转发中文输入法；也可手动点「键盘」开关。输入法回车/退格/方向键均转发；组合输入有预览条。
 - 「选字」：在页面上拖动框选文字，弹出复制面板。
 - 「后退」「回顶」「全屏」：全屏失败时进入沉浸模式，右上角退出。
+- 外观跟随系统/飞牛 App 深浅色；横屏时上下栏自动隐藏，顶部「工具栏」按钮可调出/收起。
 - 观察模式下只能看；点「接管」后才能操作，此时 Agent 的调用会被暂停，交还后继续。
 
 ## 打包
 
 ```bash
-npm test                 # 65 项单元/集成测试
+npm test                 # 106 项单元/集成测试
 npm run fetch-chromium   # 首次：下载 Chrome for Testing 159 到 vendor/chromium
 npm run build-sdk        # 首次：按锁定提交构建 ego-lite SDK 到 vendor/ego-sdk
 npm run build-fpk        # 生成 dist/fn-agent-browser-<version>.fpk（未签名）
 ```
 
 上架签名（官方流程）：生成 CSR → 开发者中心申请并下载证书 → `fnpack cert import -key developer.key -crt developer.crt` → 用 `fnpack build -d .build/fpk` 签名打包 → 开发者中心上传、填写截图/说明、提交审核、发布上线。私钥只留本地。
+
+## 小范围内测
+
+内测范围、开通步骤、真机验收清单与安全边界见 [`docs/BETA.md`](docs/BETA.md)。
 
 ## 常见问题
 
