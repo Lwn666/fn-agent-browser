@@ -1,4 +1,12 @@
 const SDK_ID_BASE = 10_000_000;
+const DEFAULT_CDP_TIMEOUT_MS = 30000;
+
+function cdpTimeoutMs() {
+  const raw = process.env.FNAB_CDP_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_CDP_TIMEOUT_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_CDP_TIMEOUT_MS;
+}
 
 class WebSocketTransport {
   #ws;
@@ -115,6 +123,10 @@ export class CdpConnection {
         this.#closed = true;
         for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
         this.#pending.clear();
+        for (const entry of this.#sdkPending.values()) {
+          if (entry && entry.timer) clearTimeout(entry.timer);
+        }
+        this.#sdkPending.clear();
         for (const fn of this.#closeListeners) {
           try {
             fn();
@@ -144,6 +156,7 @@ export class CdpConnection {
       const pendingEntry = this.#sdkPending.get(msg.id);
       if (pendingEntry !== undefined) {
         this.#sdkPending.delete(msg.id);
+        if (pendingEntry.timer) clearTimeout(pendingEntry.timer);
         const sdkId = pendingEntry.sdkId;
         msg.id = sdkId;
         for (const fn of this.#sdkResponseListeners) fn(pendingEntry.meta, msg);
@@ -176,12 +189,36 @@ export class CdpConnection {
     this.#eventOwner = typeof fn === "function" ? fn : null;
   }
 
-  send(method, params = {}, sessionId = undefined) {
+  send(method, params = {}, sessionId = undefined, timeoutMs = undefined) {
     const id = this.#nextId++;
     const payload = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
+    const limit = timeoutMs === undefined ? cdpTimeoutMs() : timeoutMs;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      let timer = null;
+      const entry = {
+        resolve: (value) => {
+          if (timer) clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          if (timer) clearTimeout(timer);
+          reject(error);
+        },
+      };
+      if (limit > 0) {
+        // D1: a frozen page or wedged Chrome must not leave a bridge-side CDP
+        // call pending forever.
+        timer = setTimeout(() => {
+          if (this.#pending.get(id) !== entry) return;
+          this.#pending.delete(id);
+          const error = new Error(`CDP command ${method} timed out after ${limit}ms`);
+          error.code = "EGO_OPERATION_FAILED";
+          reject(error);
+        }, limit);
+        timer.unref?.();
+      }
+      this.#pending.set(id, entry);
       this.#transport.send(JSON.stringify(payload));
     });
   }
@@ -224,11 +261,22 @@ export class CdpConnection {
       return;
     }
     const browserId = this.#nextSdkId++;
-    this.#sdkPending.set(browserId, {
+    const pendingEntry = {
       sdkId: msg.id,
       callerKey: context && context.callerKey ? context.callerKey : null,
       meta: { method: msg.method, params: msg.params || {}, context },
-    });
+      timer: null,
+    };
+    const limit = cdpTimeoutMs();
+    if (limit > 0) {
+      // The SDK has its own 15s response timeout; drop stale bridge-side
+      // bookkeeping if the response never arrives.
+      pendingEntry.timer = setTimeout(() => {
+        if (this.#sdkPending.get(browserId) === pendingEntry) this.#sdkPending.delete(browserId);
+      }, limit);
+      pendingEntry.timer.unref?.();
+    }
+    this.#sdkPending.set(browserId, pendingEntry);
     this.#transport.send(JSON.stringify({ ...msg, id: browserId }));
   }
 

@@ -15,7 +15,13 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   const entries = new Map();
   let remoteServer = null;
   let remotePort = null;
-  const roundTimeoutMs = Number(process.env.FNAB_ROUND_TIMEOUT_MS) || 0;
+  // D1: a round must never hang a caller forever. Default 10 minutes; set
+  // FNAB_ROUND_TIMEOUT_MS=0 to disable, or a smaller value for tests.
+  const DEFAULT_ROUND_TIMEOUT_MS = 10 * 60 * 1000;
+  const rawRoundTimeout = process.env.FNAB_ROUND_TIMEOUT_MS;
+  const roundTimeoutMs = rawRoundTimeout === undefined || rawRoundTimeout === ""
+    ? DEFAULT_ROUND_TIMEOUT_MS
+    : Math.max(0, Number(rawRoundTimeout) || 0);
 
   function getEntry(caller) {
     const key = callerKey(caller);
@@ -208,53 +214,92 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
             caller.profileId = still.profileId || caller.profileId;
           }
           const entry = getEntry(caller);
-          entry.chain = entry.chain.then(
-            () =>
-              new Promise((resolve) => {
-                entry.conn = socket;
-                entry.currentCaller = { ...caller };
-                const id = ++roundSeq;
-                if (audit) audit.record({ event: "round.start", caller: entry.currentCaller, round: id });
-                // Flush takeover notices that arrived while this caller had no
-                // active round (e.g. between MCP tool calls).
-                if (entry.pendingNotices && entry.pendingNotices.length) {
-                  for (const notice of entry.pendingNotices.splice(0)) {
-                    if (!socket.destroyed) writeJsonLine(socket, { type: "out", stream: "stderr", chunk: notice });
-                  }
-                }
-                let settled = false;
-                const finish = () => {
-                  if (settled) return;
-                  settled = true;
-                  if (entry.pendingRounds.get(id) === pending) entry.pendingRounds.delete(id);
-                  if (entry.conn === socket) entry.conn = null;
-                  resolve();
-                };
-                const pending = { resolve: finish, timer: null };
-                if (roundTimeoutMs > 0) {
-                  pending.timer = setTimeout(() => {
+          entry.chain = entry.chain
+            .then(
+              () =>
+                new Promise((resolve) => {
+                  entry.conn = socket;
+                  entry.currentCaller = { ...caller };
+                  const id = ++roundSeq;
+                  let settled = false;
+                  const pending = { resolve: null, timer: null };
+                  const finish = () => {
                     if (settled) return;
-                    if (audit) audit.record({ event: "round.timeout", caller: entry.currentCaller, round: id });
-                    try { entry.host.kill(); } catch { /* ignore */ }
-                    if (socket && !socket.destroyed) {
-                      writeJsonLine(socket, { type: "out", stream: "stderr", chunk: `round timed out after ${roundTimeoutMs}ms\n` });
-                      writeJsonLine(socket, { type: "done", code: 1 });
+                    settled = true;
+                    if (entry.pendingRounds.get(id) === pending) entry.pendingRounds.delete(id);
+                    if (entry.conn === socket) entry.conn = null;
+                    resolve();
+                  };
+                  pending.resolve = finish;
+                  const failRound = (error) => {
+                    const message = String((error && error.message) || error);
+                    process.stderr.write(`[bridge] round failed: ${message}\n`);
+                    try {
+                      if (audit) audit.record({ event: "round.error", caller: entry.currentCaller, round: id, error: message });
+                    } catch { /* ignore */ }
+                    try {
+                      if (socket && !socket.destroyed) {
+                        writeJsonLine(socket, { type: "out", stream: "stderr", chunk: `round failed: ${message}\n` });
+                        writeJsonLine(socket, { type: "done", code: 1, failure: { message, errorCode: "EGO_OPERATION_FAILED" } });
+                      }
+                    } catch { /* ignore */ }
+                    finish();
+                  };
+                  try {
+                    if (audit) audit.record({ event: "round.start", caller: entry.currentCaller, round: id });
+                    // Flush takeover notices that arrived while this caller had no
+                    // active round (e.g. between MCP tool calls).
+                    if (entry.pendingNotices && entry.pendingNotices.length) {
+                      for (const notice of entry.pendingNotices.splice(0)) {
+                        if (!socket.destroyed) writeJsonLine(socket, { type: "out", stream: "stderr", chunk: notice });
+                      }
                     }
-                    finish();
-                  }, roundTimeoutMs);
-                  pending.timer.unref?.();
-                }
-                entry.pendingRounds.set(id, pending);
-                socket.once("close", () => {
-                  if (entry.pendingRounds.has(id)) {
-                    entry.host.kill();
-                    entry.pendingRounds.delete(id);
-                    finish();
+                    if (roundTimeoutMs > 0) {
+                      pending.timer = setTimeout(() => {
+                        if (settled) return;
+                        if (audit) audit.record({ event: "round.timeout", caller: entry.currentCaller, round: id });
+                        try { entry.host.kill(); } catch { /* ignore */ }
+                        if (socket && !socket.destroyed) {
+                          writeJsonLine(socket, { type: "out", stream: "stderr", chunk: `round timed out after ${roundTimeoutMs}ms\n` });
+                          writeJsonLine(socket, {
+                            type: "done",
+                            code: 1,
+                            failure: { message: `round timed out after ${roundTimeoutMs}ms`, errorCode: "FNAB_ROUND_TIMEOUT" },
+                          });
+                        }
+                        finish();
+                      }, roundTimeoutMs);
+                      pending.timer.unref?.();
+                    }
+                    entry.pendingRounds.set(id, pending);
+                    socket.once("close", () => {
+                      if (entry.pendingRounds.has(id)) {
+                        entry.host.kill();
+                        entry.pendingRounds.delete(id);
+                        finish();
+                      }
+                    });
+                    entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy(caller) : null });
+                  } catch (error) {
+                    failRound(error);
                   }
-                });
-                entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy(caller) : null });
-              }),
-          );
+                }),
+            )
+            .catch((error) => {
+              // D2: a rejection must never poison this caller's queue.
+              const message = String((error && error.message) || error);
+              process.stderr.write(`[bridge] round chain error: ${message}\n`);
+              try {
+                if (audit) audit.record({ event: "round.error", caller: entry.currentCaller, error: message });
+              } catch { /* ignore */ }
+              try {
+                if (socket && !socket.destroyed) {
+                  writeJsonLine(socket, { type: "out", stream: "stderr", chunk: `round failed: ${message}\n` });
+                  writeJsonLine(socket, { type: "done", code: 1, failure: { message, errorCode: "EGO_OPERATION_FAILED" } });
+                }
+              } catch { /* ignore */ }
+              if (entry.conn === socket) entry.conn = null;
+            });
         }
       },
       (line) => {

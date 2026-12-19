@@ -500,6 +500,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       space.control = "user";
       space.controlReason = "manual_takeover";
       space.ownership = "agentDelegatedToUser";
+      space.userHold = true;
       if (audit) audit.record({ event: "takeover.hand-off", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
       if (onControlChange) onControlChange(space, "user", space.controlReason);
       return sendJson(res, 200, { ok: true, control: space.control });
@@ -508,6 +509,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       space.control = "agent";
       space.controlReason = null;
       space.ownership = "agent";
+      space.userHold = false;
       if (audit) audit.record({ event: "takeover.hand-back", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
       if (onControlChange) onControlChange(space, "agent", null);
       return sendJson(res, 200, { ok: true, control: space.control });

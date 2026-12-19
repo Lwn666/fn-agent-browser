@@ -46,6 +46,27 @@ let settled = false;
 let authed = false;
 let roundResolve = null;
 const timer = setTimeout(() => { if (!settled) { process.stderr.write("remote bridge did not answer within 10s\n"); socket.destroy(); process.exitCode = 1; } }, 10000);
+const DEFAULT_ROUND_TIMEOUT_MS = 11 * 60 * 1000;
+const ROUND_TIMEOUT_MS = (() => {
+  const raw = process.env.FNAB_CLI_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_ROUND_TIMEOUT_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_ROUND_TIMEOUT_MS;
+})();
+let roundTimer = null;
+function clearRoundTimer() {
+  if (roundTimer) { clearTimeout(roundTimer); roundTimer = null; }
+}
+function armRoundTimer() {
+  clearRoundTimer();
+  if (ROUND_TIMEOUT_MS <= 0) return;
+  roundTimer = setTimeout(() => {
+    process.stderr.write(`round timed out after ${ROUND_TIMEOUT_MS}ms waiting for the bridge\n`);
+    socket.destroy();
+    process.exitCode = 1;
+    if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
+  }, ROUND_TIMEOUT_MS);
+}
 
 function send(obj) { socket.write(JSON.stringify(obj) + "\n"); }
 function onLine(line) {
@@ -65,6 +86,7 @@ function onLine(line) {
     return;
   }
   if (msg.type === "done") {
+    clearRoundTimer();
     if (repl) {
       if (roundResolve) { const r = roundResolve; roundResolve = null; r(msg.code || 0); }
       return;
@@ -74,6 +96,7 @@ function onLine(line) {
     return;
   }
   if (msg.type === "fatal") {
+    clearRoundTimer();
     process.stderr.write((msg.message || "remote error") + "\n");
     socket.end();
     process.exitCode = 1;
@@ -84,7 +107,10 @@ function onLine(line) {
 socket.on("connect", () => {
   send({ type: "auth", token, client: "script" });
   // send run right after; bridge processes auth first (order preserved)
-  if (!repl) send({ type: "run", sdkPath: null, script });
+  if (!repl) {
+    armRoundTimer();
+    send({ type: "run", sdkPath: null, script });
+  }
 });
 socket.on("data", (chunk) => {
   buf += chunk.toString("utf8");
@@ -96,11 +122,13 @@ socket.on("data", (chunk) => {
 });
 socket.on("error", (error) => {
   clearTimeout(timer);
+  clearRoundTimer();
   process.stderr.write(`remote connection failed: ${error.message}\n`);
   process.exitCode = 1;
 });
 socket.on("close", () => {
   clearTimeout(timer);
+  clearRoundTimer();
   if (!settled && !process.exitCode) process.exitCode = 1;
   if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
 });
@@ -115,6 +143,7 @@ if (repl) {
     if (line === ".exit" || line === "exit") break;
     await new Promise((resolve) => {
       roundResolve = resolve;
+      armRoundTimer();
       send({ type: "run", sdkPath: null, script: line });
     });
   }

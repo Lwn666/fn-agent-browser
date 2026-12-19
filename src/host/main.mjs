@@ -49,10 +49,39 @@ process.stderr.write = (chunk, encoding, callback) => routeScriptWrite("stderr",
 const { ego, setSpaceId } = createEgo({ call });
 globalThis.ego = ego;
 
+const DEFAULT_EGO_CALL_TIMEOUT_MS = 120000;
+function egoCallTimeoutMs() {
+  const raw = process.env.FNAB_EGO_CALL_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_EGO_CALL_TIMEOUT_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_EGO_CALL_TIMEOUT_MS;
+}
+
 function call(method, args, spaceId, opts = {}) {
   return new Promise((resolve) => {
     const callId = opts.fireAndForget ? null : ++nextCallId;
-    if (callId !== null) pending.set(callId, resolve);
+    if (callId === null) {
+      sendFrame({ type: "egoCall", callId, method, args, spaceId });
+      return;
+    }
+    let timer = null;
+    const settle = (result) => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (pending.get(callId) === settle) pending.delete(callId);
+      resolve(result);
+    };
+    pending.set(callId, settle);
+    const limit = egoCallTimeoutMs();
+    if (limit > 0) {
+      // D1: do not let a wedged bridge hang the host script forever.
+      timer = setTimeout(() => {
+        settle({ ok: false, message: `bridge call ${method} timed out after ${limit}ms`, code: "EGO_OPERATION_FAILED" });
+      }, limit);
+      timer.unref?.();
+    }
     sendFrame({ type: "egoCall", callId, method, args, spaceId });
   });
 }

@@ -916,6 +916,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         if (!target || !visibleTo(target, ctx)) {
           return fail(`Task space not found: ${id}`, "EGO_TASK_SPACE_NOT_FOUND");
         }
+        // D5: a manual takeover from the phone page holds control until the
+        // user taps hand-back; the agent cannot claim it back on its own.
+        if (target.userHold) {
+          return fail(target.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+        }
         target.ownership = "agent";
         target.control = "agent";
         target.controlReason = null;
@@ -945,6 +950,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         space.ownership = "user";
         space.control = "user";
         space.controlReason = "manual_takeover";
+        space.userHold = false;
         return { ok: true, value: `${space.id} task space completed.` };
       }
 
@@ -956,6 +962,12 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       }
 
       case "takeOverTaskSpace": {
+        // D5: takeOverTaskSpace is the documented resume path after an
+        // agent-initiated handOffTaskSpace, but it must not override a manual
+        // takeover made from the phone page.
+        if (space.userHold) {
+          return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+        }
         space.control = "agent";
         space.controlReason = null;
         space.ownership = "agent";

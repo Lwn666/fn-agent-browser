@@ -1,12 +1,13 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 17:45（+08:00）
+更新时间：2026-12-19 20:35（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.8**，包 `dist/fn-agent-browser-1.2.8.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.8，含 QA 清单第 6 节）
-- 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
+- 当前版本 **1.2.9**，包 `dist/fn-agent-browser-1.2.9.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.9，含 QA 清单第 6 节）
+- 1.2.9：修复代码复核 D1/D2/D5（全链路超时、chain 毒性、手机接管 userHold）。
+- 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
 
@@ -15,7 +16,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.8.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.9.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -254,6 +255,24 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - Z14：SDK 补丁 023（downloads.ts `hasOtherLiveWaiter` 仅删除普通文件，waiters/ 里的非空目录不再触发 EISDIR 使远程宿主崩溃）
 - Z15：`main.mjs` 启动最开始注册 SIGTERM/SIGINT；`fpk/cmd/main stop` 按 socket 路径清理遗留 peercred-proxy；启动时残留代理清理覆盖 gateway socket；清理安装版现有 2 个孤儿代理
 - 测试 138/138（新增 Z14 用例）
+
+## 1.2.9 已完成并安装（代码复核 D1/D2/D5）
+
+- D1 全链路超时（原：CDP send 无定时、轮次超时默认 0、CLI/remote-client 等待无上限，页面卡死时 Skill 调用方永久假死）：
+  - `src/bridge/cdp.mjs`：`send()` 默认 30s 超时（`FNAB_CDP_TIMEOUT_MS`，0 关闭），超时删除 pending 并 reject；`#sdkPending` 30s 清理
+  - `src/bridge/server.mjs`：轮次超时默认 10 分钟（`FNAB_ROUND_TIMEOUT_MS=0` 关闭），超时杀宿主并向调用方返回 `done code=1` + `failure.errorCode=FNAB_ROUND_TIMEOUT`
+  - `src/host/main.mjs`：ego 调用默认 120s 超时（`FNAB_EGO_CALL_TIMEOUT_MS`），超时返回 `EGO_OPERATION_FAILED`
+  - `src/cli/main.mjs`：等待轮次默认 11 分钟（`FNAB_CLI_TIMEOUT_MS`，`--repl` 同样生效；`FNAB_CLI_TIMEOUT`）；自动拉起桥接等待 5s→30s
+  - `remote-client.mjs`：等待轮次默认 11 分钟（`FNAB_CLI_TIMEOUT_MS`）
+- D2 `src/bridge/server.mjs`：`entry.chain` 的轮次启动包裹 try/catch（错误写 stderr + `done code=1` 并 resolve），链尾追加 `.catch`，一次同步异常不再毒化该调用方后续所有轮次
+- D5 接管不可绕过：`state.mjs` 空间新增 `userHold`；手机页面 `hand-off` 置 `true`、`hand-back` 置 `false`；`claimTaskSpace`/`takeOverTaskSpace` 在 `userHold` 时返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；Agent 自己 `handOffTaskSpace()` 后的 `takeOverTaskSpace()` 仍可用（userHold 保持 false）
+- 测试 143/143（新增 `test/d1-d2-d5.test.mjs` 5 项）
+- 安装版 1.2.9 实测（安装版源码私有实例 + 安装版 CLI）：
+  - D1 CLI 等待超时：假桥不回包时 `FNAB_CLI_TIMEOUT_MS=300` → `{"ok":false,"errorCode":"FNAB_CLI_TIMEOUT"}`
+  - D1 轮次超时：`FNAB_ROUND_TIMEOUT_MS=3000` 跑 `await new Promise(()=>{})` → `FNAB_ROUND_TIMEOUT` + stderr `round timed out after 3000ms`；同一调用方下一轮 `listTaskSpaces()` 正常（AFTER=0）
+  - D1 桥接 CDP 超时：页面 `while(true)` 冻结渲染进程后 `snapshot()` → `SNAP=EGO_OPERATION_FAILED|CDP command Page.getFrameTree timed out after 300ms|ms=1205`（不再挂死）
+  - D2 链恢复：`spawn` 同步抛错时两轮均收到 `done code=1`（doneCount=2，调用方队列未被毒化）
+  - D5 手机接管：`POST hand-off` 后 `takeOverTaskSpace`/`claimTaskSpace` 均返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；`hand-back` 后 `takeOverTaskSpace` 恢复 ok；Agent 自己 `handOffTaskSpace()` → `takeOverTaskSpace()` 仍 ok
 
 ## 已知未完成（按报告优先级）
 

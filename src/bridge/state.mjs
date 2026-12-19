@@ -275,6 +275,10 @@ export function createSpace({ id, name, profileId, profileName, tabs }) {
     activeTargetId: tabs[0] || null,
     control: "agent",
     controlReason: null,
+    // D5: set when the user manually takes over from the phone page. While
+    // true, agent-side claimTaskSpace/takeOverTaskSpace cannot reclaim control;
+    // only the phone's hand-back clears it.
+    userHold: false,
     agentState: "",
     lastActiveAt: localIso(),
   };

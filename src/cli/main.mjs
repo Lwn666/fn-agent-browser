@@ -19,6 +19,15 @@ const root = path.resolve(here, "../..");
 const defaultSdkPath = path.join(root, "vendor/ego-sdk/index.js");
 const bridgeMain = path.resolve(here, "../bridge/main.mjs");
 
+// D1: the CLI must not wait forever for a bridge/host that stopped answering.
+const DEFAULT_CLI_TIMEOUT_MS = 11 * 60 * 1000;
+function cliTimeoutMs() {
+  const raw = process.env.FNAB_CLI_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_CLI_TIMEOUT_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_CLI_TIMEOUT_MS;
+}
+
 const USAGE = `fn-agent-browser — drive a headless browser on fnOS from an agent
 
 Usage:
@@ -63,7 +72,9 @@ async function ensureBridge() {
     env: process.env,
   });
   child.unref();
-  for (let i = 0; i < 100; i++) {
+  // D1: cold-starting the bridge can include launching Chrome on a busy NAS;
+  // wait up to 30s before giving up.
+  for (let i = 0; i < 600; i++) {
     await new Promise((resolve) => setTimeout(resolve, 50));
     try {
       return await connectOnce();
@@ -239,9 +250,14 @@ async function runNodejs(args) {
     let invalid = false;
     let protocolError = null;
     let finished = false;
+    let waitTimer = null;
     const finish = (result) => {
       if (finished) return;
       finished = true;
+      if (waitTimer) {
+        clearTimeout(waitTimer);
+        waitTimer = null;
+      }
       socket.end();
       if (!json) {
         resolve(result.code);
@@ -283,6 +299,16 @@ async function runNodejs(args) {
       },
     );
     socket.on("close", () => finish({ code: invalid ? 1 : 1 }));
+    const limit = cliTimeoutMs();
+    if (limit > 0) {
+      waitTimer = setTimeout(() => {
+        const message = `round timed out after ${limit}ms waiting for the bridge`;
+        if (json) collected.stderr += `${message}\n`;
+        else process.stderr.write(`${message}\n`);
+        finish({ code: 1, failure: { message, errorCode: "FNAB_CLI_TIMEOUT" } });
+      }, limit);
+      waitTimer.unref?.();
+    }
     writeJsonLine(socket, { type: "run", sdkPath, script });
   });
 }
@@ -299,7 +325,10 @@ async function runRepl(socket, sdkPath, json, mode) {
   const settle = (code, failure) => {
     const r = round;
     round = null;
-    if (r) r.resolve({ code, out: r.out, err: r.err, failure: failure || null, startedAt: r.startedAt });
+    if (r) {
+      if (r.timer) clearTimeout(r.timer);
+      r.resolve({ code, out: r.out, err: r.err, failure: failure || null, startedAt: r.startedAt });
+    }
   };
   createJsonLineReader(
     socket,
@@ -343,7 +372,18 @@ async function runRepl(socket, sdkPath, json, mode) {
     if (!line) continue;
     if (line === ".exit" || line === "exit") break;
     const result = await new Promise((resolve) => {
-      round = { resolve, out: "", err: "", startedAt: Date.now() };
+      round = { resolve, out: "", err: "", startedAt: Date.now(), timer: null };
+      const limit = cliTimeoutMs();
+      if (limit > 0) {
+        round.timer = setTimeout(() => {
+          if (!round) return;
+          const message = `round timed out after ${limit}ms waiting for the bridge`;
+          if (json) round.err += `${message}\n`;
+          else process.stderr.write(`${message}\n`);
+          settle(1, { message, errorCode: "FNAB_CLI_TIMEOUT" });
+        }, limit);
+        round.timer.unref?.();
+      }
       writeJsonLine(socket, { type: "run", sdkPath, script: line });
     });
     if (json) {
