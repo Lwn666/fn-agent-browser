@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, gatewayRequest = null, filePolicy = null }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -29,10 +29,13 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       pendingRounds: new Map(),
       host: null,
     };
+    const wrapper = spawnForCaller ? spawnForCaller(key, caller) : null;
+    const baseArgs = nodeArgsForCaller ? nodeArgsForCaller(key, caller) : [];
     entry.host = createHostLink({
       hostScript,
       env: stateDirForCaller ? stateDirForCaller(key) : undefined,
-      nodeArgs: nodeArgsForCaller ? nodeArgsForCaller(key, caller) : [],
+      command: wrapper && wrapper.command ? wrapper.command : process.execPath,
+      nodeArgs: wrapper && Array.isArray(wrapper.prefix) ? [...wrapper.prefix, ...baseArgs] : baseArgs,
       onExit() {
         for (const [id, resolve] of [...entry.pendingRounds.entries()]) {
           entry.pendingRounds.delete(id);
@@ -113,6 +116,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           peerState = "trusted";
           caller.tokenId = identity.id;
           caller.tokenName = identity.name;
+          caller.profileId = identity.profileId || "default";
           writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
           return;
         }
@@ -243,7 +247,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       });
       await chmod(socketPath, 0o600);
     },
-    async listenRemote({ port, host = "0.0.0.0" } = {}) {
+    async listenRemote({ port, host = "127.0.0.1" } = {}) {
       if (!port) return null;
       remoteServer = net.createServer((socket) => handleConnection(socket, "remote"));
       await new Promise((resolve, reject) => {
@@ -255,6 +259,17 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         });
       });
       return { port: remotePort, host };
+    },
+    // D6: switch the remote listener between loopback-only and LAN without a
+    // package restart (设置 → 安全「允许局域网远程接入」).
+    async rebindRemote({ host } = {}) {
+      if (!remoteServer || !remotePort) return null;
+      const port = remotePort;
+      const old = remoteServer;
+      remoteServer = null;
+      try { old.closeAllConnections?.(); } catch { /* ignore */ }
+      await new Promise((resolve) => old.close(() => resolve()));
+      return this.listenRemote({ port, host });
     },
     remoteAddress() {
       return remotePort ? { port: remotePort } : null;

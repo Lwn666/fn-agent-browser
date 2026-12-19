@@ -105,7 +105,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -207,7 +207,9 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         allowLoopback: state.allowLoopback(),
         allowUploads: state.allowUploads(),
         allowDownloads: state.allowDownloads(),
+        allowRemoteLan: state.allowRemoteLan(),
         downloadDir: effectiveDownloadDir(),
+        profiles: state.profiles(),
         version,
         audit: audit ? audit.recent(50).map(decorate) : [],
         auditTail: audit ? audit.recent(100).map(decorate) : [],
@@ -335,6 +337,54 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 200, payload);
     }
 
+    if (req.method === "GET" && pathname === "/api/profiles") {
+      return sendJson(res, 200, { profiles: state.profiles() });
+    }
+
+    if (req.method === "POST" && pathname === "/api/profiles") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      const profile = state.createProfile(body.name);
+      if (audit) audit.record({ event: "admin.profile.create", user: String(req.headers["x-trim-userid"] || ""), profileId: profile.id, name: profile.name });
+      return sendJson(res, 200, { profile, profiles: state.profiles() });
+    }
+
+    const profileMatch = /^\/api\/profiles\/([^/]+)$/.exec(pathname);
+    if (profileMatch && req.method === "DELETE") {
+      const profileId = decodeURIComponent(profileMatch[1]);
+      const inUse = state.spaces().some((s) => (s.profileId || "default") === profileId);
+      if (inUse) return sendJson(res, 409, { error: "该 Profile 仍有任务空间在使用，先关闭空间再删除" });
+      const ok = state.deleteProfile(profileId);
+      if (!ok) return sendJson(res, 404, { error: "profile not found or default" });
+      if (audit) audit.record({ event: "admin.profile.delete", user: String(req.headers["x-trim-userid"] || ""), profileId });
+      return sendJson(res, 200, { ok: true, profiles: state.profiles() });
+    }
+
+    if (req.method === "POST" && pathname === "/api/remote-lan") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      const allow = state.setAllowRemoteLan(!!body.allow);
+      let remoteHost = allow ? "0.0.0.0" : "127.0.0.1";
+      if (audit) audit.record({ event: "admin.remote_lan", user: String(req.headers["x-trim-userid"] || ""), allow });
+      if (typeof onRemoteLanChange === "function") {
+        try {
+          const result = await onRemoteLanChange(allow);
+          if (result && result.host) remoteHost = result.host;
+        } catch (error) {
+          return sendJson(res, 500, { error: `已保存，但重新绑定远程端口失败：${error.message}`, allowRemoteLan: allow });
+        }
+      }
+      return sendJson(res, 200, { allowRemoteLan: allow, remoteHost });
+    }
+
     if (req.method === "GET" && pathname === "/api/help") {
       let skill = "";
       try {
@@ -359,9 +409,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       } catch (error) {
         return sendJson(res, 400, { error: error.message });
       }
-      const created = state.createToken(body.name);
-      if (audit) audit.record({ event: "admin.token.create", user: String(req.headers["x-trim-userid"] || ""), tokenId: created.id, name: created.name });
-      return sendJson(res, 200, { token: created.token, id: created.id, name: created.name, tokens: state.tokens() });
+      const created = state.createToken(body.name, typeof body.profileId === "string" ? body.profileId : undefined);
+      if (!created) return sendJson(res, 400, { error: "profile not found" });
+      if (audit) audit.record({ event: "admin.token.create", user: String(req.headers["x-trim-userid"] || ""), tokenId: created.id, name: created.name, profileId: created.profileId });
+      return sendJson(res, 200, { token: created.token, id: created.id, name: created.name, profileId: created.profileId, tokens: state.tokens() });
     }
 
     const tokenMatch = /^\/api\/tokens\/([^/]+)$/.exec(pathname);

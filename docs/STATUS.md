@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 14:20（+08:00）
+更新时间：2026-12-19 15:10（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.34**，包 `dist/fn-agent-browser-1.0.34.fpk`，已安装运行于 NAS。
+- 当前版本 **1.1.0**，包 `dist/fn-agent-browser-1.1.0.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.34.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.1.0.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -177,14 +177,21 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 实测：安装版 `app.sock` 调 `/app/fn-agent-browser/api/shared-paths` 返回 `{"ok":true,"paths":[]}`（真实开放平台接口连通）；`TrimApiUsers` 已包含 `fn-agent-browser`、bridge 环境变量有 `TRIM_API_TOKEN`；独立浏览器点击授权按钮跳到 `/app-auth/pick-shared-file?...`
 - 测试 120/120（新增 `test/shared-paths.test.mjs` 3 项）
 
+## 1.1.0 已完成并安装（阶段 3 安全收口 + 阶段 5 多 Profile + 图标 + 内测包）
+
+- **G10 / N2 多 Profile**：新增 `src/bridge/profile-pool.mjs`（每个 Profile 独立 Chrome 进程 + user-data-dir + CDP hub；默认 Profile 沿用 `chrome-profile`，其余在 `<home>/profiles/<id>/chrome-profile`）；`state.profiles()/createProfile()/deleteProfile()` 持久化；gateway `GET/POST /api/profiles`、`DELETE /api/profiles/:id`；`createTaskSpace(name,{profileId})` 用对应 Profile 的 Chrome；bindings/viewer 按 space.profileId 路由；每个远程令牌自动绑定独立 Profile（旧令牌自动迁移），`listProfiles` 只返回自己 Profile，远程跨 Profile 建空间被拒
+- **S2 / S3 沙箱**：远程令牌宿主进程在 `unshare -rn` 的独立用户+网络命名空间运行（`sandbox.mjs` `remoteSandboxNetwork()` + `host-link`/`server` 支持 wrapper），不能直连网络（fetch/loopback 均失败）；Node 权限模型不变（读不到 state.json/audit.log/Chrome Profile/系统文件、不能起子进程）
+- **D6**：远程端口默认只监听 `127.0.0.1`（`cmd/main` 不再默认 0.0.0.0，`FNAB_REMOTE_HOST` 可覆盖）；gateway `POST /api/remote-lan {allow}` 即时重绑（`bridge.rebindRemote`），设置→安全 新增「允许局域网其他设备访问远程端口」开关；外网建议 SSH 隧道/VPN（BETA.md §5）
+- **图标**：重新设计 `fpk/ICON.PNG`（64）、`fpk/ICON_256.PNG`（256）、`fpk/app/ui/images/icon_64.png`、`icon_256.png`——深色取景框 + 琥珀色指针，不再使用飞牛图标
+- **内测包与文档**：`dist/fn-agent-browser-1.1.0.fpk`；`docs/BETA.md` 更新到 1.1.0（含局域网远程开关、多 Profile、沙箱、目录授权说明）；`docs/RELEASE.md` 更新到 1.1.0
+- 测试 123/123（新增 `test/profiles-sandbox.test.mjs` 3 项：多 Profile Cookie 隔离 + 令牌绑定 Profile；远程沙箱断网/禁读；远程端口默认 loopback + 管理员开启局域网）
+
 ## 已知未完成（按报告优先级）
 
-- N2 完全修复需多 Profile（G10）
-- S2/S3 远程脚本同用户任意代码（需沙箱）
-- D6 明文 TCP（文档说明）
-- G2/G3/G4/G6/G10–G17/G20（签名上架、令牌自助、--json、多 Profile、Cookie/Storage API、网络拦截、设备模拟、PDF 等）
-- G2/G5/G6 令牌自助管理、远程可观测性、`--json` 输出
-- G10–G17 多 Profile、Cookie/Storage 高阶 API、网络拦截、设备模拟、PDF 等
+- G20 签名打包（需飞牛开发者中心证书；`--nosign` 仅本地内测）
+- G18/T1 真机验收（需用户手机）
+- T2/T3/T4 复测（多令牌隔离、重启后 Profile 持久、回环开关）——待测试对话
+- 上架素材截图（需真机）
 
 ## 手机端功能速查
 

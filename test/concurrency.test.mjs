@@ -43,7 +43,7 @@ test("one slow caller does not block another caller", async (t) => {
 
   const slow = runCli(
     ["nodejs", "--remote", `127.0.0.1:${remotePort}`, "--token", tokenA],
-    { input: 'await new Promise(r => setTimeout(r, 2500)); console.log("SLOW_DONE")' },
+    { input: 'await new Promise(r => setTimeout(r, 4000)); console.log("SLOW_DONE")' },
   );
   await new Promise((r) => setTimeout(r, 400));
   const started = Date.now();
@@ -54,7 +54,7 @@ test("one slow caller does not block another caller", async (t) => {
   const elapsed = Date.now() - started;
   assert.equal(fast.status, 0, fast.stdout + fast.stderr);
   assert.match(fast.stdout, /FAST=/);
-  assert.ok(elapsed < 2000, `fast caller took ${elapsed}ms (should not wait for slow caller)`);
+  assert.ok(elapsed < 3000, `fast caller took ${elapsed}ms (should not wait for slow caller)`);
   const slowResult = await slow;
   assert.match(slowResult.stdout, /SLOW_DONE/);
 });

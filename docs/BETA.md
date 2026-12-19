@@ -1,22 +1,26 @@
 # 小范围内测说明
 
-版本：1.0.30（未签名本地包，手动安装）
+版本：1.1.0（未签名本地包，手动安装）
 定位：给 AI Agent 用的真实浏览器（跑在飞牛 NAS 上），人在飞牛 App 里观察与接管。
 
 ## 1. 内测范围与前提
 
-- **网络**：仅局域网 / Tailscale / WireGuard 内使用。远程端口 18770 是明文 TCP，**不要**直接映射到公网；需要外网访问请走 SSH 隧道或 VPN（见 §5）。
-- **参与者**：3–5 个可信的人。每人一个远程令牌，或由管理员在「本机授权」勾选 NAS 系统用户。
-- **权限**：只有 fnOS 管理员能打开应用面板、创建/吊销令牌、改授权。
-- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.0.30.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
+- **网络**：远程端口默认只监听本机 `127.0.0.1`。需要从局域网其他机器用令牌接入时，在应用「设置 → 安全」打开「允许局域网其他设备访问远程端口（18770）」；它是明文 TCP，**不要**直接映射到公网；外网访问请走 SSH 隧道或 VPN（见 §5）。
+- **参与者**：3–5 个可信的人。每人一个远程令牌（各自绑定独立浏览器 Profile），或由管理员在「本机授权」勾选 NAS 系统用户。
+- **权限**：只有 fnOS 管理员能打开应用面板、创建/吊销令牌、改授权、管理 Profile。
+- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.1.0.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
 
 ## 2. 开通步骤
 
 1. 安装并启动「Agent 浏览器」，在飞牛 App 中打开。
 2. 底部「更多」→「设置」：
    - **本机授权**：勾选允许运行 `fn-agent-browser` 命令的 NAS 用户（如 ClaudeCode）。
-   - **远程令牌**：输入名称 → 创建 → 复制一次性显示的 `fnab_...` 令牌和接入命令。
-   - **安全**：「允许访问本机回环地址」默认关闭，仅在 Agent 需要访问 NAS 本机服务时临时打开，用完关掉。
+   - **远程令牌**：输入名称 → 创建 → 复制一次性显示的 `fnab_...` 令牌和接入命令。每个令牌自动绑定一个独立浏览器 Profile（看不到本机默认 Profile 的登录态，令牌之间也互不共享 Cookie）。
+   - **安全**：
+     - 「允许局域网其他设备访问远程端口（18770）」：默认关闭（仅本机）；要从另一台电脑连远程 Agent 时打开。
+     - 「允许访问本机回环地址」默认关闭，仅在 Agent 需要访问 NAS 本机服务时临时打开，用完关掉。
+     - 「允许 Agent 下载/上传文件」默认关闭；下载目录可用「选择文件夹授权…」调用飞牛官方目录选择器授权文件夹并一键设为下载目录（旧版飞牛 App 会自动打开网页版授权页）。
+     - 「浏览器 Profile」：可新建/删除独立 Profile，本机 Agent 可用 `createTaskSpace("名称", { profileId })` 指定。
 3. 把 `fn-agent-browser skill` 的输出发给 Agent 作为使用说明。
 
 ## 3. 给 Agent 的接入方式
@@ -32,7 +36,7 @@ console.log(await page.snapshot());
 JS
 ```
 
-远程（另一台机器，Node ≥18 可直接用单文件客户端）：
+远程（另一台机器，Node ≥18 可直接用单文件客户端；先在设置→安全打开「允许局域网访问远程端口」）：
 
 ```bash
 fn-agent-browser nodejs --remote <NAS-IP>:18770 --token fnab_xxxxxxxx <<'JS'
@@ -41,11 +45,11 @@ JS
 # 或：node remote-client.mjs --remote <NAS-IP>:18770 --token fnab_... < script.js
 ```
 
-常用能力：`page.goto/click/fill/snapshot/screenshot/pdf/readableText`、`page.setViewport/resetViewport`、`page.cookies/storage`、`page.consoleLogs()`、`page.networkLog()`、`bridgeInfo()`、`--json`、`--repl`。完整列表见 `skill/SKILL.md`。
+常用能力：`page.goto/click/fill/snapshot/screenshot/pdf/readableText`、`page.setViewport/resetViewport`、`page.cookies/storage`、`page.consoleLogs()`、`page.networkLog()`、`page.route()/unroute()`、`page.goBack()/goForward()`、`profiles()`、`createTaskSpace(name, { profileId })`、`bridgeInfo()`、`--json`、`--repl`。完整列表见 `skill/SKILL.md`。
 
 ## 4. 真机验收清单（内测前由管理员在手机上过一遍）
 
-- [ ] 安装后飞牛 App 打开应用，能正常看到顶部空间栏与底部 5 个按钮
+- [ ] 安装后飞牛 App 打开应用，图标为新的取景框+指针图标，顶部空间栏与底部 5 个按钮正常
 - [ ] Agent 创建空间后画面实时出现，顶部显示「<Agent名> 控制中」，点「接管」后画面可操作
 - [ ] 触屏：单指拖动滚动（有惯性）、轻点点击、双指缩放 1×–4×、放大后拖动
 - [ ] 「鼠标」模式：小箭头随滑动移动，轻点点击，双指滚动
@@ -55,16 +59,17 @@ JS
 - [ ] 横屏：上下栏自动隐藏、画面占满；顶部「工具栏」按钮可调出/收起；闲置自动隐藏
 - [ ] 深浅色：跟随系统/飞牛 App 切换后界面自动变浅色/深色
 - [ ] 多空间切换（顶部空间条）与多标签切换（标签条）
-- [ ] 设置面板：本机授权、远程令牌（创建/吊销）、安全开关、操作日志、关于
+- [ ] 设置面板：本机授权、远程令牌（创建/吊销、显示绑定 Profile）、安全开关（回环/下载/上传/局域网远程/Profile 管理/目录授权）、操作日志、关于
+- [ ] 下载目录：「选择文件夹授权…」能打开飞牛目录选择器并设为下载目录（旧版 App 打开网页版授权页）
 
-## 5. 安全边界（D6）
+## 5. 安全边界（D6 / S2 / S3）
 
-- 18770 明文 TCP、无 TLS。**只在内网使用**；外网访问用 SSH 隧道（`ssh -L 18770:127.0.0.1:18770 nas`）或 Tailscale/WireGuard。
-- 持有远程令牌的 Agent 可以在 NAS 上以 `fn-agent-browser` 用户身份运行任意 Node 脚本（受该用户文件权限与 Node 权限模型限制：读不到应用私有数据、Chrome Profile、`/etc/passwd`，不能起子进程），但**能访问 NAS 网络**。只把令牌发给可信的 Agent，不用时及时吊销。
-- 远程令牌与浏览器共享同一个 Chrome Profile（登录态、Cookie）。**不要**把令牌发给不可信或互相隔离要求的 Agent（多 Profile 在后续版本提供）。
-- 浏览器默认拦截回环地址、链路本地元数据地址与 `file://`/`chrome://`/`view-source:` 等本地协议；下载默认拒绝；上传/下载 API 明确报错。
+- 远程端口（18770）默认只绑定 `127.0.0.1`；在「设置 → 安全」打开「允许局域网访问远程端口」后才会监听 `0.0.0.0`（明文 TCP、无 TLS，可随时关回）。**只在内网使用**；外网访问用 SSH 隧道（`ssh -L 18770:127.0.0.1:18770 nas`）或 Tailscale/WireGuard。
+- 持有远程令牌的 Agent 可以在 NAS 上运行 Node 脚本，但宿主进程运行在独立的用户+网络命名空间里（`unshare -rn`）并受 Node 权限模型限制：**不能直连网络**（访问网页只能通过策略受控的浏览器）、读不到应用私有数据（`state.json`/`audit.log`）、Chrome Profile 与 `/etc/passwd`、不能起子进程。仍只把令牌发给可信的 Agent，不用时及时吊销。
+- 每个远程令牌绑定独立的浏览器 Profile（独立 user-data-dir 与 Chrome 进程），看不到默认 Profile 的登录态；本机也可在「安全 → 浏览器 Profile」新建多个 Profile，用 `createTaskSpace(name, { profileId })` 指定。
+- 浏览器默认拦截回环地址、链路本地元数据地址与 `file://`/`chrome://`/`view-source:` 等本地协议；下载/上传默认拒绝，由管理员开关控制。
 - 截图/PDF 等文件：本机调用方写入 NAS 上 `shots/`；远程调用方默认返回 base64，显式 `path` 只能写自己的输出目录。
-- 审计日志记录空间创建、接管/交还、令牌创建/吊销、授权/回环开关变更等操作。
+- 审计日志记录空间创建、接管/交还、令牌创建/吊销、授权/回环/文件/远程局域网/Profile 变更等操作。
 
 ## 6. 反馈方式
 

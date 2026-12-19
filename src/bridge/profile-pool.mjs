@@ -1,0 +1,178 @@
+import { createCdpHub } from "./cdp-hub.mjs";
+
+/**
+ * G10: one Chrome process per browser profile.
+ *
+ * The default profile keeps the historical `chrome-profile` directory (and its
+ * saved logins). Any other profile gets its own user-data-dir under
+ * `<home>/profiles/<id>/chrome-profile`, its own Chrome process and its own CDP
+ * hub, so cookies and storage never cross profiles. Remote tokens are bound to
+ * their own profile (see state.mjs), so a remote agent cannot read the default
+ * profile's login state.
+ *
+ * This object exposes the same surface as a single cdp-hub (send, forwardSdkMessage,
+ * onEvent, ...) routing by sessionId / context, plus explicit `forProfile()` and
+ * `ensure()` for browser-level commands that need a profile context.
+ */
+export function createProfilePool({ launch, onRestart, onHubCreated }) {
+  const entries = new Map(); // profileId -> { hub, chrome }
+  const listeners = { event: [], sdk: [], sdkSendError: [], sdkResponse: [], close: [] };
+  const sessionHub = new Map();
+  let ownerResolver = null;
+  let hubCreatedHook = typeof onHubCreated === "function" ? onHubCreated : null;
+  let closing = false;
+
+  function rememberSession(msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (typeof msg.sessionId === "string" && msg.sessionId) {
+      const hub = msg.__hub;
+      if (hub) sessionHub.set(msg.sessionId, hub);
+    }
+  }
+
+  function attachHub(profileId, hub) {
+    hub.onEvent((msg) => {
+      if (msg && typeof msg === "object" && msg.sessionId) sessionHub.set(msg.sessionId, hub);
+      for (const fn of listeners.event) fn(msg);
+    });
+    hub.onSdkMessage((message, owner) => {
+      try {
+        const parsed = JSON.parse(message);
+        if (parsed && typeof parsed === "object") {
+          if (parsed.sessionId) sessionHub.set(parsed.sessionId, hub);
+          if (parsed.params && typeof parsed.params.sessionId === "string") {
+            sessionHub.set(parsed.params.sessionId, hub);
+          }
+        }
+      } catch {
+        // not JSON; forward as-is
+      }
+      for (const fn of listeners.sdk) fn(message, owner);
+    });
+    hub.onSdkSendError((message, code) => {
+      for (const fn of listeners.sdkSendError) fn(message, code);
+    });
+    hub.onSdkResponse((meta, response) => {
+      if (response && response.result && typeof response.result.sessionId === "string") {
+        sessionHub.set(response.result.sessionId, hub);
+      }
+      for (const fn of listeners.sdkResponse) fn(meta, response);
+    });
+    if (ownerResolver) hub.setEventOwnerResolver(ownerResolver);
+    if (hubCreatedHook) {
+      try {
+        hubCreatedHook(profileId, hub);
+      } catch {
+        // hook errors must not break hub creation
+      }
+    }
+  }
+
+  function forProfile(profileId) {
+    const id = typeof profileId === "string" && profileId ? profileId : "default";
+    let entry = entries.get(id);
+    if (entry) return entry.hub;
+    entry = { hub: null, chrome: null };
+    const hub = createCdpHub({
+      launch: async () => {
+        if (closing) throw new Error("bridge is closing");
+        const chrome = await launch(id);
+        entry.chrome = chrome;
+        return chrome;
+      },
+      onRestart: () => {
+        if (onRestart) onRestart(id);
+      },
+    });
+    entry.hub = hub;
+    entries.set(id, entry);
+    attachHub(id, hub);
+    return hub;
+  }
+
+  async function ensure(profileId) {
+    const id = typeof profileId === "string" && profileId ? profileId : "default";
+    const hub = forProfile(id);
+    if (!hub.connected) await hub.ensure();
+    if (!hub.connected) throw new Error(`browser profile ${id} failed to start`);
+    return hub;
+  }
+
+  function defaultHub() {
+    return forProfile("default");
+  }
+
+  function hubForSession(sessionId) {
+    if (sessionId && sessionHub.has(sessionId)) return sessionHub.get(sessionId);
+    return defaultHub();
+  }
+
+  // Every hub created through this pool is wired in attachHub(), which forwards
+  // its events to these listener lists, so registering only appends the fn.
+  function register(list, fn) {
+    if (typeof fn !== "function") return;
+    list.push(fn);
+  }
+
+  const facade = {
+    forProfile,
+    ensure,
+    profiles() {
+      return [...entries.keys()];
+    },
+    connected() {
+      return defaultHub().connected;
+    },
+    get current() {
+      return defaultHub().current;
+    },
+    send(method, params = {}, sessionId = undefined) {
+      return hubForSession(sessionId).send(method, params, sessionId);
+    },
+    forwardSdkMessage(rawJson, context) {
+      const profileId = context && context.space ? context.space.profileId : "default";
+      forProfile(profileId).forwardSdkMessage(rawJson, context);
+    },
+    onEvent(fn) {
+      register(listeners.event, fn);
+    },
+    onSdkMessage(fn) {
+      register(listeners.sdk, fn);
+    },
+    onSdkSendError(fn) {
+      register(listeners.sdkSendError, fn);
+    },
+    onSdkResponse(fn) {
+      register(listeners.sdkResponse, fn);
+    },
+    onHubCreated(fn) {
+      hubCreatedHook = typeof fn === "function" ? fn : null;
+    },
+    setEventOwnerResolver(fn) {
+      ownerResolver = typeof fn === "function" ? fn : null;
+      for (const entry of entries.values()) {
+        if (entry.hub) entry.hub.setEventOwnerResolver(ownerResolver);
+      }
+    },
+    async close() {
+      closing = true;
+      const pending = [];
+      for (const entry of entries.values()) {
+        try {
+          entry.hub.close();
+        } catch {
+          // best effort
+        }
+        if (entry.chrome) {
+          try {
+            pending.push(Promise.resolve(entry.chrome.close()).catch(() => {}));
+          } catch {
+            // best effort
+          }
+        }
+      }
+      await Promise.all(pending);
+    },
+  };
+  return facade;
+}

@@ -1592,13 +1592,14 @@
     if (sheetTab === "tokens") {
       var list = (state.tokens || []).map(function (t) {
         return '<div class="user-row"><span>' + escHtml(t.name) + '</span><span class="uid">' +
+          (t.profileName ? "Profile: " + escHtml(t.profileName) + " · " : "") +
           (t.lastUsedAt ? "最近 " + escHtml(fmtTime(t.lastUsedAt, true)) : "未使用") +
           '</span><button class="ghost sm" data-revoke="' + escHtml(t.id) + '">吊销</button></div>';
       }).join("");
       var port = state.remotePort || 18770;
       var host = (location.host || "NAS").split(":")[0];
       box.innerHTML = "<h2>远程 Agent 令牌</h2><p>远程机器用令牌通过端口 " + port + " 驱动浏览器。令牌只在创建时显示一次，服务端只存哈希。</p>" +
-        '<p class="warn">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份访问 NAS 上有权限的文件与网络），请只发给可信的 Agent，不用时及时吊销。</p>' +
+        '<p class="warn">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份运行；远程脚本在独立网络命名空间与 Node 权限模型下运行，不能直连网络、读不到应用私有数据与浏览器 Profile），请只发给可信的 Agent，不用时及时吊销。每个令牌绑定独立的浏览器 Profile，看不到本机默认 Profile 的登录态。</p>' +
         (list || '<p class="muted">还没有令牌</p>') +
         '<div class="btn-row"><input class="field grow" id="tokenName" placeholder="令牌名称，如 laptop-agent"><button class="primary" id="tokenCreate">创建</button></div>' +
         '<div id="tokenNew"></div>' +
@@ -1623,8 +1624,16 @@
         '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
         "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
+        '<label class="user-row"><input type="checkbox" id="allowRemoteLan"' + (state.allowRemoteLan ? " checked" : "") + "><span>允许局域网其他设备访问远程端口（" + (state.remotePort || 18770) + "，明文 TCP）</span></label>" +
+        "<p>默认只监听本机 127.0.0.1。需要从局域网其他机器用令牌接入时再打开；外网访问请用 SSH 隧道或 VPN，不要直接映射端口。</p>" +
+        '<p class="field-label">浏览器 Profile（独立 Cookie / 登录态）</p>' +
+        '<div id="profileList"></div>' +
+        '<div class="btn-row"><input class="field grow" id="profileName" placeholder="新 Profile 名称，如 工作账号"><button class="ghost" id="profileCreate">新建</button></div>' +
         '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div>';
       $("allowLoopback").addEventListener("change", toggleLoopback);
+      $("allowRemoteLan").addEventListener("change", toggleRemoteLan);
+      $("profileCreate").addEventListener("click", createProfile);
+      renderProfileList();
       $("allowDownloads").addEventListener("change", function () { saveFiles({ allowDownloads: this.checked }, this); });
       $("allowUploads").addEventListener("change", function () { saveFiles({ allowUploads: this.checked }, this); });
       $("saveDownloadDir").addEventListener("click", function () { saveFiles({ downloadDir: $("downloadDir").value }, null); });
@@ -1893,6 +1902,44 @@
     if (!ev.data || ev.data.type !== "fnab:auth-result") return;
     handleAuthResult(ev.data.result);
   });
+  function renderProfileList() {
+    var el = $("profileList");
+    if (!el) return;
+    var profiles = state.profiles || [{ id: "default", name: "Default", isDefault: true }];
+    el.innerHTML = profiles.map(function (p) {
+      return '<div class="user-row"><span>' + escHtml(p.name) + '</span><span class="uid">' + escHtml(p.id) + (p.isDefault ? " · 默认" : "") + '</span>' +
+        (p.isDefault ? "" : '<button class="ghost sm" data-del-profile="' + escHtml(p.id) + '">删除</button>') + '</div>';
+    }).join("");
+    Array.prototype.forEach.call(el.querySelectorAll("[data-del-profile]"), function (b) {
+      b.addEventListener("click", function () { deleteProfile(b.getAttribute("data-del-profile")); });
+    });
+  }
+  function createProfile() {
+    var name = ($("profileName").value || "").trim();
+    if (!name) { toast("先填 Profile 名称"); return; }
+    api("profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name }) })
+      .then(function (d) {
+        state.profiles = d.profiles || [];
+        if ($("profileName")) $("profileName").value = "";
+        renderProfileList();
+        toast("已新建 Profile：" + name);
+      })
+      .catch(function (e) { toast(e.message); });
+  }
+  function deleteProfile(id) {
+    api("profiles/" + encodeURIComponent(id), { method: "DELETE" })
+      .then(function (d) { state.profiles = d.profiles || []; renderProfileList(); toast("已删除 Profile"); })
+      .catch(function (e) { toast(e.message); });
+  }
+  function toggleRemoteLan() {
+    var value = this.checked;
+    api("remote-lan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })
+      .then(function (d) {
+        state.allowRemoteLan = d.allowRemoteLan;
+        toast(d.allowRemoteLan ? "已允许局域网访问远程端口" : "已改回仅本机访问");
+      })
+      .catch(function (e) { this.checked = !value; toast(e.message); });
+  }
   function toggleLoopback() {
     var value = this.checked;
     api("loopback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })

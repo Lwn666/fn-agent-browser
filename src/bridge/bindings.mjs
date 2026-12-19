@@ -71,6 +71,13 @@ const AUDITED_METHODS = new Set([
 
 export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], uploadRootsFor = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
+  // G10: cdp is a profile pool (one Chrome per browser profile). Older callers
+  // (tests) may pass a single hub; fall back to it for every profile.
+  const hubFor = (profileId) => (typeof cdp.forProfile === "function" ? cdp.forProfile(profileId || "default") : cdp);
+  const ensureProfile = async (profileId) => {
+    if (typeof cdp.ensure === "function") return cdp.ensure(profileId || "default");
+    return cdp;
+  };
   let sdkWired = false;
   let fetchWired = false;
   const policyApplied = new Set();
@@ -391,9 +398,29 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     return { space };
   }
 
-  async function targetInfos() {
-    const result = await cdp.send("Target.getTargets");
-    return result.targetInfos || [];
+  async function targetInfos(profileId) {
+    if (profileId) {
+      const hub = hubFor(profileId);
+      const result = await hub.send("Target.getTargets");
+      return result.targetInfos || [];
+    }
+    // Aggregate across every profile that currently has a browser running.
+    const ids = new Set(["default", ...state.spaces().map((s) => s.profileId || "default")]);
+    if (typeof cdp.profiles === "function") {
+      for (const id of cdp.profiles()) ids.add(id);
+    }
+    const all = [];
+    for (const id of ids) {
+      try {
+        const hub = hubFor(id);
+        if (typeof hub.connected === "boolean" && !hub.connected) continue;
+        const result = await hub.send("Target.getTargets");
+        for (const info of result.targetInfos || []) all.push(info);
+      } catch {
+        // that profile's browser is not running
+      }
+    }
+    return all;
   }
 
   async function classifyTarget(space, targetId, infos) {
@@ -487,7 +514,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     let infos = null;
     const loadInfos = async () => {
       if (infos === null) {
-        infos = (await cdp.send("Target.getTargets")).targetInfos || [];
+        infos = (await hubFor(space.profileId).send("Target.getTargets")).targetInfos || [];
       }
       return infos;
     };
@@ -503,7 +530,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       if (!space.tabs.includes(targetId)) {
         let targets;
         try {
-          targets = (await cdp.send("Target.getTargets")).targetInfos || [];
+          targets = (await hubFor(space.profileId).send("Target.getTargets")).targetInfos || [];
         } catch {
           return null;
         }
@@ -680,8 +707,15 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     }
 
     switch (method) {
-      case "listProfiles":
+      case "listProfiles": {
+        const caller = ctx && ctx.caller;
+        if (caller && caller.tokenId) {
+          const bound = caller.profileId || "default";
+          const profiles = state.profiles().filter((p) => p.id === bound);
+          return { ok: true, value: { profiles } };
+        }
         return { ok: true, value: { profiles: state.profiles() } };
+      }
 
       case "setRoute": {
         const [pattern, action] = args;
@@ -787,13 +821,22 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       case "createTaskSpace": {
         const name = args[0];
         const requestedProfile = args[1];
+        const caller = ctx && ctx.caller;
         let profileId = "default";
-        if (requestedProfile !== undefined && requestedProfile !== "" && requestedProfile !== "default") {
+        if (caller && caller.tokenId) {
+          // N2: a remote token is bound to its own browser profile and cannot
+          // create spaces in (or see) the default profile.
+          profileId = caller.profileId || "default";
+          if (requestedProfile !== undefined && requestedProfile !== "" && requestedProfile !== profileId) {
+            return fail("Remote tokens are bound to their own browser profile", "EGO_OPERATION_FAILED");
+          }
+        } else if (requestedProfile !== undefined && requestedProfile !== "" && requestedProfile !== "default") {
           const match = state.profiles().find((p) => p.id === requestedProfile);
           if (!match) return fail("Profile not found", "EGO_PROFILE_NOT_FOUND");
           profileId = match.id;
         }
         const profile = state.profiles().find((p) => p.id === profileId);
+        if (!profile) return fail("Profile not found", "EGO_PROFILE_NOT_FOUND");
         const clash = state.spaces().some((s) => visibleTo(s, ctx) && s.name === name);
         if (clash) {
           return fail(`A task space named "${name}" already exists`, "EGO_TASK_SPACE_NAME_IN_USE");
@@ -809,7 +852,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         newSpace.caller = callerKey(ctx);
         state.addSpace(newSpace);
         try {
-          const created = await cdp.send("Target.createTarget", { url: "about:blank" });
+          await ensureProfile(profile.id);
+          const created = await hubFor(profile.id).send("Target.createTarget", { url: "about:blank" });
           newSpace.tabs.push(created.targetId);
           newSpace.activeTargetId = created.targetId;
         } catch (error) {
@@ -836,11 +880,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       }
 
       case "closeTaskSpace": {
-        const infos = await targetInfos();
+        const infos = await targetInfos(space.profileId);
         const live = new Set(infos.map((t) => t.targetId));
         for (const targetId of space.tabs) {
           if (live.has(targetId)) {
-            await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+            await hubFor(space.profileId).send("Target.closeTarget", { targetId }).catch(() => {});
           }
         }
         const id = space.id;
@@ -880,7 +924,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         return { ok: true, value: `${space.id} mouse highlight shown.` };
 
       case "listTabs": {
-        const infos = await targetInfos();
+        const infos = await targetInfos(space.profileId);
         const byId = new Map(infos.map((t) => [t.targetId, t]));
         space.tabs = space.tabs.filter((id) => byId.has(id));
         let grown = true;
@@ -920,7 +964,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
       case "createTab": {
         const url = args[0] || "about:blank";
-        const created = await cdp.send("Target.createTarget", { url });
+        const created = await hubFor(space.profileId).send("Target.createTarget", { url });
         space.tabs.push(created.targetId);
         if (!space.activeTargetId) space.activeTargetId = created.targetId;
         return { ok: true, value: { targetId: created.targetId } };
@@ -930,7 +974,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const targetId = space.activeTargetId;
         if (!targetId) return fail("No active tab in task space", "EGO_WEB_CONTENTS_UNAVAILABLE");
         try {
-          const value = await captureSnapshot({ cdp, targetId, options: args[0] || {} });
+          const value = await captureSnapshot({ cdp: hubFor(space.profileId), targetId, options: args[0] || {} });
           return { ok: true, value };
         } catch (error) {
           return fail(

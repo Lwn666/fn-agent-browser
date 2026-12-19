@@ -21,6 +21,7 @@ const SCREENCAST_MAX_WIDTH = 1280;
 const SCREENCAST_MAX_HEIGHT = 800;
 
 export function createViewer({ cdp, state, isLoopbackAllowed = () => false, downloadDir = () => "" }) {
+  const hubFor = (profileId) => (typeof cdp.forProfile === "function" ? cdp.forProfile(profileId || "default") : cdp);
   const sessions = new Map();
   const attaching = new Map();
   const layouts = new Map();
@@ -29,15 +30,26 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
 
   // Downloads are denied by default; an admin can enable them to the whitelisted
   // download directory (G8).
-  function applyDownloadPolicy() {
+  function applyDownloadPolicyTo(hub) {
     if (state.allowDownloads && state.allowDownloads()) {
       const dir = downloadDir();
       if (dir) {
-        cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir, eventsEnabled: true }).catch(() => {});
+        hub.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir, eventsEnabled: true }).catch(() => {});
         return;
       }
     }
-    cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+    hub.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+  }
+  function applyDownloadPolicy() {
+    if (typeof cdp.profiles === "function") {
+      const ids = new Set(["default", ...cdp.profiles()]);
+      for (const id of ids) applyDownloadPolicyTo(hubFor(id));
+      return;
+    }
+    applyDownloadPolicyTo(cdp);
+  }
+  if (typeof cdp.onHubCreated === "function") {
+    cdp.onHubCreated((profileId, hub) => applyDownloadPolicyTo(hub));
   }
   applyDownloadPolicy();
 
@@ -75,14 +87,16 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
   });
 
-  async function attach(targetId) {
+  async function attach(targetId, profileId) {
     const existing = sessions.get(targetId);
     if (existing) return existing;
     if (attaching.has(targetId)) return attaching.get(targetId);
+    const hub = hubFor(profileId);
     const task = (async () => {
-      const res = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+      const res = await hub.send("Target.attachToTarget", { targetId, flatten: true });
       const entry = {
         targetId,
+        hub,
         sessionId: res.sessionId,
         seq: 0,
         frame: null,
@@ -93,10 +107,10 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       };
       sessions.set(targetId, entry);
       sessionBySid.set(entry.sessionId, entry);
-      cdp.send("Page.enable", {}, entry.sessionId).catch(() => {});
+      hub.send("Page.enable", {}, entry.sessionId).catch(() => {});
       if (!isLoopbackAllowed()) {
         policyApplied.add(entry.sessionId);
-        cdp.send("Fetch.enable", { patterns: fetchPatterns() }, entry.sessionId).catch(() => {});
+        hub.send("Fetch.enable", { patterns: fetchPatterns() }, entry.sessionId).catch(() => {});
       }
       await startScreencast(entry).catch(() => {});
       return entry;
@@ -108,7 +122,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   async function startScreencast(entry) {
     if (entry.screencasting) return;
     entry.screencasting = true;
-    await cdp.send(
+    await entry.hub.send(
       "Page.startScreencast",
       {
         format: "jpeg",
@@ -123,7 +137,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
 
   async function restartScreencast(entry) {
     entry.screencasting = false;
-    await cdp.send("Page.stopScreencast", {}, entry.sessionId).catch(() => {});
+    await entry.hub.send("Page.stopScreencast", {}, entry.sessionId).catch(() => {});
     await startScreencast(entry).catch(() => {});
   }
 
@@ -145,7 +159,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   async function layoutFor(targetId, entry) {
     const cached = layouts.get(targetId);
     if (cached) return cached;
-    const metrics = await cdp.send("Page.getLayoutMetrics", {}, entry.sessionId).catch(() => null);
+    const metrics = await entry.hub.send("Page.getLayoutMetrics", {}, entry.sessionId).catch(() => null);
     const vp = metrics && metrics.cssLayoutViewport;
     const layout = {
       width: (vp && vp.clientWidth) || entry.width || 1280,
@@ -163,7 +177,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     if (!targetId) return { error: "no active tab", status: 404 };
     let entry;
     try {
-      entry = await attach(targetId);
+      entry = await attach(targetId, space.profileId);
     } catch (error) {
       forget(targetId);
       return { error: `frame capture failed: ${(error && error.message) || error}`, status: 502 };
@@ -191,7 +205,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     if (!frame) {
       // The tab may still be starting; fall back to a one-shot capture.
       try {
-        const shot = await cdp.send(
+        const shot = await entry.hub.send(
           "Page.captureScreenshot",
           { format: "jpeg", quality: SCREENCAST_QUALITY, fromSurface: true },
           entry.sessionId,
@@ -227,7 +241,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     if (!targetId) return { error: "no active tab", status: 404 };
     if (!event || typeof event !== "object") return { error: "invalid input event", status: 400 };
     try {
-      const entry = await attach(targetId);
+      const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
       const sid = entry.sessionId;
       const px = (value) => Math.max(0, Math.min(layout.width, Number(value) * layout.width));
@@ -236,13 +250,13 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         case "click": {
           const x = px(event.x);
           const y = py(event.y);
-          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
-          await cdp.send(
+          await entry.hub.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
+          await entry.hub.send(
             "Input.dispatchMouseEvent",
             { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 },
             sid,
           );
-          await cdp.send(
+          await entry.hub.send(
             "Input.dispatchMouseEvent",
             { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 },
             sid,
@@ -252,13 +266,13 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         case "move": {
           const x = px(event.x);
           const y = py(event.y);
-          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
+          await entry.hub.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
           return { ok: true };
         }
         case "wheel": {
           const x = event.x === undefined ? layout.width / 2 : px(event.x);
           const y = event.y === undefined ? layout.height / 2 : py(event.y);
-          await cdp.send(
+          await entry.hub.send(
             "Input.dispatchMouseEvent",
             {
               type: "mouseWheel",
@@ -286,19 +300,19 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           const down = info.text
             ? { type: "keyDown", ...base, text: info.text, unmodifiedText: info.text }
             : { type: "rawKeyDown", ...base };
-          await cdp.send("Input.dispatchKeyEvent", down, sid);
-          await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }, sid);
+          await entry.hub.send("Input.dispatchKeyEvent", down, sid);
+          await entry.hub.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }, sid);
           return { ok: true };
         }
         case "text": {
           const text = String(event.text || "");
           if (!text) return { ok: true };
-          await cdp.send("Input.insertText", { text }, sid);
+          await entry.hub.send("Input.insertText", { text }, sid);
           return { ok: true };
         }
         case "compose": {
           const text = String(event.text || "");
-          await cdp.send(
+          await entry.hub.send(
             "Input.imeSetComposition",
             { text, selectionStart: text.length, selectionEnd: text.length },
             sid,
@@ -322,7 +336,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
     try {
-      const entry = await attach(targetId);
+      const entry = await attach(targetId, space.profileId);
       const expression = `(function(){
         var e = document.activeElement;
         if (!e) return false;
@@ -335,7 +349,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         }
         return false;
       })()`;
-      const result = await cdp.send(
+      const result = await entry.hub.send(
         "Runtime.evaluate",
         { expression, returnByValue: true },
         entry.sessionId,
@@ -357,7 +371,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
     try {
-      const entry = await attach(targetId);
+      const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
       const x1 = Math.max(0, Math.min(layout.width - 1, Number(points.x1) * layout.width));
       const y1 = Math.max(0, Math.min(layout.height - 1, Number(points.y1) * layout.height));
@@ -385,7 +399,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           return sel.toString();
         } catch (e) { return ""; }
       })(${x1},${y1},${x2},${y2})`;
-      const result = await cdp.send(
+      const result = await entry.hub.send(
         "Runtime.evaluate",
         { expression, returnByValue: true },
         entry.sessionId,
@@ -414,8 +428,8 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }[action];
     if (!script) return { error: `unsupported navigation action: ${action}`, status: 400 };
     try {
-      const entry = await attach(targetId);
-      await cdp.send("Runtime.evaluate", { expression: script }, entry.sessionId);
+      const entry = await attach(targetId, space.profileId);
+      await entry.hub.send("Runtime.evaluate", { expression: script }, entry.sessionId);
       layouts.delete(targetId);
       return { ok: true };
     } catch (error) {
@@ -431,7 +445,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       return { error: "tab not in task space", status: 404 };
     }
     try {
-      await cdp.send("Target.activateTarget", { targetId });
+      await hubFor(space.profileId).send("Target.activateTarget", { targetId });
     } catch {
       // activation is best-effort for screenshots
     }
@@ -450,11 +464,11 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       if (isLoopbackAllowed()) {
         if (policyApplied.has(sid)) {
           policyApplied.delete(sid);
-          cdp.send("Fetch.disable", {}, sid).catch(() => {});
+          entry.hub.send("Fetch.disable", {}, sid).catch(() => {});
         }
       } else if (!policyApplied.has(sid)) {
         policyApplied.add(sid);
-        cdp.send("Fetch.enable", { patterns: fetchPatterns() }, sid).catch(() => {});
+        entry.hub.send("Fetch.enable", { patterns: fetchPatterns() }, sid).catch(() => {});
       }
     }
   }

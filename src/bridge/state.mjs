@@ -2,16 +2,18 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { localIso } from "../shared/time.mjs";
 
-const PROFILES = [{ id: "default", name: "Default", isDefault: true }];
+const DEFAULT_PROFILE = { id: "default", name: "Default", isDefault: true };
 
 export function createState({ stateFile }) {
   const spaces = new Map();
   let nextSpaceId = 1;
   let authorizedUids = [];
   let remoteTokens = [];
+  let customProfiles = [];
   let allowLoopback = false;
   let allowUploads = false;
   let allowDownloads = false;
+  let allowRemoteLan = false;
   let downloadDir = "";
 
   if (stateFile && existsSync(stateFile)) {
@@ -26,7 +28,13 @@ export function createState({ stateFile }) {
       if (typeof data.allowLoopback === "boolean") allowLoopback = data.allowLoopback;
       if (typeof data.allowUploads === "boolean") allowUploads = data.allowUploads;
       if (typeof data.allowDownloads === "boolean") allowDownloads = data.allowDownloads;
+      if (typeof data.allowRemoteLan === "boolean") allowRemoteLan = data.allowRemoteLan;
       if (typeof data.downloadDir === "string") downloadDir = data.downloadDir;
+      if (Array.isArray(data.profiles)) {
+        customProfiles = data.profiles.filter(
+          (p) => p && typeof p.id === "string" && p.id && p.id !== "default" && typeof p.name === "string",
+        ).map((p) => ({ id: p.id, name: p.name.slice(0, 60), createdAt: p.createdAt || new Date().toISOString() }));
+      }
       if (Array.isArray(data.remoteTokens)) {
         remoteTokens = data.remoteTokens.filter(
           (t) => t && typeof t.id === "string" && typeof t.hash === "string",
@@ -37,17 +45,70 @@ export function createState({ stateFile }) {
     }
   }
 
-  function persist() {
+  // G10/N2: remote tokens are bound to their own browser profile so they never
+  // share the default profile's cookies and saved logins. Tokens created before
+  // profiles existed get a dedicated profile on first load.
+  let migrated = false;
+  for (const token of remoteTokens) {
+    if (!token.profileId || token.profileId === "default") {
+      const pid = `token-${token.id}`;
+      if (!customProfiles.some((p) => p.id === pid)) {
+        customProfiles.push({ id: pid, name: `远程：${token.name || token.id}`.slice(0, 60), createdAt: new Date().toISOString() });
+      }
+      token.profileId = pid;
+      migrated = true;
+    } else if (!customProfiles.some((p) => p.id === token.profileId)) {
+      customProfiles.push({ id: token.profileId, name: `远程：${token.name || token.id}`.slice(0, 60), createdAt: new Date().toISOString() });
+      migrated = true;
+    }
+  }
+  if (migrated) {
+    try { persistFile(); } catch { /* ignore */ }
+  }
+
+  function profileList() {
+    return [
+      { ...DEFAULT_PROFILE },
+      ...customProfiles.map((p) => ({ id: p.id, name: p.name, isDefault: false })),
+    ];
+  }
+
+  function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, allowLoopback, allowUploads, allowDownloads, downloadDir }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, downloadDir }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
 
+  function persist() {
+    persistFile();
+  }
+
   return {
     profiles() {
-      return PROFILES.map((p) => ({ ...p }));
+      return profileList();
+    },
+    profileById(id) {
+      return profileList().find((p) => p.id === id) || null;
+    },
+    createProfile(name) {
+      const label = typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "Profile";
+      const id = `p-${randomBytes(4).toString("hex")}`;
+      customProfiles.push({ id, name: label, createdAt: new Date().toISOString() });
+      persist();
+      return { id, name: label, isDefault: false };
+    },
+    deleteProfile(id) {
+      if (!id || id === "default") return false;
+      const before = customProfiles.length;
+      customProfiles = customProfiles.filter((p) => p.id !== id);
+      if (customProfiles.length === before) return false;
+      for (const t of remoteTokens) {
+        if (t.profileId === id) t.profileId = "default";
+      }
+      persist();
+      return true;
     },
     spaces() {
       return [...spaces.values()];
@@ -108,6 +169,14 @@ export function createState({ stateFile }) {
       persist();
       return allowDownloads;
     },
+    allowRemoteLan() {
+      return allowRemoteLan;
+    },
+    setAllowRemoteLan(value) {
+      allowRemoteLan = !!value;
+      persist();
+      return allowRemoteLan;
+    },
     downloadDir() {
       return downloadDir;
     },
@@ -117,25 +186,39 @@ export function createState({ stateFile }) {
       return downloadDir;
     },
     tokens() {
-      return remoteTokens.map(({ id, name, createdAt, lastUsedAt }) => ({
+      const names = new Map(profileList().map((p) => [p.id, p.name]));
+      return remoteTokens.map(({ id, name, createdAt, lastUsedAt, profileId }) => ({
         id,
         name,
         createdAt,
         lastUsedAt: lastUsedAt || null,
+        profileId: profileId || "default",
+        profileName: names.get(profileId || "default") || "Default",
       }));
     },
-    createToken(name) {
+    createToken(name, profileId) {
       const token = `fnab_${randomBytes(24).toString("base64url")}`;
+      const id = randomBytes(6).toString("hex");
+      const label = typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "remote agent";
+      let boundProfile = typeof profileId === "string" ? profileId : "";
+      if (!boundProfile || boundProfile === "default") {
+        // N2: a remote token never shares the default profile's login state.
+        boundProfile = `token-${id}`;
+        customProfiles.push({ id: boundProfile, name: `远程：${label}`.slice(0, 60), createdAt: new Date().toISOString() });
+      } else if (!customProfiles.some((p) => p.id === boundProfile)) {
+        return null;
+      }
       const entry = {
-        id: randomBytes(6).toString("hex"),
-        name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "remote agent",
+        id,
+        name: label,
         hash: createHash("sha256").update(token).digest("hex"),
         createdAt: new Date().toISOString(),
         lastUsedAt: null,
+        profileId: boundProfile,
       };
       remoteTokens.push(entry);
       persist();
-      return { token, id: entry.id, name: entry.name };
+      return { token, id: entry.id, name: entry.name, profileId: entry.profileId };
     },
     revokeToken(id) {
       const before = remoteTokens.length;
@@ -150,7 +233,7 @@ export function createState({ stateFile }) {
       if (!match) return null;
       match.lastUsedAt = new Date().toISOString();
       persist();
-      return { id: match.id, name: match.name };
+      return { id: match.id, name: match.name, profileId: match.profileId || "default" };
     },
   };
 }

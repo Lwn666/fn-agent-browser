@@ -8,11 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../shared/paths.mjs";
 import { createBindings } from "./bindings.mjs";
-import { remoteSandboxArgs } from "./sandbox.mjs";
-import { CdpConnection } from "./cdp.mjs";
-import { createCdpHub } from "./cdp-hub.mjs";
+import { remoteSandboxArgs, remoteSandboxNetwork } from "./sandbox.mjs";
 import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
+import { createProfilePool } from "./profile-pool.mjs";
 import { createGateway } from "./gateway.mjs";
 import { createBridge } from "./server.mjs";
 import { createState } from "./state.mjs";
@@ -129,37 +128,40 @@ async function main() {
   const shotsTimer = setInterval(() => cleanupShots(shotsDir), 3600 * 1000);
   shotsTimer.unref?.();
   await cleanupShots("/tmp", 24 * 3600 * 1000).catch(() => {});
-  let chrome = await launchChromium({
-    binaryPath: chromiumBinary,
-    userDataDir: chromeProfileDir(),
-  });
   let state = null;
   let bindingsRef = null;
   let viewerRef = null;
-  // A CDP hub survives Chrome restarts: when Chrome exits, the hub relaunches
-  // it and re-applies listeners so the app recovers without a package restart.
-  const cdp = createCdpHub({
-    launch: async () => {
-      const next = await launchChromium({
+  const safeProfile = (profileId) => String(profileId || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const profileDirFor = (profileId) =>
+    profileId === "default"
+      ? chromeProfileDir()
+      : path.join(fnbHome(), "profiles", safeProfile(profileId), "chrome-profile");
+  // G10: one Chrome per browser profile (default keeps the historical
+  // chrome-profile dir). Each profile's CDP hub survives Chrome restarts.
+  const cdp = createProfilePool({
+    launch: async (profileId) => {
+      mkdirSync(profileDirFor(profileId), { recursive: true, mode: 0o700 });
+      return launchChromium({
         binaryPath: chromiumBinary,
-        userDataDir: chromeProfileDir(),
+        userDataDir: profileDirFor(profileId),
       });
-      chrome = next;
-      return next;
     },
-    onRestart: () => {
-      // Tabs and sessions from the old browser are gone; let spaces start fresh.
+    onRestart: (profileId) => {
+      // Tabs and sessions from the old browser are gone; let spaces of that
+      // profile start fresh.
       try {
         for (const space of state ? state.spaces() : []) {
-          space.tabs = [];
-          space.activeTargetId = null;
+          if ((space.profileId || "default") === profileId) {
+            space.tabs = [];
+            space.activeTargetId = null;
+          }
         }
         if (bindingsRef) bindingsRef.resetSessions();
         if (viewerRef) viewerRef.reset();
       } catch {
         // best effort
       }
-      process.stderr.write("[cdp-hub] Chrome restarted after exit\n");
+      process.stderr.write(`[cdp-hub] Chrome restarted after exit (profile=${profileId})\n`);
     },
   });
   let bridge = null;
@@ -171,17 +173,19 @@ async function main() {
   let gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
   const gatewayPort = process.env.FNAB_GATEWAY_PORT ? Number(process.env.FNAB_GATEWAY_PORT) : 0;
   const remotePort = process.env.FNAB_REMOTE_PORT ? Number(process.env.FNAB_REMOTE_PORT) : 0;
-  const remoteHost = process.env.FNAB_REMOTE_HOST || "0.0.0.0";
   const wwwDir = process.env.FNAB_WWW_DIR || path.join(root, "web");
   try {
-    await cdp.connect(CdpConnection.fromPipe(chrome.readStream, chrome.writeStream));
+    await cdp.ensure("default");
     state = createState({ stateFile: stateFile() });
     const loopbackAllowed = () =>
       process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
     const appVersion = await readVersion();
     stateRef = state;
-    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost, downloadRoots, uploadRootsFor });
+    // D6: bind the remote token port to loopback by default; LAN exposure is an
+    // explicit admin opt-in (设置 → 安全) or FNAB_REMOTE_HOST.
+    const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
+    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost, downloadRoots, uploadRootsFor });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -206,6 +210,7 @@ async function main() {
       gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
       nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key, downloadDirPath()) : []),
+      spawnForCaller: (key) => (key.startsWith("token:") ? remoteSandboxNetwork() : null),
       audit,
       stateDirForCaller: (key) => {
         const safeKey = key.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -309,6 +314,11 @@ async function main() {
         downloadDir: downloadDirPath,
         trimApi: createTrimApi(),
         onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
+        onRemoteLanChange: async (allow) => {
+          if (!remotePort) return null;
+          const host = process.env.FNAB_REMOTE_HOST || (allow ? "0.0.0.0" : "127.0.0.1");
+          return bridge.rebindRemote({ host });
+        },
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
     }
@@ -336,12 +346,7 @@ async function main() {
       // best effort
     }
     try {
-      if (cdp) cdp.close();
-    } catch {
-      // best effort
-    }
-    try {
-      await chrome.close();
+      if (cdp) await cdp.close();
     } catch {
       // best effort
     }
@@ -374,12 +379,7 @@ async function main() {
       // best effort
     }
     try {
-      cdp.close();
-    } catch {
-      // best effort
-    }
-    try {
-      await chrome.close();
+      await cdp.close();
     } catch {
       // best effort
     }
