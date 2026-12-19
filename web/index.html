@@ -180,15 +180,15 @@
   body.fs-pseudo #fsExit { display: block; }
   body.chrome-hidden #fsExit { display: none; }
   body.fs-pseudo footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: var(--glass-2); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
-  /* Immersive viewing: tapping the picture hides the bars; tapping again restores
-     them. The handle is the only chrome left while they are hidden. */
-  #chromeToggle { position: fixed; z-index: 15; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); display: none; pointer-events: none; }
-  body.chrome-hidden #chromeToggle { display: flex; }
-  body.chrome-hidden #chromeToggle { animation: revealFade 2.4s ease-out forwards; }
-  @keyframes revealFade { 0% { opacity: .85; } 70% { opacity: .55; } 100% { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { body.chrome-hidden #chromeToggle { animation: none; opacity: .55; } }
-  #chromeToggle span { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line-2); color: var(--muted); font-size: 12px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  /* Immersive viewing: while the bars are hidden a small translucent button is
+     the only chrome left; tapping it (and only it) brings the bars back. Taps on
+     the picture always go to the remote page, never to the toolbar. */
+  #chromeToggle { position: fixed; z-index: 16; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); display: none; }
+  body.chrome-hidden #chromeToggle, body.fs-pseudo #chromeToggle { display: flex; }
+  #chromeToggle button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: rgba(10, 14, 18, .38); border: 1px solid rgba(255, 255, 255, .18); color: rgba(255, 255, 255, .9); font: inherit; font-size: 12px; opacity: .55; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: opacity .12s, transform .08s; }
+  #chromeToggle button:active { opacity: .95; transform: scale(.95); }
   #chromeToggle svg { width: 15px; height: 15px; }
+  body.chrome-hidden #hint { display: none; }
   body.chrome-hidden #topChrome, body.chrome-hidden footer { display: none; }
 
   /* ---- copy panel ---- */
@@ -363,7 +363,7 @@
     <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
   </footer>
 </div>
-<div id="chromeToggle" aria-hidden="true"><span><svg class="ico"><use href="#i-eye"/></svg>轻点画面显示工具栏</span></div>
+<div id="chromeToggle"><button id="chromeToggleBtn" type="button" aria-label="显示工具栏"><svg class="ico"><use href="#i-eye"/></svg>工具栏</button></div>
 <button id="fsExit">退出全屏</button>
 <div id="copyPanel">
   <div id="copyText"></div>
@@ -432,13 +432,13 @@
   var imeFocused = false;
   var toastTimer = 0;
 
-  // ---- immersive chrome: landscape auto-hides the bars, a tap restores them ----
-  // In landscape the bars are fixed overlays, so hiding them gives the picture
-  // the whole screen without resizing the stage. They come back on a tap of the
-  // picture and slide away again after a few idle seconds. Portrait is unchanged.
+  // ---- immersive chrome: landscape auto-hides the bars; a small button brings them back ----
+  // In landscape the bars start hidden so the picture fills the screen. While
+  // hidden, the translucent #chromeToggle button is the only way to show them;
+  // taps on the picture always go to the remote page. The bars hide again after
+  // a few idle seconds. Portrait is unchanged.
   var chromeHidden = false;
   var chromePinned = false;
-  var chromeHintTimer = 0;
   var chromeIdleTimer = 0;
   var CHROME_IDLE_MS = 4500;
   function isLandscape() {
@@ -461,22 +461,7 @@
     document.body.classList.toggle("chrome-hidden", chromeHidden);
     clearTimeout(chromeIdleTimer);
     chromeIdleTimer = 0;
-    // The hint pill fades on its own; reset the animation so the next hide replays it.
-    var hint = $("chromeToggle");
-    if (hint) {
-      hint.style.animation = "none";
-      void hint.offsetWidth;
-      hint.style.animation = "";
-    }
-    clearTimeout(chromeHintTimer);
-    if (chromeHidden) {
-      chromeHintTimer = setTimeout(function () {
-        if (chromeHidden && hint) hint.style.visibility = "hidden";
-      }, 3200);
-    } else if (hint) {
-      hint.style.visibility = "";
-      scheduleChromeIdleHide();
-    }
+    if (!chromeHidden) scheduleChromeIdleHide();
     // The bars are in flow, so the stage just changed size: re-fit the picture.
     layoutFrame();
   }
@@ -501,39 +486,17 @@
       // Entering landscape starts immersive; a manual pin survives relayouts.
       if (!chromePinned) setChromeHidden(true);
     } else if (inFullscreenLike()) {
-      // Fullscreen in portrait toggles chrome by tap; leave the current state.
+      // Fullscreen in portrait keeps whatever the user chose.
     } else {
       chromePinned = false;
       document.body.classList.remove("chrome-pinned");
       setChromeHidden(false);
     }
   }
-  // Hidden bars have no "更多" button, so a tap on the picture brings them back
-  // (and is consumed instead of clicking the remote page).
-  function toggleChromeFromStage() {
-    if (chromeHidden) {
-      setChromePinned(true);
-      return true;
-    }
-    // Fullscreen in portrait toggles both ways; landscape restores only (taps
-    // otherwise belong to the page).
-    if (inFullscreenLike() && !isLandscape()) {
-      setChromePinned(false);
-      return true;
-    }
-    return false;
-  }
-  // Taps on non-interactive areas (empty-state background, letterbox) restore
-  // the bars too; taps on guide buttons keep their own action.
-  stage.addEventListener("pointerdown", function (ev) {
-    if (!chromeHidden) return;
-    var t = ev.target;
-    if (t && t.closest && t.closest("button, a, input, select, textarea, label")) return;
-    if (toggleChromeFromStage()) {
-      ev.stopPropagation();
-      ev.preventDefault();
-    }
-  }, true);
+  $("chromeToggleBtn").addEventListener("click", function () {
+    if (chromeHidden) setChromePinned(true);
+    else if (inFullscreenLike()) setChromePinned(false);
+  });
   function noteChromeInteraction() {
     if (chromePinned && !chromeHidden) scheduleChromeIdleHide();
   }
@@ -926,7 +889,7 @@
       var pt = stagePoint(ev);
       pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
       if (pointers.size === 1) {
-        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode, revealTap: chromeHidden };
+        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode };
         gesture = null;
         if (mouseMode && !cursorPos) centerCursor();
         if (!chromeHidden) noteChromeInteraction();
@@ -1024,12 +987,6 @@
       drag = null;
       if (d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
       if (!d.moved && Date.now() - d.at < 700) {
-        if (d.revealTap) {
-          // The tap was spent restoring the bars; do not also click the page.
-          if (chromeHidden) toggleChromeFromStage();
-          return;
-        }
-        if (toggleChromeFromStage()) return;
         if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
         else {
           var pt = remotePoint(d.startX, d.startY);

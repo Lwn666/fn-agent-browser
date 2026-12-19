@@ -1,0 +1,220 @@
+diff --git a/package/ego-browser/src/browser-runtime.ts b/package/ego-browser/src/browser-runtime.ts
+index 5d16ccd..59e7c23 100644
+--- a/package/ego-browser/src/browser-runtime.ts
++++ b/package/ego-browser/src/browser-runtime.ts
+@@ -979,6 +979,13 @@ export function drainPageEvents(sessionId) {
+   return target ? target.events.splice(0, target.events.length) : [];
+ }
+ 
++/** fn-agent-browser: read a Page's buffered events without draining them. */
++export function peekPageEvents(sessionId) {
++  const targetId = sessionId ? sessionTargets.get(sessionId) : undefined;
++  const target = targetId ? targetStates.get(targetId) : undefined;
++  return target ? target.events.slice() : [];
++}
++
+ /**
+  * Return the JavaScript dialog blocking the Page that owns this session. An
+  * OOPIF session reports its top-level Page's dialog: Chromium delivers every
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 67e7910..afb6e7d 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -21,6 +21,7 @@ import {
+   isSessionLostError,
+   networkActivity,
+   pageNetworkSessions,
++  peekPageEvents,
+   pendingDialog,
+   prepareFileChooser,
+   setPreferredTarget,
+@@ -386,11 +387,40 @@ type PageConsoleLog = {
+   lineNumber?: number;
+ };
+ 
++type PageNetworkLogOptions = {
++  wait?: number;
++  clear?: boolean;
++  filter?: string;
++};
++
++type PageNetworkLogEntry = {
++  id: string;
++  url: string;
++  method: string;
++  resourceType?: string;
++  status?: number;
++  statusText?: string;
++  mimeType?: string;
++  ok?: boolean;
++  error?: string;
++  bytes?: number;
++  startedAt?: string;
++};
++
+ const consoleCaptureState = new Map<
+   string,
+   { logs: PageConsoleLog[]; subscribed: boolean }
+ >();
+ 
++const networkCaptureState = new Map<
++  string,
++  {
++    entries: PageNetworkLogEntry[];
++    byId: Map<string, PageNetworkLogEntry>;
++    subscribed: boolean;
++  }
++>();
++
+ function defaultPdfPath(): string {
+   const outputDir = (globalThis as { EGO_BROWSER_OUTPUT_DIR?: unknown })
+     .EGO_BROWSER_OUTPUT_DIR;
+@@ -602,6 +632,7 @@ type PageModelServices = {
+     options: { timeoutMs: number; cancel: boolean },
+   ): FileChooserInterception;
+   drainEvents(sessionId: string): any[];
++  peekEvents(sessionId: string): any[];
+   ensureNetworkTracking(
+     sessionIds: string[],
+     timeoutMs?: number,
+@@ -1077,6 +1108,7 @@ const baseDefaultServices: Omit<PageModelServices, "ledger" | "pageBudget"> = {
+   pendingDialog,
+   prepareFileChooser,
+   drainEvents: drainPageEvents,
++  peekEvents: peekPageEvents,
+   ensureNetworkTracking,
+   pageNetworkSessions,
+   networkActivity,
+@@ -3281,6 +3313,101 @@ class Page {
+     });
+   }
+ 
++  /**
++   * Network requests observed on this Page (fn-agent-browser). Turns Network
++   * capture on for this Page and returns request/response summaries collected
++   * since the previous call. Events are scoped to this Page's session.
++   */
++  async networkLog(
++    options: PageNetworkLogOptions = {},
++  ): Promise<PageNetworkLogEntry[]> {
++    validatePublicApiOptions("Page.networkLog", options);
++    const page = await this.#resolve();
++    const targetId = page.targetId;
++    return this.#withPage(page, async ({ sessionId }) => {
++      let capture = networkCaptureState.get(targetId);
++      if (!capture) {
++        capture = { entries: [], byId: new Map(), subscribed: false };
++        networkCaptureState.set(targetId, capture);
++      }
++      if (!capture.subscribed) {
++        capture.subscribed = true;
++        const stateRef = capture;
++        const onEvent = (event: any) => {
++          if (!event || typeof event.method !== "string") return;
++          const params = event.params || {};
++          const requestId = String(params.requestId || "");
++          if (event.method === "Network.requestWillBeSent") {
++            const req = params.request || {};
++            const entry: PageNetworkLogEntry = {
++              id: requestId,
++              url: String(req.url || ""),
++              method: String(req.method || "GET"),
++              ...(typeof params.type === "string"
++                ? { resourceType: params.type }
++                : {}),
++              startedAt: new Date().toISOString(),
++            };
++            stateRef.entries.push(entry);
++            if (requestId) stateRef.byId.set(requestId, entry);
++            if (stateRef.entries.length > 300) {
++              const dropped = stateRef.entries.splice(
++                0,
++                stateRef.entries.length - 300,
++              );
++              for (const item of dropped) {
++                if (item.id) stateRef.byId.delete(item.id);
++              }
++            }
++            return;
++          }
++          const entry = requestId ? stateRef.byId.get(requestId) : undefined;
++          if (!entry) return;
++          if (event.method === "Network.responseReceived") {
++            const res = params.response || {};
++            if (typeof res.status === "number") entry.status = res.status;
++            if (res.statusText) entry.statusText = String(res.statusText);
++            if (res.mimeType) entry.mimeType = String(res.mimeType);
++            if (typeof params.type === "string" && !entry.resourceType) {
++              entry.resourceType = params.type;
++            }
++          } else if (event.method === "Network.loadingFinished") {
++            entry.ok = true;
++            if (typeof params.encodedDataLength === "number") {
++              entry.bytes = params.encodedDataLength;
++            }
++          } else if (event.method === "Network.loadingFailed") {
++            entry.ok = false;
++            entry.error = String(
++              params.errorText || params.blockedReason || "failed",
++            );
++          }
++        };
++        // Seed from the Page's buffered CDP events so a page that loaded
++        // before the first networkLog() call still shows its requests.
++        for (const event of this.#services.peekEvents(sessionId)) onEvent(event);
++        this.#services.subscribePageEvents(targetId, onEvent);
++      }
++      await this.#services.cdp("Network.enable", {}, sessionId).catch(() => {});
++      if (typeof options.wait === "number" && options.wait > 0) {
++        await this.#services.sleep(options.wait);
++      }
++      let entries = capture.entries.slice();
++      if (typeof options.filter === "string" && options.filter) {
++        const needle = options.filter;
++        entries = entries.filter(
++          (entry) =>
++            entry.url.includes(needle) || entry.resourceType === needle,
++        );
++      }
++      if (options.clear !== false) {
++        capture.entries.length = 0;
++        capture.byId.clear();
++      }
++      return entries;
++    });
++  }
++
+   async click(
+     selector: string,
+     options: PageClickOptions = {},
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index 42018ca..1a9ba74 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -342,6 +342,26 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+       ),
+     },
+   },
++  {
++    name: "Page.networkLog",
++    signature: "await page.networkLog({ wait?, clear?, filter? })",
++    summary:
++      "Network requests observed on this Page (fn-agent-browser). Turns network capture on for this Page and returns { id, url, method, resourceType?, status?, statusText?, mimeType?, ok?, error?, bytes?, startedAt? } entries.",
++    options: {
++      wait: option(
++        "nonNegativeNumber",
++        "Milliseconds to wait for pending requests before returning.",
++      ),
++      clear: option(
++        "boolean",
++        "Clear the captured list after returning it; defaults to true.",
++      ),
++      filter: option(
++        "string",
++        "Only return entries whose URL contains this text or whose resourceType equals it.",
++      ),
++    },
++  },
+   {
+     name: "Page.setViewport",
+     signature: "await page.setViewport({ width, height, deviceScaleFactor?, mobile? })",

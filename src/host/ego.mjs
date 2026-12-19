@@ -17,6 +17,7 @@ const VALIDATORS = {
   takeOverTaskSpace: noArgs("takeOverTaskSpace"),
   listTabs: noArgs("listTabs"),
   getBrowserVersion: noArgs("getBrowserVersion"),
+  bridgeInfo: noArgs("bridgeInfo"),
   createTaskSpace(args) {
     if (args.length < 1 || args.length > 2) throw argError("createTaskSpace takes a name and an optional profileId");
     if (typeof args[0] !== "string" || args[0].length === 0) throw argError("createTaskSpace name must be a non-empty string");

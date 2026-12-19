@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 10:50（+08:00）
+更新时间：2026-12-19 11:05（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.27**，包 `dist/fn-agent-browser-1.0.27.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.28**（开发完成，待 1.0.27 测试报告后安装），包 `dist/fn-agent-browser-1.0.28.fpk`（158MB）。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.27.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.28.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -100,6 +100,13 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - T2 `-e` 与脚本文件同时给出改为报错 `cannot combine -e with a script file`（CLI_USAGE，rc=2，`--json` 时输出 JSON 文档），不再静默忽略脚本文件
 - `--json` 只用于 `nodejs`：`--json token list` / `--json --version` / `--json skill` 现在给出明确提示（CLI_USAGE），不再只报 `Unknown command`
 - 测试 101/101（新增 T1、T2、--json 命令提示测试）
+
+## 1.0.28 已完成开发（待安装）
+
+- 横屏工具栏按钮：`#chromeToggle` 改为常驻半透明「工具栏」按钮（仅上下栏隐藏或全屏时显示）；点击画面（含鼠标模式点击）不再调出上下栏；点按钮调出并固定，闲置 4.5 秒自动隐藏；竖屏不变
+- G5 `bridgeInfo()`：返回 `{ app, version, uptimeSec, chromeVersion, caller: { kind, name }, spaces: { total, mine }, remote: { host, port } }`（`src/host/ego.mjs` + `src/bridge/bindings.mjs` + `main.mjs`）
+- G12 `page.networkLog({ wait?, clear?, filter? })`：SDK 补丁 015（`Page.networkLog` + `peekPageEvents` 播种页面缓冲事件），返回 `{ id, url, method, resourceType?, status?, statusText?, mimeType?, ok?, error?, bytes?, startedAt? }`，按页面会话隔离、调用后清空（`clear:false` 保留）
+- 测试 103/103（新增 `test/observability-network.test.mjs` 2 项）
 
 ## 已知未完成（按报告优先级）
 

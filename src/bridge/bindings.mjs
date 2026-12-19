@@ -66,7 +66,7 @@ const AUDITED_METHODS = new Set([
   "sendCDPMessage",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "" }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "" }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   let sdkWired = false;
   let fetchWired = false;
@@ -519,6 +519,35 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
       case "getBrowserVersion":
         return { ok: true, value: { currentVersion: version || "unknown", updateAvailable: false } };
+
+      // G5: what a caller can see about the bridge it is talking to. Only the
+      // caller's own identity and space counts are included.
+      case "bridgeInfo": {
+        let chromeVersion = null;
+        try {
+          const info = await cdp.send("Browser.getVersion");
+          chromeVersion = (info && info.product) || null;
+        } catch {
+          // browser briefly unavailable (restarting)
+        }
+        const caller = (ctx && ctx.caller) || {};
+        const mine = state.spaces().filter((s) => visibleTo(s, ctx));
+        return {
+          ok: true,
+          value: {
+            app: "fn-agent-browser",
+            version: version || "unknown",
+            uptimeSec: Math.round(process.uptime()),
+            chromeVersion,
+            caller: {
+              kind: caller.kind || (caller.tokenId ? "remote" : "local"),
+              name: caller.tokenName || (Number.isInteger(caller.uid) ? `uid ${caller.uid}` : "dev"),
+            },
+            spaces: { total: state.spaces().length, mine: mine.length },
+            remote: remotePort ? { host: remoteHost, port: remotePort } : null,
+          },
+        };
+      }
 
       case "listTaskSpaces": {
         let infos = [];

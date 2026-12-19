@@ -92,6 +92,15 @@ JS
   reject `--json` with a clear message.
 - `await page.goto(url)` resolves to `{ url, title, status }` (the landing URL,
   document title and HTTP status) plus any `popups`/`dialog` receipt fields.
+- `await bridgeInfo()` describes the bridge this caller is talking to:
+  `{ app, version, uptimeSec, chromeVersion, caller: { kind, name },
+  spaces: { total, mine }, remote: { host, port } | null }`.
+- `await page.networkLog({ wait?, clear?, filter? })` returns the Page's
+  network requests as `{ id, url, method, resourceType?, status?, statusText?,
+  mimeType?, ok?, error?, bytes?, startedAt? }`. Capture starts on the first
+  call (requests already in the Page's event buffer are seeded), `wait` lets
+  in-flight requests settle, `filter` matches a URL substring or a resource
+  type, and the buffer is cleared after returning unless `clear: false`.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
   (`"agent"` or `"user"`), `recentTabTitles` (most recent tabs first),
   `tabCount` and `lastActiveAt` — enough to recognize a space when resuming work.

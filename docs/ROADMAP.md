@@ -1,4 +1,4 @@
-# 开发计划与进度（截至 2026-12-19 10:50，v1.0.27 已安装）
+# 开发计划与进度（截至 2026-12-19 11:05，v1.0.28 开发完成待安装）
 
 > 进度口径：以测试报告（`fnab-remote-review-*.md`）实测为准。✅ 已完成并实测；🟡 部分完成；⬜ 未开始；⏸ 等待外部条件（证书/真机/测试）。
 
@@ -49,7 +49,7 @@
 - [x] click 前悬停 mouseMoved 不阻塞，并发下 popup/click 不卡顿（Q3）
 - [x] 网关管理接口（授权/回环/令牌）写审计日志
 
-### 远程开发体验与高阶能力（1.0.24–1.0.27）
+### 远程开发体验与高阶能力（1.0.24–1.0.28）
 - [x] G6 `--json` 结构化输出
 - [x] G2 令牌自助管理 CLI（`token list/create/revoke`）
 - [x] G17 Chrome 崩溃自动拉起（cdp-hub）
@@ -65,6 +65,9 @@
 - [x] 手机端 UI 重设计（播出监视器风格：状态色条、取景器角标、SVG 图标底栏、底部抽屉）
 - [x] 深色/浅色主题跟随系统（prefers-color-scheme + CSS 令牌）；横屏紧凑栏 + 自动隐藏上下栏 + 点击恢复
 - [x] T1 `--repl --json` 文档补齐字段并分流 stderr；T2 `-e` 与脚本文件冲突报错；`--json` 仅限 nodejs 提示
+- [x] 横屏工具栏改为专用透明按钮（点击画面不再弹出工具栏）
+- [x] G5 `bridgeInfo()` 远程可观测性
+- [x] G12 `page.networkLog()` 网络请求日志（补丁 015）
 
 ---
 
@@ -78,7 +81,7 @@
 ### P1 — 远程开发体验（低成本高收益，下一批 1.0.23）
 - [x] **G6 `--json` 结构化输出**：`fn-agent-browser nodejs --json` 把脚本返回值/错误码/耗时/空间列表输出为 JSON。
 - [x] **G2 令牌自助管理**：CLI/API 增加 `token list/create/revoke`（管理员经网关，或本机管理员 uid），不再只能手机面板操作。
-- [ ] **G5 远程可观测性**（版本已返回真实值；缺健康/统计查询）：远程调用方可通过 SDK 查询版本/健康状态/自身调用统计；`/api/state` 已有基础。
+- [x] **G5 远程可观测性**：`bridgeInfo()` 返回版本/运行时长/Chrome 版本/调用方身份/空间数/远程端口（1.0.28）。
 - [x] **G3/U5 长驻客户端/REPL**：`remote-client.mjs` 支持一条连接多轮（`--repl` 或批量脚本），省去每轮 ~0.1s 启动开销。
 - [x] **G17 Chrome 崩溃自动拉起**：bridge 检测 CDP 断开后重启 Chrome 并恢复会话。
 - [ ] **R2 视口一致性**：`--window-size` 与 `screen` 尺寸对齐，减少指纹矛盾；R1 UA/WebGL 在文档说明（不主动伪装）。
@@ -86,7 +89,7 @@
 ### P2 — 浏览器高阶能力（G10–G16）
 - [ ] **G10 多 Profile**（同时根治 N2）
 - [x] **G11 Cookie/Storage 高层 API**：`page.cookies()/setCookie()/clearCookies()`、`page.storage()`（受调用方隔离约束）
-- [ ] **G12 网络拦截/监听**：`page.route()`/`onRequest()`/HAR 导出便利封装（内部走既有 Fetch/CDP，注意不削弱安全策略）
+- [ ] **G12 网络拦截/监听**：`page.networkLog()` 已提供请求日志（1.0.28）；`page.route()` 拦截改写仍待做（须走既有 Fetch 安全策略）
 - [x] **G13 控制台日志转发**：页面 `console.*` 可订阅并回传调用方
 - [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`、`page.emulateDevice()` 高层 API
 - [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
@@ -102,7 +105,7 @@
 
 ---
 
-## 下一批计划（1.0.28）
+## 下一批计划（1.0.29）
 
 1. G5 远程可观测性（远程调用方查询版本/健康/自身统计）
 2. G12 网络拦截/监听便利封装（`page.onRequest()` / 网络日志）

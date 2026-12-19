@@ -158,7 +158,7 @@ async function main() {
       process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
     const appVersion = await readVersion();
-    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion });
+    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
