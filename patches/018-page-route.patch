@@ -1,0 +1,116 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 6e1cfda..2e72eee 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -400,6 +400,17 @@ type PageNetworkFilter = {
+   status?: number;
+ };
+ 
++function serializeRoutePattern(pattern: unknown, op: string): unknown {
++  if (pattern instanceof RegExp) {
++    return { source: pattern.source, flags: pattern.flags };
++  }
++  if (typeof pattern === "string" && pattern.length > 0) return pattern;
++  throw Object.assign(
++    new TypeError(`${op} pattern must be a non-empty string or RegExp`),
++    { error_code: "EGO_INVALID_ARGUMENT" },
++  );
++}
++
+ function matchesNetworkFilter(
+   entry: PageNetworkLogEntry,
+   filter: PageNetworkLogOptions["filter"],
+@@ -3466,6 +3477,70 @@ class Page {
+     });
+   }
+ 
++  /**
++   * Install a request rule for this Page's space (fn-agent-browser). The first
++   * matching rule wins; rules run inside the bridge Fetch interception after
++   * the loopback policy. `pattern` is a URL substring, a glob with `*`, or a
++   * RegExp. `action` is "abort", "continue", or an object
++   * `{ status?, headers?, contentType?, body? }` (or `{ fulfill: {...} }`) to
++   * answer the request without the network.
++   */
++  async route(pattern: string | RegExp, action: unknown): Promise<void> {
++    const ego = browserEgo();
++    if (typeof ego.setRoute !== "function") {
++      throw new Error("page.route requires ego.setRoute");
++    }
++    const serialized = serializeRoutePattern(pattern, "page.route");
++    let normalized: unknown;
++    if (action === "abort" || action === "continue") {
++      normalized = action;
++    } else if (action && typeof action === "object" && !Array.isArray(action)) {
++      const a = action as Record<string, unknown>;
++      if (a.abort === true) {
++        normalized = "abort";
++      } else {
++        const f = (a.fulfill && typeof a.fulfill === "object"
++          ? a.fulfill
++          : a) as Record<string, unknown>;
++        normalized = {
++          ...(typeof f.status === "number" ? { status: f.status } : {}),
++          ...(typeof f.contentType === "string" ? { contentType: f.contentType } : {}),
++          ...(f.headers && typeof f.headers === "object"
++            ? { headers: f.headers }
++            : {}),
++          ...(f.body !== undefined ? { body: String(f.body) } : {}),
++        };
++      }
++    } else {
++      throw Object.assign(
++        new TypeError(
++          "page.route action must be 'abort', 'continue' or an object { status?, headers?, contentType?, body? }",
++        ),
++        { error_code: "EGO_INVALID_ARGUMENT" },
++      );
++    }
++    if (typeof ego.useTaskSpace === "function") ego.useTaskSpace(this.spaceId);
++    await invokeEgo("page.route", () =>
++      ego.setRoute(serialized, normalized),
++    );
++  }
++
++  /** Remove route rules for this Page's space (one pattern, or all). */
++  async unroute(pattern?: string | RegExp): Promise<void> {
++    const ego = browserEgo();
++    if (typeof ego.clearRoutes !== "function") {
++      throw new Error("page.unroute requires ego.clearRoutes");
++    }
++    const serialized =
++      pattern === undefined
++        ? undefined
++        : serializeRoutePattern(pattern, "page.unroute");
++    if (typeof ego.useTaskSpace === "function") ego.useTaskSpace(this.spaceId);
++    await invokeEgo("page.unroute", () =>
++      serialized === undefined ? ego.clearRoutes() : ego.clearRoutes(serialized),
++    );
++  }
++
+   async click(
+     selector: string,
+     options: PageClickOptions = {},
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index 1acbc2c..d966ebb 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -363,6 +363,18 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+       ),
+     },
+   },
++  {
++    name: "Page.route",
++    signature: "await page.route(pattern, action)",
++    summary:
++      "Install a request rule for this Page's space (fn-agent-browser). First match wins, applied after the loopback policy. pattern: URL substring, glob with * or RegExp; action: 'abort' | 'continue' | { status?, headers?, contentType?, body? }.",
++  },
++  {
++    name: "Page.unroute",
++    signature: "await page.unroute(pattern?)",
++    summary:
++      "Remove page.route() rules for this Page's space: one pattern, or all rules when called without arguments.",
++  },
+   {
+     name: "Page.setViewport",
+     signature: "await page.setViewport({ width, height, deviceScaleFactor?, mobile? })",

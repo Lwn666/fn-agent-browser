@@ -18,6 +18,25 @@ const VALIDATORS = {
   listTabs: noArgs("listTabs"),
   getBrowserVersion: noArgs("getBrowserVersion"),
   bridgeInfo: noArgs("bridgeInfo"),
+  setRoute(args) {
+    if (args.length !== 2) throw argError("setRoute takes a pattern and an action");
+    const [pattern, action] = args;
+    const patternOk = (typeof pattern === "string" && pattern.length > 0) ||
+      (pattern && typeof pattern === "object" && typeof pattern.source === "string");
+    if (!patternOk) throw argError("setRoute pattern must be a non-empty string or RegExp");
+    const actionOk = action === "abort" || action === "continue" ||
+      (action && typeof action === "object" && !Array.isArray(action));
+    if (!actionOk) throw argError("setRoute action must be 'abort', 'continue' or an object");
+  },
+  clearRoutes(args) {
+    if (args.length > 1) throw argError("clearRoutes takes at most a pattern");
+    if (args.length === 1 && args[0] !== undefined) {
+      const pattern = args[0];
+      const ok = (typeof pattern === "string" && pattern.length > 0) ||
+        (pattern && typeof pattern === "object" && typeof pattern.source === "string");
+      if (!ok) throw argError("clearRoutes pattern must be a non-empty string or RegExp");
+    }
+  },
   createTaskSpace(args) {
     if (args.length < 1 || args.length > 2) throw argError("createTaskSpace takes a name and an optional profileId");
     if (typeof args[0] !== "string" || args[0].length === 0) throw argError("createTaskSpace name must be a non-empty string");

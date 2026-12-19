@@ -1,4 +1,4 @@
-# 开发计划与进度（截至 2026-12-19 12:00，v1.0.30 已安装）
+# 开发计划与进度（截至 2026-12-19 12:15，v1.0.31 已安装）
 
 > 进度口径：以测试报告（`fnab-remote-review-*.md`）实测为准。✅ 已完成并实测；🟡 部分完成；⬜ 未开始；⏸ 等待外部条件（证书/真机/测试）。
 
@@ -70,6 +70,7 @@
 - [x] G12 `page.networkLog()` 网络请求日志（补丁 015）
 - [x] V1 主题对比度 AA、V2 横屏工具栏交互统一、V3 `--version --json`、V4 SKILL 文档、R2 screen 尺寸一致（1.0.29）
 - [x] 触摸/鼠标手势重做（touch/pointer 互斥、锚点缩放、增量平移、边界收紧）与 W1–W3（1.0.30）
+- [x] G12 剩余：`page.route()`/`page.unroute()`（1.0.31）
 
 ---
 
@@ -91,7 +92,7 @@
 ### P2 — 浏览器高阶能力（G10–G16）
 - [ ] **G10 多 Profile**（同时根治 N2）
 - [x] **G11 Cookie/Storage 高层 API**：`page.cookies()/setCookie()/clearCookies()`、`page.storage()`（受调用方隔离约束）
-- [ ] **G12 网络拦截/监听**：`page.networkLog()` 已提供请求日志（1.0.28）；`page.route()` 拦截改写仍待做（须走既有 Fetch 安全策略）
+- [x] **G12 网络拦截/监听**：`page.networkLog()` 请求日志（1.0.28）；`page.route()`/`page.unroute()` 声明式拦截 abort/fulfill/continue（1.0.31，走既有 Fetch 策略）
 - [x] **G13 控制台日志转发**：页面 `console.*` 可订阅并回传调用方
 - [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`、`page.emulateDevice()` 高层 API
 - [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`

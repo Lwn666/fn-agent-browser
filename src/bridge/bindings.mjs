@@ -15,6 +15,8 @@ const GATED_METHODS = new Set([
 ]);
 
 const TASK_SCOPED = new Set([
+  "setRoute",
+  "clearRoutes",
   "listTabs",
   "createTab",
   "snapshot",
@@ -71,6 +73,67 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   let sdkWired = false;
   let fetchWired = false;
   const policyApplied = new Set();
+  // G12 page.route(): declarative per-space request rules applied inside the
+  // existing Fetch interception, after the loopback policy so a route can
+  // never re-open a blocked address.
+  const routesBySpace = new Map();
+
+  function compileRoute(pattern, action) {
+    let matcher = null;
+    if (typeof pattern === "string" && pattern.length > 0) {
+      if (pattern.includes("*")) {
+        const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+        matcher = { regex: new RegExp(`^${escaped}$`, "i") };
+      } else {
+        matcher = { needle: pattern.toLowerCase() };
+      }
+    } else if (pattern && typeof pattern === "object" && typeof pattern.source === "string") {
+      try {
+        matcher = { regex: new RegExp(pattern.source, typeof pattern.flags === "string" ? pattern.flags : "") };
+      } catch {
+        return null;
+      }
+    }
+    if (!matcher) return null;
+    let normalized = null;
+    if (action === "abort" || (action && action.abort === true)) {
+      normalized = { type: "abort" };
+    } else if (action === "continue") {
+      normalized = { type: "continue" };
+    } else if (action && typeof action === "object" && (action.status !== undefined || action.body !== undefined || action.fulfill)) {
+      const f = action.fulfill && typeof action.fulfill === "object" ? action.fulfill : action;
+      normalized = {
+        type: "fulfill",
+        status: Number.isInteger(f.status) ? f.status : 200,
+        contentType: typeof f.contentType === "string" ? f.contentType : undefined,
+        headers: f.headers && typeof f.headers === "object" ? f.headers : {},
+        body: f.body === undefined ? "" : String(f.body),
+      };
+    }
+    if (!normalized) return null;
+    return { matcher, action: normalized };
+  }
+
+  function matchRoute(spaceId, url) {
+    const rules = routesBySpace.get(spaceId);
+    if (!rules || rules.length === 0) return null;
+    for (const rule of rules) {
+      const m = rule.matcher;
+      if (m.regex ? m.regex.test(url) : url.toLowerCase().includes(m.needle)) {
+        return rule.action;
+      }
+    }
+    return null;
+  }
+
+  function spaceForSession(sessionId) {
+    const targetId = sessionId ? sessionToTarget.get(sessionId) : undefined;
+    if (!targetId) return null;
+    for (const space of state.spaces()) {
+      if (space.tabs.includes(targetId)) return space;
+    }
+    return null;
+  }
 
   // Every caller has its own host process; CDP responses, events and policy
   // errors must go back to the caller that produced or owns them.
@@ -173,24 +236,65 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             });
           }
         } else {
-          cdp.send("Fetch.continueRequest", { requestId: id }, msg.sessionId).catch(() => {});
+          // Route rules run after the loopback policy so they can never
+          // bypass it. The first matching rule of the owning space wins.
+          const space = spaceForSession(msg.sessionId);
+          const route = space ? matchRoute(space.id, url) : null;
+          if (route && route.type === "abort") {
+            cdp.send("Fetch.failRequest", { requestId: id, errorReason: "Aborted" }, msg.sessionId).catch(() => {});
+            if ((msg.params && msg.params.resourceType) === "Document") {
+              sendToCaller(resolveEventOwner(msg), {
+                type: "cdpSendError",
+                message: `request aborted by page.route: ${url}`,
+                code: "EGO_OPERATION_FAILED",
+              });
+            }
+          } else if (route && route.type === "fulfill") {
+            const headers = Object.entries(route.headers || {}).map(([name, value]) => ({ name, value: String(value) }));
+            if (route.contentType && !headers.some((h) => h.name.toLowerCase() === "content-type")) {
+              headers.push({ name: "Content-Type", value: route.contentType });
+            }
+            cdp.send(
+              "Fetch.fulfillRequest",
+              {
+                requestId: id,
+                responseCode: route.status,
+                responseHeaders: headers,
+                body: Buffer.from(route.body, "utf8").toString("base64"),
+              },
+              msg.sessionId,
+            ).catch(() => {});
+          } else {
+            cdp.send("Fetch.continueRequest", { requestId: id }, msg.sessionId).catch(() => {});
+          }
         }
       };
       void allow();
     });
   }
 
+  function spaceHasRoutes(sessionId) {
+    const space = spaceForSession(sessionId);
+    return !!(space && (routesBySpace.get(space.id) || []).length > 0);
+  }
+
   function applyNetworkPolicy(sessionId) {
-    if (!sessionId || loopbackAllowed() || policyApplied.has(sessionId)) return;
-    policyApplied.add(sessionId);
-    cdp.send("Fetch.enable", { patterns: fetchPatterns() }, sessionId).catch(() => {});
-    cdp.send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, sessionId).catch(() => {});
+    if (!sessionId) return;
+    const blocked = !loopbackAllowed();
+    const needFetch = blocked || spaceHasRoutes(sessionId);
+    if (needFetch && !policyApplied.has(sessionId)) {
+      policyApplied.add(sessionId);
+      cdp.send("Fetch.enable", { patterns: fetchPatterns() }, sessionId).catch(() => {});
+    }
+    if (blocked) {
+      cdp.send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, sessionId).catch(() => {});
+    }
   }
 
   function refreshNetworkPolicy() {
     const blocked = !loopbackAllowed();
     for (const sessionId of sessionToTarget.keys()) {
-      if (blocked) applyNetworkPolicy(sessionId);
+      if (blocked || spaceHasRoutes(sessionId)) applyNetworkPolicy(sessionId);
       else if (policyApplied.has(sessionId)) {
         policyApplied.delete(sessionId);
         cdp.send("Fetch.disable", {}, sessionId).catch(() => {});
@@ -516,6 +620,38 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     switch (method) {
       case "listProfiles":
         return { ok: true, value: { profiles: state.profiles() } };
+
+      case "setRoute": {
+        const [pattern, action] = args;
+        const rule = compileRoute(pattern, action);
+        if (!rule) return fail("page.route needs a pattern (string with * or RegExp) and an action: 'abort' | 'continue' | { status?, headers?, contentType?, body? }", "EGO_INVALID_ARGUMENT");
+        const rules = routesBySpace.get(space.id) || [];
+        rules.push(rule);
+        routesBySpace.set(space.id, rules);
+        refreshNetworkPolicy();
+        return { ok: true, value: { rules: rules.length } };
+      }
+
+      case "clearRoutes": {
+        const pattern = args[0];
+        if (pattern === undefined) {
+          routesBySpace.delete(space.id);
+          refreshNetworkPolicy();
+          return { ok: true, value: { rules: 0 } };
+        }
+        const probe = compileRoute(pattern, "continue");
+        if (!probe) return fail("page.unroute needs a pattern string or RegExp", "EGO_INVALID_ARGUMENT");
+        const rules = (routesBySpace.get(space.id) || []).filter((rule) => {
+          const a = rule.matcher, b = probe.matcher;
+          if (a.regex && b.regex) return a.regex.source !== b.regex.source || a.regex.flags !== b.regex.flags;
+          if (a.needle && b.needle) return a.needle !== b.needle;
+          return true;
+        });
+        if (rules.length) routesBySpace.set(space.id, rules);
+        else routesBySpace.delete(space.id);
+        refreshNetworkPolicy();
+        return { ok: true, value: { rules: rules.length } };
+      }
 
       case "getBrowserVersion":
         return { ok: true, value: { currentVersion: version || "unknown", updateAvailable: false } };

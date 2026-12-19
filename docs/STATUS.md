@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 12:00（+08:00）
+更新时间：2026-12-19 12:15（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.30**，包 `dist/fn-agent-browser-1.0.30.fpk`，已安装运行于 NAS。
+- 当前版本 **1.0.30**（已安装）；1.0.31 已构建推送，等 1.0.30 测试报告后安装。包 `dist/fn-agent-browser-1.0.31.fpk`。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.30.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.31.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -126,6 +126,12 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - W3 `networkLog({filter})`：字符串不区分大小写（URL 子串或 resourceType），也接受 RegExp 或 `{ url?, resourceType?, method?, status? }` 对象
 - 包含 1.0.29 的 V1–V4 与 R2（对比度 AA、横屏工具栏只由按钮切换、`--version --json`、SKILL 措辞、screen 尺寸 1280×800）
 - SDK 补丁 017；测试 108/108
+
+## 1.0.31 已完成开发（待安装；G12 剩余：page.route）
+
+- `page.route(pattern, action)` / `page.unroute(pattern?)`：按空间存储请求规则，在 bridge 的 Fetch 拦截里（回环策略之后）执行；pattern 为 URL 子串、带 `*` 的通配符或 RegExp；action 为 `"abort"`、`"continue"` 或 `{ status?, headers?, contentType?, body? }`（也接受 `{ fulfill: {...} }`）直接返回响应；首条匹配生效
+- 规则挂在 space 上，调用方只能操作自己的空间；清空后若回环被允许则恢复关闭 Fetch 拦截
+- SDK 补丁 018；测试 109/109（新增 `test/route.test.mjs`）
 
 ## 已知未完成（按报告优先级）
 

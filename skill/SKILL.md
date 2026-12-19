@@ -97,6 +97,13 @@ JS
 - `await bridgeInfo()` describes the bridge this caller is talking to:
   `{ app, version, uptimeSec, chromeVersion, caller: { kind, name },
   spaces: { total, mine }, remote: { host, port } | null }`.
+- `await page.route(pattern, action)` installs a request rule for this Page's
+  space (first match wins, applied after the loopback policy so it can never
+  re-open a blocked address). `pattern` is a URL substring, a glob with `*`,
+  or a RegExp. `action` is `"abort"`, `"continue"`, or an object
+  `{ status?, headers?, contentType?, body? }` (or `{ fulfill: {...} }`) to
+  answer the request without the network. `await page.unroute(pattern?)`
+  removes one rule or all rules.
 - `await page.networkLog({ wait?, clear?, filter? })` returns the Page's
   network requests as `{ id, url, method, resourceType?, status?, statusText?,
   mimeType?, ok?, error?, bytes?, startedAt? }`. Capture starts on the first
