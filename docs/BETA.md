@@ -1,6 +1,6 @@
 # 小范围内测说明
 
-版本：1.1.0（未签名本地包，手动安装）
+版本：1.2.0（未签名本地包，手动安装）
 定位：给 AI Agent 用的真实浏览器（跑在飞牛 NAS 上），人在飞牛 App 里观察与接管。
 
 ## 1. 内测范围与前提
@@ -8,7 +8,7 @@
 - **网络**：远程端口默认只监听本机 `127.0.0.1`。需要从局域网其他机器用令牌接入时，在应用「设置 → 安全」打开「允许局域网其他设备访问远程端口（18770）」；它是明文 TCP，**不要**直接映射到公网；外网访问请走 SSH 隧道或 VPN（见 §5）。
 - **参与者**：3–5 个可信的人。每人一个远程令牌（各自绑定独立浏览器 Profile），或由管理员在「本机授权」勾选 NAS 系统用户。
 - **权限**：只有 fnOS 管理员能打开应用面板、创建/吊销令牌、改授权、管理 Profile。
-- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.1.0.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
+- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.0.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
 
 ## 2. 开通步骤
 
@@ -21,6 +21,7 @@
      - 「允许访问本机回环地址」默认关闭，仅在 Agent 需要访问 NAS 本机服务时临时打开，用完关掉。
      - 「允许 Agent 下载/上传文件」默认关闭；下载目录可用「选择文件夹授权…」调用飞牛官方目录选择器授权文件夹并一键设为下载目录（旧版飞牛 App 会自动打开网页版授权页）。
      - 「浏览器 Profile」：可新建/删除独立 Profile，本机 Agent 可用 `createTaskSpace("名称", { profileId })` 指定。
+     - 「MCP 服务」：默认关闭；打开后 Claude Code / Codex / Cursor 等 MCP 客户端可用 `POST /mcp`（端口 18771，Bearer 令牌）调用类型化工具（snapshot/goto/click/fill/screenshot…）；敏感工具（evaluate/cdp/Cookie/Storage/route/视口/PDF）需单独打开。详见 `docs/6-mcp.md`。
 3. 把 `fn-agent-browser skill` 的输出发给 Agent 作为使用说明。
 
 ## 3. 给 Agent 的接入方式

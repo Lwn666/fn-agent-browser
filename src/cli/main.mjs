@@ -31,6 +31,8 @@ Usage:
                                                   manage remote agent tokens
   fn-agent-browser skill [--sdk] [--sdk-path <bundle>]
                                                   print the fnOS usage guide (--sdk: full API)
+  fn-agent-browser mcp --stdio --remote host:port --token <token>
+                                                  run the MCP server (stdio transport) for MCP clients
   fn-agent-browser --version                      print the CLI version
   fn-agent-browser help                           show this text
 
@@ -393,6 +395,22 @@ async function gatewayRequest(socket, method, apiPath, body) {
   });
 }
 
+function runMcp(args) {
+  if (args.includes("--json")) {
+    process.stderr.write("--json does not apply to the mcp command; it speaks JSON-RPC on stdio\n");
+    return 2;
+  }
+  const script = path.join(root, "fnab-mcp.mjs");
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, ...args], { stdio: "inherit" });
+    child.on("exit", (code, signal) => resolve(code === null ? (signal ? 1 : 0) : code));
+    child.on("error", (error) => {
+      process.stderr.write(`failed to start MCP server: ${error.message}\n`);
+      resolve(1);
+    });
+  });
+}
+
 async function runToken(args) {
   const [action, ...rest] = args;
   const usage = "usage: fn-agent-browser token list | create <name> | revoke <id>\n";
@@ -536,6 +554,7 @@ export async function main(argv) {
   }
   if (cmd === "skill") return runSkill(rest);
   if (cmd === "token") return runToken(rest);
+  if (cmd === "mcp") return runMcp(rest);
   if (cmd === "nodejs") return runNodejs(rest);
   if (rest.includes("--json")) return jsonCliError(`Unknown command: ${cmd}`, 2);
   process.stderr.write(`Unknown command: ${cmd}\n${USAGE}`);

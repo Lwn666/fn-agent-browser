@@ -13,6 +13,7 @@ import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
 import { createProfilePool } from "./profile-pool.mjs";
 import { createGateway } from "./gateway.mjs";
+import { createMcpSupervisor } from "./mcp-server.mjs";
 import { createBridge } from "./server.mjs";
 import { createState } from "./state.mjs";
 import { createTrimApi } from "./trim-api.mjs";
@@ -166,6 +167,7 @@ async function main() {
   });
   let bridge = null;
   let gateway = null;
+  let mcp = null;
   let proxy = null;
   let gatewayProxy = null;
   let gatewaySecret = null;
@@ -298,6 +300,20 @@ async function main() {
       gatewaySocket = gatewayInternal;
     }
 
+    mcp = createMcpSupervisor({
+      scriptPath: path.join(root, "fnab-mcp.mjs"),
+      bridgePort: remotePort || 18770,
+      logFile: process.env.FNAB_BRIDGE_LOG || "",
+    });
+    const mcpConfig = state.mcp();
+    if (mcpConfig.enabled) {
+      try {
+        mcp.start(mcpConfig);
+      } catch (error) {
+        process.stderr.write(`[mcp] failed to start: ${error.message}\n`);
+      }
+    }
+
     if (gatewaySocket || gatewayPort) {
       const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed, downloadDir: downloadDirPath });
       viewerRef = viewer;
@@ -313,6 +329,7 @@ async function main() {
         secret: gatewaySocket ? gatewaySecret : null,
         downloadDir: downloadDirPath,
         trimApi: createTrimApi(),
+        mcp,
         onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
         onRemoteLanChange: async (allow) => {
           if (!remotePort) return null;
@@ -375,6 +392,11 @@ async function main() {
     }
     try {
       await bridge.close();
+    } catch {
+      // best effort
+    }
+    try {
+      if (mcp) mcp.stop();
     } catch {
       // best effort
     }

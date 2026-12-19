@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 15:10（+08:00）
+更新时间：2026-12-19 16:10（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.1.0**，包 `dist/fn-agent-browser-1.1.0.fpk`，已安装运行于 NAS。
+- 当前版本 **1.2.0**，包 `dist/fn-agent-browser-1.2.0.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.1.0.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.0.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -185,6 +185,16 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - **图标**：重新设计 `fpk/ICON.PNG`（64）、`fpk/ICON_256.PNG`（256）、`fpk/app/ui/images/icon_64.png`、`icon_256.png`——深色取景框 + 琥珀色指针，不再使用飞牛图标
 - **内测包与文档**：`dist/fn-agent-browser-1.1.0.fpk`；`docs/BETA.md` 更新到 1.1.0（含局域网远程开关、多 Profile、沙箱、目录授权说明）；`docs/RELEASE.md` 更新到 1.1.0
 - 测试 123/123（新增 `test/profiles-sandbox.test.mjs` 3 项：多 Profile Cookie 隔离 + 令牌绑定 Profile；远程沙箱断网/禁读；远程端口默认 loopback + 管理员开启局域网）
+
+## 1.2.0 已完成并安装（MCP 接入：方案 A 单文件 fnab-mcp.mjs）
+
+- 新增 `fnab-mcp.mjs`（仓库根目录，单文件零依赖）：stdio + Streamable HTTP 两种传输，手写 JSON-RPC 子集（initialize / ping / tools/list / tools/call），协议版本协商 2025-06-18 / 2025-03-26 / 2024-11-05
+- 工具表：只读 7 个（bridge_info、list_task_spaces、snapshot、readable_text、screenshot、console_logs、network_log）；操作 10 个（create_task_space、complete_task_space、goto、click、fill、go_back、go_forward、accept_dialog、dismiss_dialog、wait_for_agent_control）；敏感 11 个（evaluate、cdp、set_cookie、clear_cookies、set_storage、clear_storage、route、unroute、pdf、set_viewport、reset_viewport）默认不注册，`--allow-sensitive` 或设置页开关开启
+- 参数一律 JSON.stringify 注入为数据；结果经 `__FNAB_MCP__` 信封回读；错误映射 bridge 的 `failure.errorCode`
+- 设置 → 安全 新增「MCP 服务」：启用开关（默认关）、端口（默认 18771）、允许局域网（默认仅 127.0.0.1）、允许敏感工具；gateway `POST /api/mcp` + 审计 `admin.mcp`；bridge `mcp-server.mjs` 管理子进程（启停/重启/退出）
+- CLI 新增 `fn-agent-browser mcp --stdio ...`；HTTP 校验 Bearer 令牌（无效/吊销 401）与 Origin（不同源 403）；`GET /health` 探活
+- 文档：`docs/6-mcp.md`（工具表、客户端配置、安全边界、验收清单）；README / SKILL.md / BETA / RELEASE 更新
+- 测试 129/129（新增 `test/mcp.test.mjs` 6 项：脚本注入安全、信封解析、JSON-RPC 分发、stdio/HTTP mock、真 bridge 端到端）
 
 ## 已知未完成（按报告优先级）
 

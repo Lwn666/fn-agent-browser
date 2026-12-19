@@ -29,9 +29,17 @@ JS
 
 ### MCP
 
-No MCP server is provided in this build. Drive the browser with the CLI
-commands in this guide (or `fn-agent-browser nodejs --json` for machine-readable
-results); any MCP client can wrap them as tools.
+An MCP server is provided as a single file (`fnab-mcp.mjs`, repo root; also runnable as
+`fn-agent-browser mcp`). It exposes typed tools (bridge_info, list_task_spaces,
+create_task_space, goto, snapshot, click, fill, screenshot, ...) instead of arbitrary
+scripts; sensitive tools (evaluate, cdp, cookies, storage, route, pdf, viewport) stay off
+unless enabled.
+
+- stdio: `node fnab-mcp.mjs --stdio --remote <NAS-IP>:18770 --token fnab_xxxxxxxx`
+  (or set FNAB_REMOTE / FNAB_TOKEN).
+- HTTP: enable 设置 → 安全 → MCP 服务 in the app (default off, port 18771, loopback only);
+  clients POST JSON-RPC to `/mcp` with `Authorization: Bearer fnab_xxxxxxxx`.
+- See `docs/6-mcp.md` for the tool table and security notes.
 
 ### From a remote machine (token)
 

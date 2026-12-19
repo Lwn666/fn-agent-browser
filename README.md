@@ -46,11 +46,14 @@ JS
 - 也可用环境变量 `FNAB_REMOTE=host:port`、`FNAB_TOKEN=...`。
 - 远端机器不需要安装整个仓库：拷贝仓库根目录的 `remote-client.mjs`，`node remote-client.mjs --remote host:18770 --token fnab_... < script.js` 即可（Node ≥18，无依赖）。
 - 远程取截图用 `page.screenshot({ encoding: "base64" })` 拿 base64 PNG（默认不带此参数仍返回 NAS 上的文件路径）。
-- 18770 为明文 TCP，请只在局域网 / Tailscale / WireGuard 内暴露，或走 SSH 隧道。
+- 18770 为明文 TCP，默认只监听 NAS 本机 127.0.0.1；需要局域网其他机器接入时在「设置 → 安全」打开「允许局域网访问远程端口」。外网请走 SSH 隧道 / Tailscale / WireGuard。
 - 安全提示：持有令牌的远程 Agent 可以在 NAS 上以 `fn-agent-browser` 用户身份运行任意 Node 脚本（受该用户文件权限限制），请只发给可信的 Agent，用完及时吊销。
 - 每个令牌/系统用户只能看到自己的任务空间。
 
-- MCP 接入：当前版本不提供 MCP 服务器；Agent 直接用 CLI / JS 脚本（或 `--json` 结构化输出），MCP 客户端可按需包装成工具。
+- MCP 接入（1.2.0 起）：`fnab-mcp.mjs`（仓库根目录，单文件无依赖）对外提供 stdio 与 Streamable HTTP 两种传输，把浏览器能力暴露为类型化工具（snapshot/goto/click/fill/screenshot 等，敏感工具默认关闭）。
+  - stdio：`node fnab-mcp.mjs --stdio --remote <NAS>:18770 --token fnab_...`（或 `fn-agent-browser mcp --stdio ...`）。
+  - HTTP：应用「设置 → 安全 → MCP 服务」启用（默认关，端口 18771，默认仅本机），客户端用 `Authorization: Bearer <令牌>` 调 `POST /mcp`。
+  - 详见 `docs/6-mcp.md`。
 
 ### 让 Agent 自己知道怎么用
 

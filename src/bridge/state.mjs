@@ -14,6 +14,7 @@ export function createState({ stateFile }) {
   let allowUploads = false;
   let allowDownloads = false;
   let allowRemoteLan = false;
+  let mcp = { enabled: false, port: 18771, lan: false, sensitive: false };
   let downloadDir = "";
 
   if (stateFile && existsSync(stateFile)) {
@@ -29,6 +30,14 @@ export function createState({ stateFile }) {
       if (typeof data.allowUploads === "boolean") allowUploads = data.allowUploads;
       if (typeof data.allowDownloads === "boolean") allowDownloads = data.allowDownloads;
       if (typeof data.allowRemoteLan === "boolean") allowRemoteLan = data.allowRemoteLan;
+      if (data.mcp && typeof data.mcp === "object") {
+        mcp = {
+          enabled: data.mcp.enabled === true,
+          port: Number.isInteger(data.mcp.port) && data.mcp.port > 0 && data.mcp.port < 65536 ? data.mcp.port : 18771,
+          lan: data.mcp.lan === true,
+          sensitive: data.mcp.sensitive === true,
+        };
+      }
       if (typeof data.downloadDir === "string") downloadDir = data.downloadDir;
       if (Array.isArray(data.profiles)) {
         customProfiles = data.profiles.filter(
@@ -76,7 +85,7 @@ export function createState({ stateFile }) {
   function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, downloadDir }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -168,6 +177,21 @@ export function createState({ stateFile }) {
       allowDownloads = !!value;
       persist();
       return allowDownloads;
+    },
+    mcp() {
+      return { ...mcp };
+    },
+    setMcp(patch) {
+      if (!patch || typeof patch !== "object") return { ...mcp };
+      if (typeof patch.enabled === "boolean") mcp.enabled = patch.enabled;
+      if (typeof patch.lan === "boolean") mcp.lan = patch.lan;
+      if (typeof patch.sensitive === "boolean") mcp.sensitive = patch.sensitive;
+      if (patch.port !== undefined) {
+        const port = Number(patch.port);
+        if (Number.isInteger(port) && port > 0 && port < 65536) mcp.port = port;
+      }
+      persist();
+      return { ...mcp };
     },
     allowRemoteLan() {
       return allowRemoteLan;

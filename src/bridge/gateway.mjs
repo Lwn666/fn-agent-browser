@@ -105,7 +105,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -208,6 +208,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         allowUploads: state.allowUploads(),
         allowDownloads: state.allowDownloads(),
         allowRemoteLan: state.allowRemoteLan(),
+        mcp: state.mcp(),
+        mcpRunning: !!(mcp && mcp.running),
         downloadDir: effectiveDownloadDir(),
         profiles: state.profiles(),
         version,
@@ -362,6 +364,33 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (!ok) return sendJson(res, 404, { error: "profile not found or default" });
       if (audit) audit.record({ event: "admin.profile.delete", user: String(req.headers["x-trim-userid"] || ""), profileId });
       return sendJson(res, 200, { ok: true, profiles: state.profiles() });
+    }
+
+    if (req.method === "POST" && pathname === "/api/mcp") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      const next = state.setMcp({
+        enabled: body.enabled,
+        port: body.port,
+        lan: body.lan,
+        sensitive: body.sensitive,
+      });
+      let running = false;
+      if (mcp) {
+        try {
+          if (next.enabled) mcp.start({ ...next, bridgePort: remotePort || 18770 });
+          else mcp.stop();
+          running = mcp.running;
+        } catch (error) {
+          return sendJson(res, 500, { error: `MCP 设置已保存，但启动失败：${error.message}`, mcp: next, mcpRunning: false });
+        }
+      }
+      if (audit) audit.record({ event: "admin.mcp", user: String(req.headers["x-trim-userid"] || ""), ...next });
+      return sendJson(res, 200, { mcp: next, mcpRunning: running });
     }
 
     if (req.method === "POST" && pathname === "/api/remote-lan") {

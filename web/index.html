@@ -1626,12 +1626,23 @@
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
         '<label class="user-row"><input type="checkbox" id="allowRemoteLan"' + (state.allowRemoteLan ? " checked" : "") + "><span>允许局域网其他设备访问远程端口（" + (state.remotePort || 18770) + "，明文 TCP）</span></label>" +
         "<p>默认只监听本机 127.0.0.1。需要从局域网其他机器用令牌接入时再打开；外网访问请用 SSH 隧道或 VPN，不要直接映射端口。</p>" +
+        '<p class="field-label">MCP 服务（Streamable HTTP）</p>' +
+        '<label class="user-row"><input type="checkbox" id="mcpEnabled"' + (state.mcp && state.mcp.enabled ? " checked" : "") + "><span>启用 MCP 服务（POST /mcp，Bearer 令牌鉴权）</span></label>" +
+        '<div class="btn-row"><input class="field grow" id="mcpPort" type="number" min="1" max="65535" value="' + escHtml(String((state.mcp && state.mcp.port) || 18771)) + '" placeholder="端口"><button class="ghost" id="saveMcp">保存</button></div>' +
+        '<label class="user-row"><input type="checkbox" id="mcpLan"' + (state.mcp && state.mcp.lan ? " checked" : "") + "><span>允许局域网访问 MCP 端口（默认仅本机 127.0.0.1）</span></label>" +
+        '<label class="user-row"><input type="checkbox" id="mcpSensitive"' + (state.mcp && state.mcp.sensitive ? " checked" : "") + "><span>允许敏感工具（evaluate / cdp / Cookie / Storage / route / 视口 / PDF）</span></label>" +
+        '<p>MCP 让 Claude Code、Codex、Cursor 等客户端用类型化工具驱动浏览器（比脚本更小的暴露面）。远程客户端把令牌作为 <code>Authorization: Bearer fnab_...</code> 发给本端口；MCP 服务只监听本机，需要远程机器接入时再打开局域网开关。敏感工具默认不注册在 tools/list 中。</p>' +
+        '<pre>claude mcp add --transport http fn-agent-browser http://' + escHtml((location.host || "NAS").split(":")[0]) + ':' + escHtml(String((state.mcp && state.mcp.port) || 18771)) + '/mcp --header "Authorization: Bearer &lt;令牌&gt;"</pre>' +
         '<p class="field-label">浏览器 Profile（独立 Cookie / 登录态）</p>' +
         '<div id="profileList"></div>' +
         '<div class="btn-row"><input class="field grow" id="profileName" placeholder="新 Profile 名称，如 工作账号"><button class="ghost" id="profileCreate">新建</button></div>' +
         '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div>';
       $("allowLoopback").addEventListener("change", toggleLoopback);
       $("allowRemoteLan").addEventListener("change", toggleRemoteLan);
+      $("mcpEnabled").addEventListener("change", function () { saveMcp({ enabled: this.checked }, this); });
+      $("mcpLan").addEventListener("change", function () { saveMcp({ lan: this.checked }, this); });
+      $("mcpSensitive").addEventListener("change", function () { saveMcp({ sensitive: this.checked }, this); });
+      $("saveMcp").addEventListener("click", function () { saveMcp({ port: Number($("mcpPort").value) }, null); });
       $("profileCreate").addEventListener("click", createProfile);
       renderProfileList();
       $("allowDownloads").addEventListener("change", function () { saveFiles({ allowDownloads: this.checked }, this); });
@@ -1930,6 +1941,16 @@
     api("profiles/" + encodeURIComponent(id), { method: "DELETE" })
       .then(function (d) { state.profiles = d.profiles || []; renderProfileList(); toast("已删除 Profile"); })
       .catch(function (e) { toast(e.message); });
+  }
+  function saveMcp(patch, checkbox) {
+    api("mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
+      .then(function (d) {
+        state.mcp = d.mcp;
+        state.mcpRunning = d.mcpRunning;
+        toast(d.mcp && d.mcp.enabled ? (d.mcpRunning ? "MCP 服务已启用" : "MCP 设置已保存") : "MCP 服务已关闭");
+        renderSheet();
+      })
+      .catch(function (e) { toast(e.message); if (checkbox) checkbox.checked = !checkbox.checked; });
   }
   function toggleRemoteLan() {
     var value = this.checked;
