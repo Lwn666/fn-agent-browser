@@ -700,6 +700,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const resolved = resolveSpace(spaceId, ctx);
       if (resolved.error) return resolved.error;
       space = resolved.space;
+      if (ctx && ctx.caller && ctx.caller.client) space.callerClient = ctx.caller.client;
       space.lastActiveAt = localIso();
       if (GATED_METHODS.has(method) && space.control === "user") {
         return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
@@ -774,6 +775,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             caller: {
               kind: caller.kind || (caller.tokenId ? "remote" : "local"),
               name: caller.tokenName || (Number.isInteger(caller.uid) ? `uid ${caller.uid}` : "dev"),
+              client: caller.client || "",
             },
             spaces: { total: state.spaces().length, mine: mine.length },
             remote: remotePort ? { host: remoteHost, port: remotePort } : null,
@@ -850,6 +852,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           tabs: [],
         });
         newSpace.caller = callerKey(ctx);
+        if (caller && caller.client) newSpace.callerClient = caller.client;
         state.addSpace(newSpace);
         try {
           await ensureProfile(profile.id);
@@ -1007,6 +1010,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         controlReason: space.controlReason,
         agentState: space.agentState,
         caller: space.caller || null,
+        callerClient: space.callerClient || "",
         lastActiveAt: space.lastActiveAt || null,
         activeTargetId: live.includes(space.activeTargetId) ? space.activeTargetId : live[0] || null,
         tabs: live.map((targetId) => {

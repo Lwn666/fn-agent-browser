@@ -128,7 +128,7 @@ async function connectRemote(addr, token) {
       resolve(socket);
     });
     socket.once("error", fail);
-    socket.once("connect", () => writeJsonLine(socket, { type: "auth", token }));
+    socket.once("connect", () => writeJsonLine(socket, { type: "auth", token, client: "cli" }));
   });
 }
 

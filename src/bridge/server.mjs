@@ -28,6 +28,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       currentCaller: null,
       pendingRounds: new Map(),
       host: null,
+      pendingNotices: [],
     };
     const wrapper = spawnForCaller ? spawnForCaller(key, caller) : null;
     const baseArgs = nodeArgsForCaller ? nodeArgsForCaller(key, caller) : [];
@@ -98,6 +99,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   function handleConnection(socket, mode = "local") {
     let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
     const caller = { kind: mode, uid: null, tokenId: null, tokenName: null };
+    let peerToken = "";
     createJsonLineReader(
       socket,
       (msg) => {
@@ -114,9 +116,12 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
             return;
           }
           peerState = "trusted";
+          peerToken = msg.token;
           caller.tokenId = identity.id;
           caller.tokenName = identity.name;
           caller.profileId = identity.profileId || "default";
+          // Access type (how the caller reached the bridge): "mcp", "cli", "script"...
+          caller.client = typeof msg.client === "string" && /^[a-z0-9_-]{1,20}$/i.test(msg.client) ? msg.client.toLowerCase() : "";
           writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
           return;
         }
@@ -184,6 +189,15 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         if (msg.type === "run") {
+          if (mode === "remote" && remote && remote.verifyToken && peerToken) {
+            const still = remote.verifyToken(peerToken);
+            if (!still) {
+              writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
+              socket.end();
+              return;
+            }
+            caller.profileId = still.profileId || caller.profileId;
+          }
           const entry = getEntry(caller);
           entry.chain = entry.chain.then(
             () =>
@@ -192,6 +206,13 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                 entry.currentCaller = { ...caller };
                 const id = ++roundSeq;
                 if (audit) audit.record({ event: "round.start", caller: entry.currentCaller, round: id });
+                // Flush takeover notices that arrived while this caller had no
+                // active round (e.g. between MCP tool calls).
+                if (entry.pendingNotices && entry.pendingNotices.length) {
+                  for (const notice of entry.pendingNotices.splice(0)) {
+                    if (!socket.destroyed) writeJsonLine(socket, { type: "out", stream: "stderr", chunk: notice });
+                  }
+                }
                 let settled = false;
                 const finish = () => {
                   if (settled) return;
@@ -306,8 +327,16 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           : `[fn-agent-browser] ${name}${id}: control handed back to the agent.\n`;
       let sent = 0;
       for (const entry of targets) {
-        if (entry && entry.conn && !entry.conn.destroyed) {
+        if (!entry) continue;
+        if (entry.conn && !entry.conn.destroyed) {
           writeJsonLine(entry.conn, { type: "out", stream: "stderr", chunk: text });
+          sent += 1;
+        } else {
+          // No active round: keep the notice for the next round (MCP tool
+          // calls and other one-shot callers are idle between rounds).
+          if (!Array.isArray(entry.pendingNotices)) entry.pendingNotices = [];
+          entry.pendingNotices.push(text);
+          if (entry.pendingNotices.length > 20) entry.pendingNotices.shift();
           sent += 1;
         }
       }

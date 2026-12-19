@@ -341,3 +341,187 @@ test("MCP end to end: stdio server drives the real bridge (create space, goto, s
   assert.equal(done.isError, false, JSON.stringify(done));
   child.stdin.end();
 });
+
+test("MCP: caller type is visible (bridge_info + audit/state) and takeover notices reach MCP tool results", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_ALLOW_LOOPBACK: "1",
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(() => stopBridge(home));
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const created = await fetch(`http://127.0.0.1:${gatewayPort}/api/tokens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "mcp-notice" }),
+  }).then((r) => r.json());
+
+  const child = spawn(process.execPath, [MCP_SCRIPT, "--stdio", "--remote", `127.0.0.1:${remotePort}`, "--token", created.token], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+  const responses = new Map();
+  let buf = "";
+  child.stdout.on("data", (chunk) => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const msg = JSON.parse(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+      if (msg.id !== undefined) responses.set(msg.id, msg);
+    }
+  });
+  let nextId = 1;
+  const call = async (method, params) => {
+    const id = nextId++;
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    const until = Date.now() + 30000;
+    while (Date.now() < until) {
+      if (responses.has(id)) return responses.get(id);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timeout waiting for ${method}`);
+  };
+  const tool = async (name, args) => (await call("tools/call", { name, arguments: args })).result;
+  const allText = (result) => (result.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+
+  await call("initialize", { protocolVersion: "2025-06-18" });
+
+  // Access type: bridge_info reports client=mcp; state/audit show the suffix.
+  const info = await tool("bridge_info", {});
+  assert.equal(info.isError, false);
+  const infoJson = JSON.parse(info.content[0].text);
+  assert.equal(infoJson.caller.client, "mcp");
+  const space = await tool("create_task_space", { name: "mcp-notice-space" });
+  assert.equal(space.isError, false, JSON.stringify(space));
+  const spaceId = JSON.parse(space.content[0].text).id;
+  const st = await fetch(`http://127.0.0.1:${gatewayPort}/api/state`).then((r) => r.json());
+  const stSpace = st.spaces.find((s) => s.id === spaceId);
+  assert.ok(stSpace, JSON.stringify(st.spaces));
+  assert.equal(stSpace.callerClient, "mcp");
+  assert.match(stSpace.callerName, /· MCP/);
+  const auditCall = st.auditTail.find((e) => e.event === "egoCall" && e.method === "createTaskSpace");
+  assert.ok(auditCall, JSON.stringify(st.auditTail.slice(-5)));
+  assert.equal(auditCall.caller.client, "mcp");
+  assert.match(auditCall.callerName, /· MCP/);
+
+  // Takeover while MCP is idle: the notice is queued and arrives with the next tool result.
+  const off = await fetch(`http://127.0.0.1:${gatewayPort}/api/space/${spaceId}/hand-off`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(off.status, 200);
+  const during = await tool("goto", { space: "mcp-notice-space", url: "https://example.com/" });
+  assert.equal(during.isError, true);
+  assert.match(allText(during), /EGO_TASK_SPACE_USER_IN_CONTROL/);
+  assert.match(allText(during), /user took control/);
+  const listed = await tool("list_task_spaces", {});
+  assert.equal(listed.isError, false);
+
+  // wait_for_agent_control sees the hand-back notice too.
+  const waiting = tool("wait_for_agent_control", { space: "mcp-notice-space", timeoutSec: 10 });
+  await new Promise((r) => setTimeout(r, 500));
+  await fetch(`http://127.0.0.1:${gatewayPort}/api/space/${spaceId}/hand-back`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  const waited = await waiting;
+  assert.equal(waited.isError, false, JSON.stringify(waited));
+  assert.match(allText(waited), /control handed back to the agent/);
+  await tool("complete_task_space", { space: "mcp-notice-space", keep: false });
+  child.stdin.end();
+});
+
+test("MCP fixes A1-A4: token checked on every HTTP method, version, page label, argument validation", async (t) => {
+  // A4 + A3 unit-level checks through handleRpc with a stub client.
+  const runs = [];
+  const client = {
+    run: async (script) => {
+      runs.push(script);
+      return {
+        code: 0,
+        stdout: `__FNAB_MCP__${JSON.stringify({ ok: true, result: { url: "https://example.com/", title: "T", status: 200 }, page: "p1" })}\n`,
+        stderr: "",
+      };
+    },
+  };
+  const missing = await handleRpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "goto", arguments: { space: "s" } } }, { getClient: async () => client });
+  assert.equal(missing.result.isError, true);
+  assert.match(missing.result.content[0].text, /EGO_INVALID_ARGUMENT/);
+  assert.match(missing.result.content[0].text, /missing required argument: url/);
+  const wrongType = await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "snapshot", arguments: { space: "s", maxLength: "abc" } } }, { getClient: async () => client });
+  assert.equal(wrongType.result.isError, true);
+  assert.match(wrongType.result.content[0].text, /EGO_INVALID_ARGUMENT/);
+  assert.equal(runs.length, 0, "invalid arguments must not run a script");
+
+  // A3: a requested label that resolved to another page is reported.
+  const other = { run: async () => ({ code: 0, stdout: `__FNAB_MCP__${JSON.stringify({ ok: true, result: { url: "https://example.com/", title: "T", status: 200 }, page: "p1" })}\n`, stderr: "" }) };
+  const p9 = await handleRpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "goto", arguments: { space: "s", page: "p9", url: "https://example.com/" } } }, { getClient: async () => other });
+  assert.equal(p9.result.isError, false);
+  const texts = p9.result.content.map((c) => c.text || "").join("\n");
+  assert.match(texts, /\[page\] requested page label "p9" does not exist; using page "p1"/);
+  const script = buildScript(TOOLS.find((x) => x.name === "goto"), { space: "s", page: "p9", url: "https://example.com/" });
+  assert.match(script, /if \(!__page && __pages\.length\) __page = __pages\[0\];/);
+
+  // A2: version comes from version.txt / fpk/manifest, not a stale constant.
+  const { execFileSync } = await import("node:child_process");
+  const reported = execFileSync(process.execPath, [MCP_SCRIPT, "--version"], { encoding: "utf8" }).trim();
+  const manifest = (await import("node:fs")).readFileSync(path.join(root, "fpk/manifest"), "utf8").match(/^version\s*=\s*(\S+)/m)[1];
+  assert.equal(reported, manifest);
+
+  // A1: bad token on initialize / tools/list must be 401 (real bridge + HTTP mode).
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const remotePort = await freePort();
+  const mcpPort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+    FNAB_REMOTE_PORT: String(remotePort),
+    FNAB_REMOTE_HOST: "127.0.0.1",
+  };
+  t.after(() => stopBridge(home));
+  const boot = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: "await listTaskSpaces()" });
+  assert.equal(boot.status, 0, boot.stdout + boot.stderr);
+  const tok = await fetch(`http://127.0.0.1:${gatewayPort}/api/tokens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "mcp-a1" }),
+  }).then((r) => r.json());
+  const child = spawn(process.execPath, [MCP_SCRIPT, "--http", "--host", "127.0.0.1", "--port", String(mcpPort), "--remote", `127.0.0.1:${remotePort}`], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => child.kill("SIGKILL"));
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("mcp http did not start")), 10000);
+    child.stderr.on("data", (chunk) => {
+      if (String(chunk).includes("listening")) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+  const post = (body, token) =>
+    fetch(`http://127.0.0.1:${mcpPort}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+  for (const method of ["initialize", "tools/list"]) {
+    const res = await post({ jsonrpc: "2.0", id: 1, method }, "fnab_bogus");
+    assert.equal(res.status, 401, `${method} with bad token must be 401`);
+  }
+  const good = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, tok.token);
+  assert.equal(good.status, 200);
+  const init = await post({ jsonrpc: "2.0", id: 3, method: "initialize", params: { protocolVersion: "2025-06-18" } }, tok.token);
+  const initBody = await init.json();
+  assert.equal(initBody.result.serverInfo.version, manifest);
+  // Revoking the token invalidates the pooled connection on the next call.
+  await fetch(`http://127.0.0.1:${gatewayPort}/api/tokens/${tok.id}`, { method: "DELETE" });
+  const afterRevoke = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "bridge_info", arguments: {} } }, tok.token);
+  assert.equal(afterRevoke.status, 401, "revoked token must be rejected on a pooled connection too");
+});

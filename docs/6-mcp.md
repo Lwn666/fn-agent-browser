@@ -94,7 +94,16 @@ claude mcp add --transport http fn-agent-browser http://<NAS-IP>:18771/mcp \
 不暴露：`setInputFiles` / `waitForFileChooser` / `waitForEvent("download")`（文件进出
 NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌管理。
 
-## 3. 安全边界
+## 3. 接入类型、接管提示与日志
+
+- **接入类型**：MCP 连接在 bridge 认证时标记 `client: "mcp"`（CLI 远程为 `cli`，`remote-client.mjs` 为 `script`）。`bridge_info` 的 `caller.client` 返回该值；手机端空间条与操作日志（`/api/state`、`/api/audit`）显示为「令牌名 · MCP / CLI / 脚本」。
+- **接管提示**：用户在手机端「接管」或交还空间时，bridge 向该调用方推送 `[fn-agent-browser] ... user took control ...` 通知。MCP 调用期间的通知随该次工具结果以额外 text 内容返回；MCP 空闲期间的通知会在下一次工具结果里补发（bridge 按调用方排队，最多 20 条）。`wait_for_agent_control` 每秒轮询，交还后返回成功并附带交还通知。
+- **日志**：页面 `console_logs` / `network_log` 工具返回页面控制台与网络请求日志；bridge 审计（操作日志）记录每轮与 egoCall 方法名、调用方与接入类型。
+- **页面标签**：`page` 默认 `p1`；若请求的标签不存在，会使用该空间的第一页并在结果里附 `[page] ... using page "p1"` 说明（不再每次新建页）。
+- **参数校验**：按 `inputSchema` 预校验必填与类型，错误统一返回 `EGO_INVALID_ARGUMENT`。
+- **令牌校验**：所有 HTTP 方法（含 `initialize` / `tools/list`）都先校验令牌；已吊销令牌即使连接仍存活，下一次调用也会被拒（401）。
+
+## 4. 安全边界
 
 - **凭证**：HTTP 的 Bearer 令牌就是 `fnab_` 令牌；MCP 原样转发给 bridge 做 auth，吊销后新请求 401。
 - **隔离**：与脚本路径相同的调用方隔离、Profile 绑定（令牌只能看到自己的 Profile/空间）、
@@ -104,7 +113,7 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 - **HTTP 暴露**：默认只监听 `127.0.0.1`；监听局域网需管理员显式开启；校验 `Origin`（存在且不同源则 403）；明文 HTTP 只在 LAN/Tailscale/WireGuard/SSH 隧道内使用。
 - **敏感工具**：默认不在 `tools/list` 出现；开启后 `evaluate`/`cdp` 仍受 bridge 的 CDP 管控与远程 Cookie 禁读规则约束。
 
-## 4. 验收清单
+## 5. 验收清单
 
 1. `node --test test/mcp.test.mjs` 全绿（脚本注入、信封解析、JSON-RPC、stdio/HTTP、真 bridge 端到端）。
 2. 安装版打开「设置 → 安全 → MCP 服务」：开关 + 端口 + 局域网 + 敏感工具；
@@ -113,7 +122,7 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 4. 接管中调用返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；`wait_for_agent_control` 交还后恢复。
 5. 吊销令牌后 HTTP 立即 401；关闭 MCP 开关后端口不再监听。
 
-## 5. 已知限制
+## 6. 已知限制
 
 - HTTP 传输为无状态 JSON 响应（不提供 SSE 流 / resources / prompts）。
 - 工具调用超时（默认 60s，`wait_for_agent_control` 按 timeoutSec+5s）会断开该次 bridge 连接并终止 NAS 侧这一轮。

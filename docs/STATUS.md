@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 16:45（+08:00）
+更新时间：2026-12-19 17:10（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.1**，包 `dist/fn-agent-browser-1.2.1.fpk`，已安装运行于 NAS。
+- 当前版本 **1.2.2**，包 `dist/fn-agent-browser-1.2.2.fpk`，已安装运行于 NAS。
 - 内测文档：`docs/BETA.md`（内测说明 1.2.1）、`docs/QA.md`（内测 QA 清单，P0/P1/P2 分级 + 结果记录表）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
@@ -14,7 +14,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.1.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.2.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -206,6 +206,16 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 创建远程令牌后的面板追加含令牌的 MCP 命令/配置（HTTP 命令、JSON 配置、stdio 命令、Codex 配置）四个一键复制按钮，与原有脚本接入命令并列
 - 实测：本地预览页帮助面板显示正确、点「立即启用」后 toast「MCP 服务已启用」且状态刷新为已启用；安装版 1.2.1 的 www/index.html 含新段
 - 测试 129/129
+
+## 1.2.2 已完成并安装（MCP 1.2.1 测试报告 A1–A4 + 接管提示/接入类型）
+
+- A1：MCP HTTP 在 dispatch 前先校验令牌（initialize/tools/list 也 401）；bridge 每次 run 前复检令牌，已吊销令牌对已建立连接立即失效
+- A2：MCP `serverInfo.version` / `/health` 版本从 `version.txt`（或 `fpk/manifest`）动态读取
+- A3：`page` 标签不存在时复用空间第一页并在结果附 `[page] ... using page "p1"` 说明，不再每次 newPage
+- A4：MCP 层按 `inputSchema` 预校验必填/类型/枚举/范围，错误统一 `EGO_INVALID_ARGUMENT`
+- 接管提示：bridge 空闲时排队通知并在下一轮以 stderr 返回；`wait_for_agent_control` 改为 1s 轮询，交还后返回并附交还通知
+- 接入类型：auth 携带 `client`（mcp/cli/script）；`bridge_info.caller.client`；空间 callerName 与操作日志显示「令牌名 · MCP/CLI/脚本」
+- 测试 131/131（mcp.test.mjs 8 项）
 
 ## 已知未完成（按报告优先级）
 

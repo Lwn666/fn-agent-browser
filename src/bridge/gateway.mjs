@@ -78,6 +78,13 @@ async function readSystemUsers() {
   }
 }
 
+function clientLabel(client) {
+  if (client === "mcp") return "MCP";
+  if (client === "cli") return "CLI";
+  if (client === "script") return "脚本";
+  return client ? String(client) : "";
+}
+
 function decorateAudit(entry, tokenName, passwd, spaces) {
   const out = { ...entry };
   const caller = entry.caller;
@@ -87,6 +94,8 @@ function decorateAudit(entry, tokenName, passwd, spaces) {
     else if (Number.isInteger(caller.uid)) {
       out.callerName = passwd.get(caller.uid) ? `${passwd.get(caller.uid)} (uid ${caller.uid})` : `uid ${caller.uid}`;
     } else out.callerName = "本机";
+    const label = clientLabel(caller.client);
+    if (label) out.callerName = `${out.callerName} · ${label}`;
   }
   if (!out.callerName && entry.user !== undefined && entry.user !== "") {
     const uid = Number(entry.user);
@@ -194,6 +203,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         } else if (caller === "dev") {
           callerName = "本机开发模式";
         }
+        const label = clientLabel(s.callerClient);
+        if (label) callerName = callerName ? `${callerName} · ${label}` : label;
         return { ...s, callerName };
       });
       const decorate = (entry) => decorateAudit(entry, tokenName, passwd, spaces);

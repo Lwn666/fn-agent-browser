@@ -14,12 +14,28 @@
 // Sensitive tools (evaluate/cdp/cookies/storage/route/viewport/pdf) are only
 // registered with --allow-sensitive or FNAB_MCP_SENSITIVE=1.
 
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import { pathToFileURL } from "node:url";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SERVER_NAME = "fn-agent-browser";
-const SERVER_VERSION = "1.2.0";
+function readServerVersion() {
+  if (process.env.FNAB_MCP_VERSION) return process.env.FNAB_MCP_VERSION;
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const rel of ["version.txt", "fpk/manifest"]) {
+    try {
+      const text = readFileSync(path.join(here, rel), "utf8");
+      const match = text.match(/^version\s*=\s*(\S+)/m) || text.match(/^v?(\d+\.\d+\.\d+\S*)$/m);
+      if (match) return match[1];
+    } catch {
+      // try next
+    }
+  }
+  return "0.0.0";
+}
+const SERVER_VERSION = readServerVersion();
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MARKER = "__FNAB_MCP__";
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -50,7 +66,7 @@ function jsLiteral(value) {
 
 const PAGE_PROPS = {
   space: { type: "string", description: "Task space name (create_task_space or list_task_spaces)." },
-  page: { type: "string", description: "Page label inside the space. Default \"p1\"; a new page is created if the label does not exist." },
+  page: { type: "string", description: "Page label inside the space. Default \"p1\"; if the label does not exist the space's first page is used (a page is created only when the space has none)." },
 };
 
 function pageSchema(extra = {}, required = ["space"]) {
@@ -66,7 +82,9 @@ function pagePrelude() {
   return [
     "const __task = await useTaskSpace(__a.space);",
     "const __pages = await __task.pages();",
-    "let __page = __pages.find((p) => p.label === (__a.page || \"p1\"));",
+    "const __want = __a.page || \"p1\";",
+    "let __page = __pages.find((p) => p.label === __want);",
+    "if (!__page && __pages.length) __page = __pages[0];",
     "if (!__page) __page = await __task.newPage();",
     "const __label = __page.label;",
   ].join("\n");
@@ -363,7 +381,7 @@ export const TOOLS = [
       required: ["space"],
       additionalProperties: false,
     },
-    build: () => "const __r = await waitForAgentControl(__a.space, { timeout: __a.timeoutSec || 120 });",
+    build: () => "const __r = await waitForAgentControl(__a.space, { interval: 1, timeout: __a.timeoutSec || 120 });",
     render: () => ok("agent control restored"),
   },
 
@@ -562,6 +580,10 @@ export class BridgeClient {
     this.idleTimer = null;
   }
 
+  ensureAuth() {
+    return this.#connect();
+  }
+
   async #connect() {
     if (this.socket && this.connected) return;
     await new Promise((resolve, reject) => {
@@ -580,7 +602,7 @@ export class BridgeClient {
       };
       const timer = setTimeout(() => finish(Object.assign(new Error("bridge did not answer within 10s"), { code: "FNAB_MCP_TIMEOUT" })), this.connectTimeoutMs);
       socket.on("connect", () => {
-        socket.write(`${JSON.stringify({ type: "auth", token: this.token })}\n`);
+        socket.write(`${JSON.stringify({ type: "auth", token: this.token, client: "mcp" })}\n`);
       });
       socket.on("data", (chunk) => {
         this.buffer += chunk.toString("utf8");
@@ -595,7 +617,7 @@ export class BridgeClient {
             this.socket = socket;
             this.connected = true;
             finish();
-          } else if (msg.type === "fatal") {
+          } else if (msg.type === "fatal" && !this.connected) {
             const auth = /invalid or revoked token|authentication required/i.test(msg.message || "");
             finish(Object.assign(new Error(msg.message || "bridge refused the connection"), { code: auth ? "FNAB_MCP_UNAUTHORIZED" : "FNAB_MCP_BRIDGE_ERROR" }));
           } else if (this.pending) {
@@ -652,7 +674,8 @@ export class BridgeClient {
         } else if (msg.type === "done") {
           finish({ code: msg.code || 0, stdout, stderr, failure: msg.failure || null });
         } else if (msg.type === "fatal") {
-          finish(null, Object.assign(new Error(msg.message || "bridge error"), { code: "FNAB_MCP_BRIDGE_ERROR" }));
+          const auth = /invalid or revoked token|authentication required/i.test(msg.message || "");
+          finish(null, Object.assign(new Error(msg.message || "bridge error"), { code: auth ? "FNAB_MCP_UNAUTHORIZED" : "FNAB_MCP_BRIDGE_ERROR" }));
         } else if (msg.type === "close") {
           finish(null, Object.assign(new Error("bridge closed the connection during the call"), { code: "FNAB_MCP_BRIDGE_ERROR" }));
         }
@@ -718,12 +741,58 @@ export function toolTimeoutMs(tool, args) {
   return DEFAULT_TOOL_TIMEOUT_MS;
 }
 
+function typeOk(value, type) {
+  if (type === "string") return typeof value === "string";
+  if (type === "boolean") return typeof value === "boolean";
+  if (type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (type === "integer") return Number.isInteger(value);
+  if (type === "object") return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (type === "array") return Array.isArray(value);
+  return true;
+}
+
+/** Validate arguments against the tool's JSON schema subset (required + basic types). */
+export function validateArgs(tool, args) {
+  const schema = tool.inputSchema || {};
+  const props = schema.properties || {};
+  const value = args && typeof args === "object" ? args : {};
+  for (const key of schema.required || []) {
+    if (value[key] === undefined || value[key] === null) {
+      return `missing required argument: ${key}`;
+    }
+  }
+  for (const [key, prop] of Object.entries(props)) {
+    const given = value[key];
+    if (given === undefined || given === null) continue;
+    if (prop.type && !typeOk(given, prop.type)) {
+      return `argument ${key} must be of type ${prop.type}`;
+    }
+    if (prop.enum && !prop.enum.includes(given)) {
+      return `argument ${key} must be one of: ${prop.enum.join(", ")}`;
+    }
+    if (prop.minimum !== undefined && typeof given === "number" && given < prop.minimum) {
+      return `argument ${key} must be >= ${prop.minimum}`;
+    }
+    if (prop.maximum !== undefined && typeof given === "number" && given > prop.maximum) {
+      return `argument ${key} must be <= ${prop.maximum}`;
+    }
+  }
+  return null;
+}
+
 export async function callTool({ tool, args, client, sensitive }) {
   if (!tool) {
     return { content: [{ type: "text", text: "Unknown tool" }], isError: true };
   }
   if (tool.level === "sensitive" && !sensitive) {
     return { content: [{ type: "text", text: "Sensitive tools are disabled on this server (start it with --allow-sensitive)." }], isError: true };
+  }
+  const invalid = validateArgs(tool, args || {});
+  if (invalid) {
+    return {
+      content: [{ type: "text", text: JSON.stringify({ errorCode: "EGO_INVALID_ARGUMENT", message: invalid }) }],
+      isError: true,
+    };
   }
   const script = buildScript(tool, args || {});
   let round;
@@ -751,16 +820,30 @@ export async function callTool({ tool, args, client, sensitive }) {
       isError: true,
     };
   }
+  // stderr carries bridge notices (e.g. "[fn-agent-browser] ... user took
+  // control ...") and tool-side warnings; surface them alongside the result.
+  const notice = typeof round.stderr === "string" ? round.stderr.trim() : "";
+  const wantedPage = args && typeof args.page === "string" && args.page ? args.page : "p1";
+  const pageNote = tool.withPage && envelope.page && envelope.page !== wantedPage
+    ? `[page] requested page label ${JSON.stringify(wantedPage)} does not exist; using page ${JSON.stringify(envelope.page)}`
+    : "";
+  const extraText = [notice, pageNote].filter(Boolean).join("\n");
+  const withNotice = (result) => {
+    if (!extraText) return result;
+    const content = Array.isArray(result.content) ? result.content.slice() : [];
+    content.push({ type: "text", text: extraText.slice(0, 2000) });
+    return { ...result, content };
+  };
   if (!envelope.ok) {
-    return {
+    return withNotice({
       content: [{ type: "text", text: JSON.stringify({ errorCode: envelope.errorCode || "EGO_OPERATION_FAILED", message: envelope.error }) }],
       isError: true,
-    };
+    });
   }
   try {
-    return tool.render ? tool.render(envelope.result, args || {}, envelope) : ok(JSON.stringify(envelope.result));
+    return withNotice(tool.render ? tool.render(envelope.result, args || {}, envelope) : ok(JSON.stringify(envelope.result)));
   } catch (error) {
-    return { content: [{ type: "text", text: `failed to render result: ${(error && error.message) || error}` }], isError: true };
+    return withNotice({ content: [{ type: "text", text: `failed to render result: ${(error && error.message) || error}` }], isError: true });
   }
 }
 
@@ -1014,10 +1097,18 @@ async function runHttp(options) {
     } catch {
       return send(400, rpcError(null, -32700, "Parse error"));
     }
-    const getClient = () => {
-      const client = pool.get(token);
-      return client.chain.then(() => client); // ensure auth errors surface here
-    };
+    // A1: authenticate before dispatching any method (initialize / tools/list
+    // included), so a wrong or revoked token always gets 401.
+    const client = pool.get(token);
+    try {
+      await client.ensureAuth();
+    } catch (error) {
+      if (error && error.code === "FNAB_MCP_UNAUTHORIZED") {
+        return send(401, rpcError(null, -32001, "invalid or revoked token"), { "WWW-Authenticate": "Bearer" });
+      }
+      return send(503, rpcError(null, -32603, String((error && error.message) || error)));
+    }
+    const getClient = () => Promise.resolve(client);
     const context = { sensitive: options.sensitive, getClient };
     try {
       if (Array.isArray(message)) {
@@ -1035,7 +1126,7 @@ async function runHttp(options) {
         return;
       }
       // Surface an invalid token as 401 instead of an empty tool result.
-      const text = response.result && Array.isArray(response.result.content) ? response.result.content[0]?.text || "" : "";
+      const text = response.result && Array.isArray(response.result.content) ? response.result.content.map((c) => c.text || "").join("\n") : "";
       if (response.result && response.result.isError && text.includes("FNAB_MCP_UNAUTHORIZED")) {
         return send(401, rpcError(response.id, -32001, "invalid or revoked token"), { "WWW-Authenticate": "Bearer" });
       }

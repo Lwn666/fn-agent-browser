@@ -82,7 +82,7 @@ function onLine(line) {
 }
 
 socket.on("connect", () => {
-  send({ type: "auth", token });
+  send({ type: "auth", token, client: "script" });
   // send run right after; bridge processes auth first (order preserved)
   if (!repl) send({ type: "run", sdkPath: null, script });
 });
