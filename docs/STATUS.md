@@ -4,7 +4,7 @@
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.28**（开发完成，待 1.0.27 测试报告后安装），包 `dist/fn-agent-browser-1.0.28.fpk`（158MB）。
+- 当前版本 **1.0.28**，包 `dist/fn-agent-browser-1.0.28.fpk`（158MB），已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -101,13 +101,13 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - `--json` 只用于 `nodejs`：`--json token list` / `--json --version` / `--json skill` 现在给出明确提示（CLI_USAGE），不再只报 `Unknown command`
 - 测试 101/101（新增 T1、T2、--json 命令提示测试）
 
-## 1.0.28 已完成开发（待安装）
+## 1.0.28 已完成并安装
 
 - 横屏工具栏按钮：`#chromeToggle` 改为常驻半透明「工具栏」按钮（仅上下栏隐藏或全屏时显示）；点击画面（含鼠标模式点击）不再调出上下栏；点按钮调出并固定，闲置 4.5 秒自动隐藏；竖屏不变
 - G5 `bridgeInfo()`：返回 `{ app, version, uptimeSec, chromeVersion, caller: { kind, name }, spaces: { total, mine }, remote: { host, port } }`（`src/host/ego.mjs` + `src/bridge/bindings.mjs` + `main.mjs`）
 - G12 `page.networkLog({ wait?, clear?, filter? })`：SDK 补丁 015（`Page.networkLog` + `peekPageEvents` 播种页面缓冲事件），返回 `{ id, url, method, resourceType?, status?, statusText?, mimeType?, ok?, error?, bytes?, startedAt? }`，按页面会话隔离、调用后清空（`clear:false` 保留）
 - U2 补充：API 选项校验的 TypeError 统一带 `error_code: "EGO_INVALID_ARGUMENT"`（SDK 补丁 016）
-- 测试 104/104（新增 `test/observability-network.test.mjs` 2 项 + capabilities 的 EGO_INVALID_ARGUMENT 1 项）
+- 测试 104/104（新增 `test/observability-network.test.mjs` 2 项 + capabilities 的 EGO_INVALID_ARGUMENT 1 项）；安装版实测：bridgeInfo 返回 1.0.28/Chrome 159/uid 984/remote 0.0.0.0:18770，page.networkLog 抓到 example.com Document+Script 200，setViewport 非法参数 error_code=EGO_INVALID_ARGUMENT
 
 ## 已知未完成（按报告优先级）
 
