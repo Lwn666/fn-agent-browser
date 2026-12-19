@@ -71,6 +71,7 @@
 - [x] V1 主题对比度 AA、V2 横屏工具栏交互统一、V3 `--version --json`、V4 SKILL 文档、R2 screen 尺寸一致（1.0.29）
 - [x] 触摸/鼠标手势重做（touch/pointer 互斥、锚点缩放、增量平移、边界收紧）与 W1–W3（1.0.30）
 - [x] G12 剩余：`page.route()`/`page.unroute()`（1.0.31）
+- [x] G8 上传/下载可选开关 + 下载目录白名单；F1–F5、Y1–Y3、M1 goBack/goForward（1.0.32）
 
 ---
 
@@ -94,10 +95,10 @@
 - [x] **G11 Cookie/Storage 高层 API**：`page.cookies()/setCookie()/clearCookies()`、`page.storage()`（受调用方隔离约束）
 - [x] **G12 网络拦截/监听**：`page.networkLog()` 请求日志（1.0.28）；`page.route()`/`page.unroute()` 声明式拦截 abort/fulfill/continue（1.0.31，走既有 Fetch 策略）
 - [x] **G13 控制台日志转发**：页面 `console.*` 可订阅并回传调用方
-- [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`、`page.emulateDevice()` 高层 API
+- [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`（无 `emulateDevice()`；mobile 不改 UA/触屏）
 - [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
 - [x] **G16 可读文本抽取**：`page.readableText()` 基于快照/正文提取
-- [ ] **G8 上传/下载（可选，暂不做）**：上传/下载 API 明确报 `EGO_NOT_SUPPORTED`；若上架审核或用户需要，再提供显式开关 + 下载目录白名单
+- [x] **G8 上传/下载（可选开关）**：设置 → 安全里有上传/下载两个开关（默认关）+ 下载目录白名单；开启后 setInputFiles/waitForFileChooser/waitForEvent("download") 可用（1.0.32）
 
 ### P3 — 上架与验收
 - [ ] **G20 fpk 签名打包**：⏸ 需开发者在飞牛开发者中心申请证书（`developer.key/csr → crt` → `fnpack cert import` → 签名 build）。当前 `--nosign` 仅本地调试。

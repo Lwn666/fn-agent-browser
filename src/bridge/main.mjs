@@ -102,6 +102,20 @@ async function main() {
   process.env.EGO_BROWSER_STATE_DIR = egoStateBase;
   const shotsDir = process.env.FNAB_SHOTS_DIR || path.join(fnbHome(), "shots");
   process.env.FNAB_SHOTS_DIR = shotsDir;
+  let stateRef = null;
+  const downloadDirPath = () => {
+    try {
+      const custom = stateRef && stateRef.downloadDir ? stateRef.downloadDir() : "";
+      return path.resolve(custom || path.join(fnbHome(), "downloads"));
+    } catch {
+      return path.join(fnbHome(), "downloads");
+    }
+  };
+  const downloadRoots = () => [downloadDirPath(), egoStateBase];
+  const uploadRootsFor = (key) => {
+    const safeKey = String(key || "remote").replace(/[^a-zA-Z0-9._-]/g, "_");
+    return [path.join(egoStateBase, safeKey), path.join(shotsDir, safeKey), downloadDirPath()];
+  };
   await mkdir(shotsDir, { recursive: true }).catch(() => {});
   await cleanupShots(shotsDir);
   const shotsTimer = setInterval(() => cleanupShots(shotsDir), 3600 * 1000);
@@ -158,7 +172,8 @@ async function main() {
       process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
     const appVersion = await readVersion();
-    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost });
+    stateRef = state;
+    const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost, downloadRoots, uploadRootsFor });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -179,6 +194,7 @@ async function main() {
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
       peerSecret,
+      filePolicy: () => ({ allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads() }),
       gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
       nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key) : []),
@@ -270,7 +286,7 @@ async function main() {
     }
 
     if (gatewaySocket || gatewayPort) {
-      const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed });
+      const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed, downloadDir: downloadDirPath });
       viewerRef = viewer;
       gateway = createGateway({
         state,
@@ -282,6 +298,7 @@ async function main() {
         audit,
         version: appVersion,
         secret: gatewaySocket ? gatewaySecret : null,
+        downloadDir: downloadDirPath,
         onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });

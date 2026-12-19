@@ -1605,9 +1605,16 @@
       box.innerHTML = "<h2>安全</h2>" +
         '<label class="user-row"><input type="checkbox" id="allowLoopback"' + (state.allowLoopback ? " checked" : "") + "><span>允许浏览器访问本机回环地址（127.0.0.1 等）</span></label>" +
         "<p>默认关闭，避免 Agent 访问 NAS 上的本机服务。需要时临时打开，用完关掉。</p>" +
-        "<p>浏览器默认拒绝下载；回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
+        '<label class="user-row"><input type="checkbox" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
+        '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="下载目录（绝对路径）"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
+        '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
+        "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单；开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
+        "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
         '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div>';
       $("allowLoopback").addEventListener("change", toggleLoopback);
+      $("allowDownloads").addEventListener("change", function () { saveFiles({ allowDownloads: this.checked }, this); });
+      $("allowUploads").addEventListener("change", function () { saveFiles({ allowUploads: this.checked }, this); });
+      $("saveDownloadDir").addEventListener("click", function () { saveFiles({ downloadDir: $("downloadDir").value }, null); });
       $("openAudit").addEventListener("click", function () { openSheet("audit"); });
       return;
     }
@@ -1674,6 +1681,17 @@
     api("tokens/" + encodeURIComponent(id), { method: "DELETE" })
       .then(function (d) { state.tokens = d.tokens; renderSheet(); toast("令牌已吊销"); })
       .catch(function (e) { toast(e.message); });
+  }
+  function saveFiles(patch, checkbox) {
+    api("files", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
+      .then(function (d) {
+        state.allowUploads = d.allowUploads;
+        state.allowDownloads = d.allowDownloads;
+        state.downloadDir = d.downloadDir;
+        toast(d.downloadDir ? "已保存：下载目录 " + d.downloadDir : "已保存");
+        renderSheet();
+      })
+      .catch(function (e) { toast(e.message); if (checkbox) checkbox.checked = !checkbox.checked; });
   }
   function toggleLoopback() {
     var value = this.checked;

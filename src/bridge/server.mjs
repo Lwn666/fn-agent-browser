@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, gatewayRequest = null }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, gatewayRequest = null, filePolicy = null }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -218,7 +218,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     finish();
                   }
                 });
-                entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller });
+                entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy() : null });
               }),
           );
         }

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { createSpace } from "./state.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot } from "./snapshot/capture.mjs";
@@ -68,7 +69,7 @@ const AUDITED_METHODS = new Set([
   "sendCDPMessage",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "" }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], uploadRootsFor = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   let sdkWired = false;
   let fetchWired = false;
@@ -89,7 +90,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       }
     } else if (pattern && typeof pattern === "object" && typeof pattern.source === "string") {
       try {
-        matcher = { regex: new RegExp(pattern.source, typeof pattern.flags === "string" ? pattern.flags : "") };
+        // Y2: g/y make RegExp.test stateful across requests; strip them.
+        const flags = (typeof pattern.flags === "string" ? pattern.flags : "").replace(/[gy]/g, "");
+        matcher = { regex: new RegExp(pattern.source, flags) };
       } catch {
         return null;
       }
@@ -250,7 +253,12 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
               });
             }
           } else if (route && route.type === "fulfill") {
-            const headers = Object.entries(route.headers || {}).map(([name, value]) => ({ name, value: String(value) }));
+            const remoteCaller = String(space.caller || "").startsWith("token:");
+            const headers = Object.entries(route.headers || {})
+              // Y1: remote callers cannot set cookies via Network.setCookie, so a
+              // route fulfill must not plant them through Set-Cookie either.
+              .filter(([name]) => !(remoteCaller && name.toLowerCase() === "set-cookie"))
+              .map(([name, value]) => ({ name, value: String(value) }));
             if (route.contentType && !headers.some((h) => h.name.toLowerCase() === "content-type")) {
               headers.push({ name: "Content-Type", value: route.contentType });
             }
@@ -427,9 +435,52 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     "Storage.clearDataForOrigin",
     "Storage.clearDataForStorageKey",
   ]);
-  // Downloads stay disabled for scripts: a caller must not be able to turn the
-  // default-deny policy back on for the whole browser context.
+  // G8: downloads are denied by default; when the admin switch is on, a script
+  // may set a download behavior whose downloadPath is inside a whitelisted
+  // directory (the configured download directory or the app's state area).
   const DOWNLOAD_POLICY_METHODS = new Set(["Page.setDownloadBehavior", "Browser.setDownloadBehavior"]);
+
+  function isInsideDir(root, candidate) {
+    if (!root || typeof candidate !== "string") return false;
+    const rel = path.relative(path.resolve(root), path.resolve(candidate));
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  }
+
+  function checkDownloadPolicy(method, params) {
+    if (!state.allowDownloads()) {
+      return `CDP method ${method} is not allowed (downloads are disabled; enable them in 设置 → 安全)`;
+    }
+    const behavior = params && params.behavior;
+    if (behavior === "default") return null;
+    if (behavior !== "allow" && behavior !== "allowAndName") {
+      return `CDP method ${method}: unsupported behavior ${String(behavior)}`;
+    }
+    const dir = params && params.downloadPath;
+    if (typeof dir !== "string" || !path.isAbsolute(dir)) {
+      return `${method} needs an absolute downloadPath inside the download directory whitelist`;
+    }
+    const roots = downloadRoots() || [];
+    if (!roots.some((root) => isInsideDir(root, dir))) {
+      return `${method}: downloadPath is outside the download directory whitelist (${roots.join(", ")})`;
+    }
+    return null;
+  }
+
+  function checkUploadFiles(params, ctx) {
+    if (!state.allowUploads()) {
+      return "file uploads are disabled (enable them in 设置 → 安全)";
+    }
+    const caller = ctx && ctx.caller;
+    if (!caller || caller.kind !== "remote") return null;
+    const files = params && Array.isArray(params.files) ? params.files : [];
+    const roots = uploadRootsFor ? uploadRootsFor(callerKey(ctx)) || [] : [];
+    for (const file of files) {
+      if (typeof file !== "string" || !roots.some((root) => isInsideDir(root, file))) {
+        return "remote file uploads may only read files inside the caller's own directories";
+      }
+    }
+    return null;
+  }
 
   async function authorizeSdkCdp(msg, space, ctx) {
     const params = msg.params || {};
@@ -467,16 +518,27 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       if (SESSION_DENIED_DOMAINS.some((prefix) => method.startsWith(prefix))) {
         return `CDP method ${method} is not allowed on a page session; use task.cdp() for browser-level commands`;
       }
-      if (SESSION_DENIED_METHODS.has(method) || DOWNLOAD_POLICY_METHODS.has(method)) {
+      if (SESSION_DENIED_METHODS.has(method)) {
         return `CDP method ${method} is not allowed`;
+      }
+      if (DOWNLOAD_POLICY_METHODS.has(method)) {
+        const verdict = checkDownloadPolicy(method, params);
+        if (verdict) return verdict;
       }
     } else {
-      if (!BROWSER_LEVEL_ALLOWED.has(method)) {
+      if (DOWNLOAD_POLICY_METHODS.has(method)) {
+        const verdict = checkDownloadPolicy(method, params);
+        if (verdict) return verdict;
+      } else if (!BROWSER_LEVEL_ALLOWED.has(method)) {
         return `CDP method ${method} is not allowed`;
       }
-      if (method.startsWith("Fetch.") || DOWNLOAD_POLICY_METHODS.has(method)) {
+      if (method.startsWith("Fetch.")) {
         return `CDP method ${method} is not allowed`;
       }
+    }
+    if (method === "DOM.setFileInputFiles") {
+      const verdict = checkUploadFiles(params, ctx);
+      if (verdict) return verdict;
     }
 
     if (method === "Target.attachToTarget" && params.flatten !== true) {
@@ -783,6 +845,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         }
         const id = space.id;
         state.removeSpace(id);
+        routesBySpace.delete(id);
+        refreshNetworkPolicy();
         return { ok: true, value: `${id} task space closed.` };
       }
 
@@ -918,6 +982,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     sessionToTarget.clear();
     policyApplied.clear();
     automationSuppressed.clear();
+    routesBySpace.clear();
   }
 
   return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions };

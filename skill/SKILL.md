@@ -106,10 +106,14 @@ JS
 - `await page.route(pattern, action)` installs a request rule for this Page's
   space (first match wins, applied after the loopback policy so it can never
   re-open a blocked address). `pattern` is a URL substring, a glob with `*`,
-  or a RegExp. `action` is `"abort"`, `"continue"`, or an object
-  `{ status?, headers?, contentType?, body? }` (or `{ fulfill: {...} }`) to
-  answer the request without the network. `await page.unroute(pattern?)`
-  removes one rule or all rules.
+  or a RegExp (g/y flags are ignored). `action` is `"abort"`, `"continue"`, or
+  an object `{ status?, headers?, contentType?, body? }` (or
+  `{ fulfill: {...} }`) to answer the request without the network. Returns
+  `{ rules }` (the number of active rules). `await page.unroute(pattern?)`
+  removes one rule or all rules and returns `{ rules }`. For remote callers a
+  `Set-Cookie` header in a fulfill is dropped (same rule as Network.setCookie).
+  Limits: resources served from the disk cache and cross-origin iframe
+  subresources do not pass through `route` (or appear in `networkLog`).
 - `await page.networkLog({ wait?, clear?, filter? })` returns the Page's
   network requests as `{ id, url, method, resourceType?, status?, statusText?,
   mimeType?, ok?, error?, bytes?, startedAt? }`. Capture starts on the first
@@ -121,6 +125,14 @@ JS
   tested against the URL (g/y flags are ignored), or an object `{ url?,
   resourceType?, method?, status? }`. A redirect yields one entry per hop with
   the same `id`; the earlier entry carries the 3xx `status` and `redirectedTo`.
+- `await page.goBack()` / `await page.goForward()` move through the Page's
+  history and return `{ moved, url?, title? }` (`moved: false` at either end).
+- `await page.setInputFiles(selector, path)`, `await page.waitForFileChooser()`
+  and `await page.waitForEvent("download")` work only when the NAS administrator
+  enabled file uploads / downloads in 设置 → 安全; otherwise they throw
+  `EGO_NOT_SUPPORTED`. Downloads can only be saved into the whitelisted
+  download directory (default `<data>/downloads`); remote callers may only
+  upload files from their own directories.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
   (`"agent"` or `"user"`), `recentTabTitles` (most recent tabs first),
   `tabCount` and `lastActiveAt` — enough to recognize a space when resuming work.
@@ -145,9 +157,10 @@ JS
   resolve to 127.0.0.1 are blocked just like `127.0.0.1` itself. A blocked
   subresource (image, script) simply fails to load; only a blocked document
   load reports an error.
-- Downloads stay disabled for scripts: `Page.setDownloadBehavior` and
-  `Browser.setDownloadBehavior` are refused. `Target.attachToTarget` must use
-  `flatten: true`.
+- Downloads are disabled by default: `Page.setDownloadBehavior` and
+  `Browser.setDownloadBehavior` are refused unless the admin enabled downloads,
+  and then only with a `downloadPath` inside the whitelisted download
+  directory. `Target.attachToTarget` must use `flatten: true`.
 
 ### Screenshots for remote callers
 
@@ -163,8 +176,10 @@ error instead of being ignored.
 call Node's global `fetch()` directly in the script (the script runs on the NAS, so
 there is no CORS and it uses the NAS network), e.g. `const res = await fetch(url)`.
 `page.evaluate()` against a same-origin API or `page.cdp("Page.captureScreenshot")`
-also work. File uploads and downloads are not supported in this build: `page.setInputFiles`,
-`page.waitForFileChooser` and `page.waitForEvent("download")` throw a clear error.
+also work. File uploads and downloads require the administrator to enable them
+in 设置 → 安全: `page.setInputFiles`, `page.waitForFileChooser` and
+`page.waitForEvent("download")` throw `EGO_NOT_SUPPORTED` while the switches are
+off.
 
 ## Rules on fnOS
 
@@ -176,6 +191,11 @@ also work. File uploads and downloads are not supported in this build: `page.set
   notice line on stderr (`[fn-agent-browser] "<name>" (id N): user took control ...`),
   and `await waitForAgentControl(spaceName)` / `task.waitForControl()` block until the
   human hands control back.
-- Not supported in this version: downloads and file uploads. Do not call
-  `waitForDownload`, `setInputFiles` or `waitForFileChooser`.
+- Not supported in this version: downloads and uploads are off unless enabled in
+  设置 → 安全; there is no high-level scroll helper (use `page.mouse.wheel`),
+  no `emulateMedia` / `setUserAgent` / `setExtraHTTPHeaders` / `addInitScript`
+  (some of these are reachable with `page.cdp`), and `setViewport({ mobile:
+  true })` does not change the user agent or enable touch events.
+- CLI: `fn-agent-browser --version` prints the version; `--help` lists the
+  commands.
 - Only one TaskSpace per task; name spaces so they are easy to recognize in the phone UI.

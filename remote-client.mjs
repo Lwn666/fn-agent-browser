@@ -6,6 +6,10 @@
 import net from "node:net";
 import readline from "node:readline";
 
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error) => { if (error && error.code === "EPIPE") process.exit(0); });
+}
+
 function usage() {
   process.stderr.write(
     "usage: node fnab-remote.mjs --remote host:port --token <token> < script.js\n" +
@@ -114,5 +118,6 @@ if (repl) {
       send({ type: "run", sdkPath: null, script: line });
     });
   }
+  rl.close();
   socket.end();
 }

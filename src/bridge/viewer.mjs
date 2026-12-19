@@ -20,15 +20,26 @@ const SCREENCAST_QUALITY = 62;
 const SCREENCAST_MAX_WIDTH = 1280;
 const SCREENCAST_MAX_HEIGHT = 800;
 
-export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
+export function createViewer({ cdp, state, isLoopbackAllowed = () => false, downloadDir = () => "" }) {
   const sessions = new Map();
   const attaching = new Map();
   const layouts = new Map();
   const policyApplied = new Set();
   const sessionBySid = new Map();
 
-  // Downloads are denied by design: the browser must not write files to the NAS.
-  cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+  // Downloads are denied by default; an admin can enable them to the whitelisted
+  // download directory (G8).
+  function applyDownloadPolicy() {
+    if (state.allowDownloads && state.allowDownloads()) {
+      const dir = downloadDir();
+      if (dir) {
+        cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir, eventsEnabled: true }).catch(() => {});
+        return;
+      }
+    }
+    cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+  }
+  applyDownloadPolicy();
 
   cdp.onEvent((msg) => {
     if (!msg || typeof msg !== "object") return;
@@ -454,8 +465,8 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
     layouts.clear();
     policyApplied.clear();
     sessionBySid.clear();
-    cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+    applyDownloadPolicy();
   }
 
-  return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy, reset };
+  return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
 }

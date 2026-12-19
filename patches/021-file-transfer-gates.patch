@@ -1,0 +1,68 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 28ad5f6..b22fc14 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -2689,12 +2689,15 @@ class Page {
+     validatePublicApiOptions("Page.waitForEvent", options);
+     const timeoutMs = options.timeout ?? 10_000;
+     if (event === "download") {
+-      throw Object.assign(
+-        new Error(
+-          "page.waitForEvent(\"download\") is not supported in fn-agent-browser (downloads are disabled)",
+-        ),
+-        { error_code: "EGO_NOT_SUPPORTED" },
+-      );
++      if (!(globalThis as { FNAB_ALLOW_DOWNLOADS?: unknown }).FNAB_ALLOW_DOWNLOADS) {
++        throw Object.assign(
++          new Error(
++            "page.waitForEvent(\"download\") is disabled; enable downloads in 设置 → 安全 first",
++          ),
++          { error_code: "EGO_NOT_SUPPORTED" },
++        );
++      }
++      return this.#waitForDownload(timeoutMs);
+     }
+ 
+     // Subscribe synchronously so the common `const pending = waitForEvent();
+@@ -3850,12 +3853,14 @@ class Page {
+     selector: string,
+     path: string | string[],
+   ): Promise<PageActionReceipt> {
+-    throw Object.assign(
+-      new Error(
+-        "page.setInputFiles is not supported in fn-agent-browser (file uploads are disabled)",
+-      ),
+-      { error_code: "EGO_NOT_SUPPORTED" },
+-    );
++    if (!(globalThis as { FNAB_ALLOW_UPLOADS?: unknown }).FNAB_ALLOW_UPLOADS) {
++      throw Object.assign(
++        new Error(
++          "page.setInputFiles is disabled; enable file uploads in 设置 → 安全 first",
++        ),
++        { error_code: "EGO_NOT_SUPPORTED" },
++      );
++    }
+     return this.#runAction(
+       selector,
+       (sessionId, refMap, iframeSessions, services) =>
+@@ -3874,12 +3879,14 @@ class Page {
+   waitForFileChooser(
+     options: PageWaitForFileChooserOptions = {},
+   ): Promise<FileChooser> {
+-    throw Object.assign(
+-      new Error(
+-        "page.waitForFileChooser is not supported in fn-agent-browser (file uploads are disabled)",
+-      ),
+-      { error_code: "EGO_NOT_SUPPORTED" },
+-    );
++    if (!(globalThis as { FNAB_ALLOW_UPLOADS?: unknown }).FNAB_ALLOW_UPLOADS) {
++      throw Object.assign(
++        new Error(
++          "page.waitForFileChooser is disabled; enable file uploads in 设置 → 安全 first",
++        ),
++        { error_code: "EGO_NOT_SUPPORTED" },
++      );
++    }
+     validatePublicApiOptions("Page.waitForFileChooser", options);
+     const timeoutMs = options.timeout ?? 10_000;
+     if (this.#pendingFileChooser) {

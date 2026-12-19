@@ -1,5 +1,6 @@
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { chmod, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 
@@ -104,7 +105,8 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null }) {
+  const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
   const SECRET_HEADER = "x-fnab-gateway-secret";
@@ -196,6 +198,9 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         tokens: state.tokens(),
         remotePort: remotePort || null,
         allowLoopback: state.allowLoopback(),
+        allowUploads: state.allowUploads(),
+        allowDownloads: state.allowDownloads(),
+        downloadDir: effectiveDownloadDir(),
         version,
         audit: audit ? audit.recent(50).map(decorate) : [],
         auditTail: audit ? audit.recent(100).map(decorate) : [],
@@ -231,6 +236,40 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         // best effort; new sessions pick up the policy on attach
       }
       return sendJson(res, 200, { allowLoopback: allow });
+    }
+
+    if (req.method === "POST" && pathname === "/api/files") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      if (typeof body.downloadDir === "string" && body.downloadDir.trim()) {
+        const dir = body.downloadDir.trim();
+        if (!path.isAbsolute(dir)) {
+          return sendJson(res, 400, { error: "downloadDir must be an absolute path" });
+        }
+        try {
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+        } catch (error) {
+          return sendJson(res, 400, { error: `cannot use downloadDir: ${error.message}` });
+        }
+        state.setDownloadDir(dir);
+      }
+      if (body.allowUploads !== undefined) state.setAllowUploads(!!body.allowUploads);
+      if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);
+      if (state.allowDownloads()) {
+        try { mkdirSync(effectiveDownloadDir(), { recursive: true, mode: 0o700 }); } catch { /* ignore */ }
+      }
+      const files = {
+        allowUploads: state.allowUploads(),
+        allowDownloads: state.allowDownloads(),
+        downloadDir: effectiveDownloadDir(),
+      };
+      if (audit) audit.record({ event: "admin.files", user: String(req.headers["x-trim-userid"] || ""), ...files });
+      try { viewer.refreshDownloadPolicy(); } catch { /* best effort */ }
+      return sendJson(res, 200, files);
     }
 
     if (req.method === "GET" && pathname === "/api/help") {

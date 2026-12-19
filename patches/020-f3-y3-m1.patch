@@ -1,0 +1,215 @@
+diff --git a/package/ego-browser/src/driver/observe.ts b/package/ego-browser/src/driver/observe.ts
+index 0e2fe9b..912feab 100644
+--- a/package/ego-browser/src/driver/observe.ts
++++ b/package/ego-browser/src/driver/observe.ts
+@@ -223,11 +223,29 @@ export async function captureScreenshotForSession(
+   ) {
+     return result.data;
+   }
+-  await mkdir(dirname(outputPath), { recursive: true });
+-  await state.writeFile(outputPath, Buffer.from(result.data, "base64"));
++  try {
++    await mkdir(dirname(outputPath), { recursive: true });
++    await state.writeFile(outputPath, Buffer.from(result.data, "base64"));
++  } catch (error) {
++    throw mapFsWriteError(error, "page.screenshot", outputPath);
++  }
+   return outputPath;
+ }
+ 
++/** F3: turn a Node permission error into a coded API error with guidance. */
++export function mapFsWriteError(error: unknown, op: string, targetPath: string) {
++  const code = (error as { code?: string } | null)?.code;
++  if (code === "ERR_ACCESS_DENIED" || code === "EACCES" || code === "EPERM") {
++    return Object.assign(
++      new Error(
++        `${op} cannot write ${targetPath}: path is outside the allowed directory (EGO_BROWSER_OUTPUT_DIR)`,
++      ),
++      { error_code: "EGO_INVALID_ARGUMENT" },
++    );
++  }
++  return error;
++}
++
+ function assertScreenshotScale(
+   scale: unknown,
+ ): asserts scale is ScreenshotScale | undefined {
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 49c4c30..28ad5f6 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -3161,8 +3161,21 @@ class Page {
+         return data;
+       }
+       const outputPath = options.path ?? defaultPdfPath();
+-      await mkdir(dirname(outputPath), { recursive: true });
+-      await state.writeFile(outputPath, Buffer.from(data, "base64"));
++      try {
++        await mkdir(dirname(outputPath), { recursive: true });
++        await state.writeFile(outputPath, Buffer.from(data, "base64"));
++      } catch (error) {
++        const code = (error as { code?: string } | null)?.code;
++        if (code === "ERR_ACCESS_DENIED" || code === "EACCES" || code === "EPERM") {
++          throw Object.assign(
++            new Error(
++              `page.pdf cannot write ${outputPath}: path is outside the allowed directory (EGO_BROWSER_OUTPUT_DIR)`,
++            ),
++            { error_code: "EGO_INVALID_ARGUMENT" },
++          );
++        }
++        throw error;
++      }
+       return outputPath;
+     });
+   }
+@@ -3205,6 +3218,81 @@ class Page {
+   }
+ 
+   /** Clear the viewport emulation set by page.setViewport (fn-agent-browser). */
++  /** Go back in this Page's session history (fn-agent-browser). */
++  async goBack(): Promise<{ moved: boolean; url?: string; title?: string }> {
++    return this.#historyMove(-1);
++  }
++
++  /** Go forward in this Page's session history (fn-agent-browser). */
++  async goForward(): Promise<{ moved: boolean; url?: string; title?: string }> {
++    return this.#historyMove(1);
++  }
++
++  async #historyMove(
++    delta: number,
++  ): Promise<{ moved: boolean; url?: string; title?: string }> {
++    const page = await this.#resolve();
++    return this.#withPage(page, async ({ sessionId }) => {
++      const history = await this.#services.cdp(
++        "Page.getNavigationHistory",
++        {},
++        sessionId,
++      );
++      const entries = Array.isArray(history.entries) ? history.entries : [];
++      const index = Number(history.currentIndex);
++      const target = index + delta;
++      if (
++        !Number.isInteger(target) ||
++        target < 0 ||
++        target >= entries.length
++      ) {
++        return { moved: false };
++      }
++      await this.#services.cdp(
++        "Page.navigateToHistoryEntry",
++        { entryId: entries[target].id },
++        sessionId,
++      );
++      const deadline = this.#services.now() + 5_000;
++      while (this.#services.now() < deadline) {
++        try {
++          const state = await this.#services.cdp(
++            "Runtime.evaluate",
++            { expression: "document.readyState", returnByValue: true },
++            sessionId,
++            1_000,
++          );
++          const value = state && state.result ? state.result.value : undefined;
++          if (value === "complete" || value === "interactive") break;
++        } catch {
++          break;
++        }
++        await this.#services.sleep(100);
++      }
++      let url = entries[target].url;
++      let title = entries[target].title;
++      try {
++        const info = await this.#services.cdp(
++          "Runtime.evaluate",
++          {
++            expression: "JSON.stringify({url: location.href, title: document.title})",
++            returnByValue: true,
++          },
++          sessionId,
++          1_000,
++        );
++        const parsed = JSON.parse((info && info.result && info.result.value) || "{}");
++        if (parsed && parsed.url) {
++          url = parsed.url;
++          title = parsed.title || "";
++        }
++      } catch {
++        // best effort
++      }
++      return { moved: true, url, title };
++    });
++  }
++
+   async resetViewport(): Promise<void> {
+     const page = await this.#resolve();
+     await this.#withSharedPage(page, async ({ sessionId }) => {
+@@ -3508,7 +3596,10 @@ class Page {
+    * `{ status?, headers?, contentType?, body? }` (or `{ fulfill: {...} }`) to
+    * answer the request without the network.
+    */
+-  async route(pattern: string | RegExp, action: unknown): Promise<void> {
++  async route(
++    pattern: string | RegExp,
++    action: unknown,
++  ): Promise<{ rules: number }> {
+     const ego = browserEgo();
+     if (typeof ego.setRoute !== "function") {
+       throw new Error("page.route requires ego.setRoute");
+@@ -3543,13 +3634,13 @@ class Page {
+       );
+     }
+     if (typeof ego.useTaskSpace === "function") ego.useTaskSpace(this.spaceId);
+-    await invokeEgo("page.route", () =>
++    return await invokeEgo("page.route", () =>
+       ego.setRoute(serialized, normalized),
+     );
+   }
+ 
+   /** Remove route rules for this Page's space (one pattern, or all). */
+-  async unroute(pattern?: string | RegExp): Promise<void> {
++  async unroute(pattern?: string | RegExp): Promise<{ rules: number }> {
+     const ego = browserEgo();
+     if (typeof ego.clearRoutes !== "function") {
+       throw new Error("page.unroute requires ego.clearRoutes");
+@@ -3559,7 +3650,7 @@ class Page {
+         ? undefined
+         : serializeRoutePattern(pattern, "page.unroute");
+     if (typeof ego.useTaskSpace === "function") ego.useTaskSpace(this.spaceId);
+-    await invokeEgo("page.unroute", () =>
++    return await invokeEgo("page.unroute", () =>
+       serialized === undefined ? ego.clearRoutes() : ego.clearRoutes(serialized),
+     );
+   }
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index d966ebb..12b92dd 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -367,13 +367,25 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+     name: "Page.route",
+     signature: "await page.route(pattern, action)",
+     summary:
+-      "Install a request rule for this Page's space (fn-agent-browser). First match wins, applied after the loopback policy. pattern: URL substring, glob with * or RegExp; action: 'abort' | 'continue' | { status?, headers?, contentType?, body? }.",
++      "Install a request rule for this Page's space (fn-agent-browser). First match wins, applied after the loopback policy. pattern: URL substring, glob with * or RegExp (g/y flags ignored); action: 'abort' | 'continue' | { status?, headers?, contentType?, body? }. Returns { rules }.",
+   },
+   {
+     name: "Page.unroute",
+     signature: "await page.unroute(pattern?)",
+     summary:
+-      "Remove page.route() rules for this Page's space: one pattern, or all rules when called without arguments.",
++      "Remove page.route() rules for this Page's space: one pattern, or all rules when called without arguments. Returns { rules }.",
++  },
++  {
++    name: "Page.goBack",
++    signature: "await page.goBack()",
++    summary:
++      "Go back in this Page's history (fn-agent-browser). Returns { moved, url?, title? }; moved is false when there is no previous entry.",
++  },
++  {
++    name: "Page.goForward",
++    signature: "await page.goForward()",
++    summary:
++      "Go forward in this Page's history (fn-agent-browser). Returns { moved, url?, title? }; moved is false at the end of history.",
+   },
+   {
+     name: "Page.setViewport",

@@ -6,6 +6,14 @@ import { fileURLToPath } from "node:url";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
 import { socketPath } from "../shared/paths.mjs";
 
+// F2: a closed output pipe (`... | head -1`) must end the process quietly
+// instead of printing an unhandled EPIPE stack.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error) => {
+    if (error && error.code === "EPIPE") process.exit(0);
+  });
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const defaultSdkPath = path.join(root, "vendor/ego-sdk/index.js");
@@ -183,6 +191,9 @@ async function runNodejs(args) {
   if (evalCode !== null && scriptFile !== null) {
     return fail("cannot combine -e with a script file; pass one or the other", 2, "CLI_USAGE");
   }
+  if (repl && (evalCode !== null || scriptFile !== null)) {
+    return fail("--repl cannot be combined with -e or a script file", 2, "CLI_USAGE");
+  }
   const parsed = parseSdkPathArgs(rest);
   if (parsed.error) return fail("--sdk-path needs a bundle path", 2, "CLI_USAGE", USAGE);
   let script = "";
@@ -346,6 +357,7 @@ async function runRepl(socket, sdkPath, json, mode) {
       process.stdout.write(`${JSON.stringify(doc)}\n`);
     }
   }
+  rl.close();
   socket.end();
   return 0;
 }
@@ -384,6 +396,10 @@ async function gatewayRequest(socket, method, apiPath, body) {
 async function runToken(args) {
   const [action, ...rest] = args;
   const usage = "usage: fn-agent-browser token list | create <name> | revoke <id>\n";
+  if (action === "--remote" || action === "--token" || rest.some((a) => a === "--remote" || a === "--token")) {
+    process.stderr.write("token management runs on this NAS only; --remote/--token are not accepted here\n");
+    return 2;
+  }
   if (!action) {
     process.stderr.write(usage);
     return 2;

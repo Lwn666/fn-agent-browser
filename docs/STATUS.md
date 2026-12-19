@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 12:35（+08:00）
+更新时间：2026-12-19 13:15（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.31**，包 `dist/fn-agent-browser-1.0.31.fpk`，已安装运行于 NAS。
+- 当前版本 **1.0.32**，包 `dist/fn-agent-browser-1.0.32.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.31.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.32.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -135,6 +135,23 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - X2：去掉页面输入请求的失败重试（502 时不再重复发送点击），失败仍 toast 提示
 - X3：重定向时用 `redirectResponse` 补齐前一条目（3xx status / ok / redirectedTo），不再留下无状态条目
 - SDK 补丁 018、019；测试 110/110（新增 `test/route.test.mjs`、X1/X3 测试）
+
+## 1.0.32 已完成并安装（G8 上传/下载开关 + 1253 报告 Y1–Y3 + 内测前报告 F1–F5）
+
+- **G8**：state 增加 `allowUploads` / `allowDownloads` / `downloadDir`；gateway `POST /api/files`（审计 `admin.files`），`/api/state` 带 `downloadDir`（默认 `<data>/downloads`）；设置 → 安全 增加下载/上传开关与下载目录输入
+  - 开启下载：viewer 设 `Browser.setDownloadBehavior allow` 到白名单目录；`page.waitForEvent("download")` 可用；bindings 仅放行白名单目录（downloadDir 或 ego-state 根）内的 `Page/Browser.setDownloadBehavior`
+  - 开启上传：`page.setInputFiles` / `waitForFileChooser` 可用；远程令牌只能上传自己 stateDir/outputDir/下载目录内文件（`DOM.setFileInputFiles` 校验）；关闭时 `DOM.setFileInputFiles` 也拒绝
+  - 开关按 round 通过 host globals（FNAB_ALLOW_UPLOADS / FNAB_ALLOW_DOWNLOADS）生效，实时切换
+- Y1：远程调用方 route fulfill 的 `Set-Cookie` 头被丢弃（与 Network.setCookie 拒绝一致）
+- Y2：route 的 RegExp pattern 去掉 g/y 标志
+- Y3：`page.route()` / `page.unroute()` 返回 `{ rules }`；关闭空间与 resetSessions 时清理 routesBySpace
+- F1：CLI 与 remote-client 的 `--repl` 在 `.exit` 后 `rl.close()` 立即退出
+- F2：CLI 与 remote-client 对 stdout/stderr 安装 EPIPE 监听，`| head` 不再吐堆栈
+- F3：screenshot/pdf 写沙箱外路径改报 `EGO_INVALID_ARGUMENT` 并提示 `EGO_BROWSER_OUTPUT_DIR`
+- F4：`--repl` 与 `-e`/脚本文件同时给出报 `CLI_USAGE`
+- F5：`token` 子命令拒绝 `--remote/--token` 并说明只在本机运行
+- M1：新增 `page.goBack()` / `page.goForward()`（返回 `{moved, url?, title?}`）；M3/M7 文档修正；SKILL 增补 route 限制（磁盘缓存、跨源 iframe）与上传/下载开关说明
+- SDK 补丁 020、021；测试 117/117（新增 `test/prebeta-fixes.test.mjs` 7 项）
 
 ## 已知未完成（按报告优先级）
 

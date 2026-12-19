@@ -78,9 +78,12 @@ if (process.env.FNAB_STREAM_OUTPUT === undefined) {
   process.env.FNAB_STREAM_OUTPUT = "1";
 }
 
-async function runRound({ id, sdkPath, script, caller }) {
+async function runRound({ id, sdkPath, script, caller, files }) {
   setSpaceId(null);
   globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = !!(caller && caller.kind === "remote");
+  // G8: admin-controlled upload/download switch, read fresh on every round.
+  globalThis.FNAB_ALLOW_UPLOADS = !!(files && files.allowUploads);
+  globalThis.FNAB_ALLOW_DOWNLOADS = !!(files && files.allowDownloads);
   activeRoundId = id;
   const writer = (stream) => ({
     write(chunk) {

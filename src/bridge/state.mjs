@@ -10,6 +10,9 @@ export function createState({ stateFile }) {
   let authorizedUids = [];
   let remoteTokens = [];
   let allowLoopback = false;
+  let allowUploads = false;
+  let allowDownloads = false;
+  let downloadDir = "";
 
   if (stateFile && existsSync(stateFile)) {
     try {
@@ -21,6 +24,9 @@ export function createState({ stateFile }) {
         authorizedUids = data.authorizedUids.filter((u) => Number.isInteger(u) && u >= 0);
       }
       if (typeof data.allowLoopback === "boolean") allowLoopback = data.allowLoopback;
+      if (typeof data.allowUploads === "boolean") allowUploads = data.allowUploads;
+      if (typeof data.allowDownloads === "boolean") allowDownloads = data.allowDownloads;
+      if (typeof data.downloadDir === "string") downloadDir = data.downloadDir;
       if (Array.isArray(data.remoteTokens)) {
         remoteTokens = data.remoteTokens.filter(
           (t) => t && typeof t.id === "string" && typeof t.hash === "string",
@@ -34,7 +40,7 @@ export function createState({ stateFile }) {
   function persist() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, allowLoopback }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, allowLoopback, allowUploads, allowDownloads, downloadDir }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -85,6 +91,30 @@ export function createState({ stateFile }) {
       allowLoopback = !!value;
       persist();
       return allowLoopback;
+    },
+    allowUploads() {
+      return allowUploads;
+    },
+    setAllowUploads(value) {
+      allowUploads = !!value;
+      persist();
+      return allowUploads;
+    },
+    allowDownloads() {
+      return allowDownloads;
+    },
+    setAllowDownloads(value) {
+      allowDownloads = !!value;
+      persist();
+      return allowDownloads;
+    },
+    downloadDir() {
+      return downloadDir;
+    },
+    setDownloadDir(value) {
+      downloadDir = typeof value === "string" ? value : "";
+      persist();
+      return downloadDir;
     },
     tokens() {
       return remoteTokens.map(({ id, name, createdAt, lastUsedAt }) => ({
