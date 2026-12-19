@@ -1,6 +1,6 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 09:35（+08:00）
+更新时间：2026-12-19 10:05（+08:00）
 
 ## 版本与交付判定
 
@@ -74,6 +74,14 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - Q1（0905 报告）：网关内部 socket 需经代理注入随机密钥头（直连 403）；Q2：Chrome 走 `--remote-debugging-pipe`，无 DevTools 端口；Q3：`page.click`/`mouse.click` 的悬停 `mouseMoved` 改为不阻塞（并发下 popup 1.2s 内，此前 5s+ 或超时），补丁 011
 - 网关 `/api/authorized`、`/api/loopback`、`/api/tokens`（创建/吊销）写入审计日志
 - 测试 93/93；安装版实测：Q1 直连 403、无 DevTools 端口、`--json`/`token list`/`page.pdf`/`page.consoleLogs` 正常、并发 popup 1213ms
+
+## 1.0.25 已完成开发（构建+推送，暂未安装：测试对话正在测 1.0.24）
+
+- G14 `page.setViewport({width,height,deviceScaleFactor?,mobile?})` / `page.resetViewport()`
+- G16 `page.readableText({maxLength?})`
+- G11 `page.cookies()` / `setCookie(name,value,{path?,maxAge?,secure?,sameSite?})` / `clearCookies()`、`page.storage()` / `setStorage(key,value,{session?})` / `clearStorage({session?})`（同源，页面上下文；HttpOnly 不可见）
+- G3 `--repl`：CLI 与 remote-client 单连接每行一段脚本；`--repl --json` 每行一个 JSON 结果文档；`.exit` 或 EOF 结束
+- SDK 补丁 012；测试 96/96（新增 test/capabilities.test.mjs、repl 测试）
 
 ## 已知未完成（按报告优先级）
 

@@ -2,7 +2,9 @@
 // Standalone fn-agent-browser remote client (single file, Node >= 18, no deps).
 // Usage: node fnab-remote.mjs --remote host:port --token fnab_xxx < script.js
 // Or:    FNAB_REMOTE=host:port FNAB_TOKEN=fnab_xxx node fnab-remote.mjs < script.js
+//        node fnab-remote.mjs --remote host:port --token fnab_xxx --repl  (one script per line)
 import net from "node:net";
+import readline from "node:readline";
 
 function usage() {
   process.stderr.write(
@@ -14,9 +16,11 @@ function usage() {
 const argv = process.argv.slice(2);
 let remote = process.env.FNAB_REMOTE || "";
 let token = process.env.FNAB_TOKEN || "";
+let repl = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--remote" && i + 1 < argv.length) remote = argv[++i];
   else if (argv[i] === "--token" && i + 1 < argv.length) token = argv[++i];
+  else if (argv[i] === "--repl") repl = true;
   else if (argv[i] === "--help" || argv[i] === "-h") { usage(); process.exit(0); }
   else { usage(); process.exit(2); }
 }
@@ -27,12 +31,16 @@ const port = Number(remote.slice(idx + 1));
 if (!Number.isInteger(port) || port <= 0) { usage(); process.exit(2); }
 
 let script = "";
-process.stdin.setEncoding("utf8");
-for await (const chunk of process.stdin) script += chunk;
+if (!repl) {
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) script += chunk;
+}
 
 const socket = net.createConnection({ host, port });
 let buf = "";
 let settled = false;
+let authed = false;
+let roundResolve = null;
 const timer = setTimeout(() => { if (!settled) { process.stderr.write("remote bridge did not answer within 10s\n"); socket.destroy(); process.exitCode = 1; } }, 10000);
 
 function send(obj) { socket.write(JSON.stringify(obj) + "\n"); }
@@ -43,7 +51,9 @@ function onLine(line) {
   try { msg = JSON.parse(text); } catch { return; }
   if (msg.type === "authed") {
     settled = true;
+    authed = true;
     clearTimeout(timer);
+    if (roundResolve) { const r = roundResolve; roundResolve = null; r(true); }
     return;
   }
   if (msg.type === "out") {
@@ -51,6 +61,10 @@ function onLine(line) {
     return;
   }
   if (msg.type === "done") {
+    if (repl) {
+      if (roundResolve) { const r = roundResolve; roundResolve = null; r(msg.code || 0); }
+      return;
+    }
     socket.end();
     process.exitCode = msg.code || 0;
     return;
@@ -59,13 +73,14 @@ function onLine(line) {
     process.stderr.write((msg.message || "remote error") + "\n");
     socket.end();
     process.exitCode = 1;
+    if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
   }
 }
 
 socket.on("connect", () => {
   send({ type: "auth", token });
   // send run right after; bridge processes auth first (order preserved)
-  send({ type: "run", sdkPath: null, script });
+  if (!repl) send({ type: "run", sdkPath: null, script });
 });
 socket.on("data", (chunk) => {
   buf += chunk.toString("utf8");
@@ -83,4 +98,21 @@ socket.on("error", (error) => {
 socket.on("close", () => {
   clearTimeout(timer);
   if (!settled && !process.exitCode) process.exitCode = 1;
+  if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
 });
+
+if (repl) {
+  await new Promise((resolve) => { if (authed) resolve(); else roundResolve = resolve; });
+  roundResolve = null;
+  const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  for await (const rawLine of rl) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line === ".exit" || line === "exit") break;
+    await new Promise((resolve) => {
+      roundResolve = resolve;
+      send({ type: "run", sdkPath: null, script: line });
+    });
+  }
+  socket.end();
+}

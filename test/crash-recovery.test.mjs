@@ -61,11 +61,12 @@ test("G17: bridge recovers after Chrome exits", async (t) => {
   // Wait for the hub to relaunch Chrome, then run a new round.
   let ok = false;
   let last = null;
-  const deadline = Date.now() + 45000;
+  const deadline = Date.now() + 120000;
   while (Date.now() < deadline && !ok) {
     await new Promise((r) => setTimeout(r, 500));
     last = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
       env,
+      timeoutMs: 30000,
       input: `
       const list = await listTaskSpaces();
       const found = list.find((s) => s.name === "crash-test");

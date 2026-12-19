@@ -1,0 +1,253 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index 457db59..f19b98f 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -3062,6 +3062,161 @@ class Page {
+     });
+   }
+ 
++  /**
++   * Emulate a viewport on this Page (fn-agent-browser): width/height in CSS
++   * pixels, optional deviceScaleFactor and mobile flag.
++   */
++  async setViewport(options: {
++    width: number;
++    height: number;
++    deviceScaleFactor?: number;
++    mobile?: boolean;
++  }): Promise<void> {
++    validatePublicApiOptions("Page.setViewport", options);
++    if (
++      !Number.isInteger(options.width) ||
++      options.width <= 0 ||
++      !Number.isInteger(options.height) ||
++      options.height <= 0
++    ) {
++      throw new TypeError(
++        "page.setViewport needs positive integer width and height",
++      );
++    }
++    const page = await this.#resolve();
++    await this.#withSharedPage(page, async ({ sessionId }) => {
++      await this.#services.cdp(
++        "Emulation.setDeviceMetricsOverride",
++        {
++          width: options.width,
++          height: options.height,
++          deviceScaleFactor: options.deviceScaleFactor ?? 1,
++          mobile: options.mobile ?? false,
++        },
++        sessionId,
++      );
++    });
++  }
++
++  /** Clear the viewport emulation set by page.setViewport (fn-agent-browser). */
++  async resetViewport(): Promise<void> {
++    const page = await this.#resolve();
++    await this.#withSharedPage(page, async ({ sessionId }) => {
++      await this.#services
++        .cdp("Emulation.clearDeviceMetricsOverride", {}, sessionId)
++        .catch(() => {});
++    });
++  }
++
++  /**
++   * Readable text of the page body (fn-agent-browser): innerText with runs of
++   * whitespace collapsed.
++   */
++  async readableText(
++    options: { maxLength?: number } = {},
++  ): Promise<string> {
++    validatePublicApiOptions("Page.readableText", options);
++    const text = await this.#evaluate(
++      `(() => {
++        const body = document.body;
++        if (!body) return "";
++        const raw = typeof body.innerText === "string" && body.innerText.length > 0 ? body.innerText : (body.textContent || "");
++        return raw.replace(/[ \\t]+/g, " ").replace(/\\n{3,}/g, "\\n\\n").trim();
++      })()`,
++      false,
++    );
++    const str = String(text ?? "");
++    const max = options.maxLength;
++    return typeof max === "number" && str.length > max ? str.slice(0, max) : str;
++  }
++
++  /** Same-origin cookies visible to page JavaScript (fn-agent-browser). */
++  async cookies(): Promise<Array<{ name: string; value: string }>> {
++    return this.#evaluate(
++      `(document.cookie ? document.cookie.split("; ").filter(Boolean).map((part) => {
++        const i = part.indexOf("=");
++        return { name: i < 0 ? part : part.slice(0, i), value: i < 0 ? "" : part.slice(i + 1) };
++      }) : [])`,
++      false,
++    );
++  }
++
++  /** Set a same-origin cookie from the page context (fn-agent-browser). */
++  async setCookie(
++    name: string,
++    value: string,
++    options: {
++      path?: string;
++      maxAge?: number;
++      secure?: boolean;
++      sameSite?: "Strict" | "Lax" | "None";
++    } = {},
++  ): Promise<void> {
++    validatePublicApiOptions("Page.setCookie", options);
++    if (typeof name !== "string" || !name) {
++      throw new TypeError("page.setCookie needs a non-empty cookie name");
++    }
++    const parts = [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`];
++    if (options.path) parts.push(`path=${options.path}`);
++    if (typeof options.maxAge === "number") parts.push(`max-age=${Math.floor(options.maxAge)}`);
++    if (options.secure) parts.push("secure");
++    if (options.sameSite) parts.push(`samesite=${options.sameSite}`);
++    await this.#evaluate(`(document.cookie = ${JSON.stringify(parts.join("; "))})`, false);
++  }
++
++  /** Expire all same-origin cookies visible to page JavaScript (fn-agent-browser). */
++  async clearCookies(): Promise<void> {
++    await this.#evaluate(
++      `(() => {
++        for (const part of (document.cookie || "").split("; ").filter(Boolean)) {
++          const name = part.split("=")[0];
++          document.cookie = name + "=; max-age=0; path=/";
++        }
++      })()`,
++      false,
++    );
++  }
++
++  /** Read localStorage and sessionStorage of the current origin (fn-agent-browser). */
++  async storage(): Promise<{
++    localStorage: Record<string, string>;
++    sessionStorage: Record<string, string>;
++  }> {
++    const raw = await this.#evaluate(
++      `JSON.stringify({
++        localStorage: Object.fromEntries(Object.entries(localStorage)),
++        sessionStorage: Object.fromEntries(Object.entries(sessionStorage)),
++      })`,
++      false,
++    );
++    try {
++      return JSON.parse(String(raw));
++    } catch {
++      return { localStorage: {}, sessionStorage: {} };
++    }
++  }
++
++  /** Write one storage entry (localStorage by default, sessionStorage with { session: true }). */
++  async setStorage(
++    key: string,
++    value: string,
++    options: { session?: boolean } = {},
++  ): Promise<void> {
++    validatePublicApiOptions("Page.setStorage", options);
++    const store = options.session ? "sessionStorage" : "localStorage";
++    await this.#evaluate(
++      `(${store}.setItem(${JSON.stringify(String(key))}, ${JSON.stringify(String(value))}))`,
++      false,
++    );
++  }
++
++  /** Clear localStorage or sessionStorage ({ session: true }) for this origin. */
++  async clearStorage(options: { session?: boolean } = {}): Promise<void> {
++    validatePublicApiOptions("Page.clearStorage", options);
++    const store = options.session ? "sessionStorage" : "localStorage";
++    await this.#evaluate(`(${store}.clear())`, false);
++  }
++
+   /**
+    * Page console messages captured so far (fn-agent-browser). Console events are
+    * hidden from automation by default; calling this turns capture on for this
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index c6f8e6f..bb07a7c 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -342,6 +342,82 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+       ),
+     },
+   },
++  {
++    name: "Page.setViewport",
++    signature: "await page.setViewport({ width, height, deviceScaleFactor?, mobile? })",
++    summary:
++      "Emulate a viewport for this Page (fn-agent-browser): CSS-pixel width/height, optional deviceScaleFactor and mobile flag.",
++    options: {
++      width: option("positiveInteger", "Viewport width in CSS pixels."),
++      height: option("positiveInteger", "Viewport height in CSS pixels."),
++      deviceScaleFactor: option(
++        "nonNegativeNumber",
++        "Device pixel ratio; defaults to 1.",
++      ),
++      mobile: option("boolean", "Emulate a mobile viewport; defaults to false."),
++    },
++  },
++  {
++    name: "Page.resetViewport",
++    signature: "await page.resetViewport()",
++    summary: "Clear the viewport emulation set by page.setViewport (fn-agent-browser).",
++  },
++  {
++    name: "Page.readableText",
++    signature: "await page.readableText({ maxLength? })",
++    summary:
++      "Read the page body's innerText with whitespace collapsed (fn-agent-browser).",
++    options: {
++      maxLength: option("positiveInteger", "Truncate the text to this many characters."),
++    },
++  },
++  {
++    name: "Page.cookies",
++    signature: "await page.cookies()",
++    summary:
++      "Return same-origin cookies visible to page JavaScript as [{ name, value }] (fn-agent-browser).",
++  },
++  {
++    name: "Page.setCookie",
++    signature: "await page.setCookie(name, value, { path?, maxAge?, secure?, sameSite? })",
++    summary: "Set a same-origin cookie from the page context (fn-agent-browser).",
++    options: {
++      path: option("string", "Cookie path."),
++      maxAge: option("finiteNumber", "Lifetime in seconds."),
++      secure: option("boolean", "Mark the cookie Secure."),
++      sameSite: option("string", "SameSite policy.", ["Strict", "Lax", "None"]),
++    },
++  },
++  {
++    name: "Page.clearCookies",
++    signature: "await page.clearCookies()",
++    summary:
++      "Expire all same-origin cookies visible to page JavaScript (fn-agent-browser).",
++  },
++  {
++    name: "Page.storage",
++    signature: "await page.storage()",
++    summary:
++      "Read localStorage and sessionStorage of the current origin (fn-agent-browser).",
++  },
++  {
++    name: "Page.setStorage",
++    signature: "await page.setStorage(key, value, { session? })",
++    summary:
++      "Write one storage entry (localStorage by default, sessionStorage with { session: true }) (fn-agent-browser).",
++    options: {
++      session: option("boolean", "Use sessionStorage instead of localStorage."),
++    },
++  },
++  {
++    name: "Page.clearStorage",
++    signature: "await page.clearStorage({ session? })",
++    summary:
++      "Clear localStorage or sessionStorage ({ session: true }) for this origin (fn-agent-browser).",
++    options: {
++      session: option("boolean", "Clear sessionStorage instead of localStorage."),
++    },
++  },
+   {
+     name: "Page.url",
+     signature: "await page.url()",

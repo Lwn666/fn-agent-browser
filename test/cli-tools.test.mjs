@@ -101,3 +101,32 @@ test("G2: token list/create/revoke through the CLI", async (t) => {
   assert.equal(after.status, 1);
   assert.match(after.stderr, /invalid or revoked token/);
 });
+
+test("G3: --repl runs one script per line on one connection", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const env = { FNAB_HOME: home };
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH, "--repl"], {
+    env,
+    input: 'console.log("one")\nconsole.log("two")\n.exit\n',
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /one/);
+  assert.match(r.stdout, /two/);
+});
+
+test("G3: --repl keeps state across lines and --json prints one doc per line", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const env = { FNAB_HOME: home };
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH, "--repl", "--json"], {
+    env,
+    input: 'await createTaskSpace("repl-space"); console.log("A")\nconsole.log("B=" + (await listTaskSpaces()).length)\n',
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].ok, true);
+  assert.match(lines[0].stdout, /A/);
+  assert.match(lines[1].stdout, /B=1/);
+});

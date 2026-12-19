@@ -18,6 +18,7 @@ Usage:
   fn-agent-browser nodejs -e "<script>" | <file>  run inline code or a file
   fn-agent-browser nodejs --remote host:port --token <token>
   fn-agent-browser nodejs --json                  emit one JSON result document
+  fn-agent-browser nodejs --repl                  run one script per input line on one connection
   fn-agent-browser token list|create <name>|revoke <id>
                                                   manage remote agent tokens
   fn-agent-browser skill [--sdk] [--sdk-path <bundle>]
@@ -140,9 +141,11 @@ async function runNodejs(args) {
   let evalCode = null;
   let scriptFile = null;
   let json = false;
+  let repl = false;
   const rest = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--json") json = true;
+    else if (args[i] === "--repl") repl = true;
     else if (args[i] === "--remote" && i + 1 < args.length) remote = args[++i];
     else if (args[i] === "--token" && i + 1 < args.length) token = args[++i];
     else if ((args[i] === "-e" || args[i] === "--eval") && i + 1 < args.length) evalCode = args[++i];
@@ -156,15 +159,15 @@ async function runNodejs(args) {
     process.stderr.write(USAGE);
     return 2;
   }
-  let script;
+  let script = "";
   if (evalCode !== null) script = evalCode;
   else if (scriptFile !== null) {
     try { script = await readFile(path.resolve(scriptFile), "utf8"); }
     catch (error) { process.stderr.write(`cannot read script file: ${error.message}\n`); return 2; }
-  } else {
+  } else if (!repl) {
     script = await readStdin();
   }
-  if (!script.trim()) {
+  if (!repl && !script.trim()) {
     process.stderr.write("no script given (use stdin, -e \"<code>\" or a script file)\n");
     return 2;
   }
@@ -196,6 +199,7 @@ async function runNodejs(args) {
       return 1;
     }
   }
+  if (repl) return await runRepl(socket, sdkPath, json);
   const startedAt = Date.now();
   const collected = { stdout: "", stderr: "" };
   return await new Promise((resolve) => {
@@ -248,6 +252,62 @@ async function runNodejs(args) {
     socket.on("close", () => finish({ code: invalid ? 1 : 1 }));
     writeJsonLine(socket, { type: "run", sdkPath, script });
   });
+}
+
+/**
+ * Long-lived client: one connection, one script per input line. Each line is
+ * sent as its own round; output is written before the next line is read. A line
+ * starting with "exit" or EOF ends the session.
+ */
+async function runRepl(socket, sdkPath, json) {
+  const readline = await import("node:readline");
+  let round = null;
+  let closed = false;
+  const settle = (code) => {
+    const r = round;
+    round = null;
+    if (r) r.resolve({ code, out: r.out, startedAt: r.startedAt });
+  };
+  createJsonLineReader(
+    socket,
+    (msg) => {
+      if (msg.type === "out") {
+        if (round) round.out += msg.chunk;
+        if (!json) (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
+      } else if (msg.type === "done") {
+        settle(msg.code);
+      } else if (msg.type === "fatal") {
+        process.stderr.write(`${msg.message}\n`);
+        closed = true;
+        settle(1);
+      }
+    },
+    (info) => {
+      if (info && info.overflow && !json) process.stderr.write(`protocol error: ${info.message}\n`);
+    },
+  );
+  socket.on("close", () => {
+    closed = true;
+    settle(1);
+  });
+  const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  for await (const rawLine of rl) {
+    if (closed) break;
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line === ".exit" || line === "exit") break;
+    const result = await new Promise((resolve) => {
+      round = { resolve, out: "", startedAt: Date.now() };
+      writeJsonLine(socket, { type: "run", sdkPath, script: line });
+    });
+    if (json) {
+      process.stdout.write(
+        `${JSON.stringify({ ok: result.code === 0, code: result.code, durationMs: Date.now() - result.startedAt, stdout: result.out })}\n`,
+      );
+    }
+  }
+  socket.end();
+  return 0;
 }
 
 // ---- token management (G2) -------------------------------------------------

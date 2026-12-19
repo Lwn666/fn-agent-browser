@@ -64,6 +64,20 @@ JS
   `{ type, text, url?, lineNumber? }` captured since the last call.
 - If Chrome exits unexpectedly the bridge relaunches it automatically; open
   Pages of the old browser are gone, so create a new one with `task.newPage()`.
+- `await page.setViewport({ width, height, deviceScaleFactor?, mobile? })` and
+  `await page.resetViewport()` emulate a device viewport on this Page.
+- `await page.readableText({ maxLength? })` returns the page body's innerText
+  with whitespace collapsed.
+- `await page.cookies()` / `page.setCookie(name, value, { path?, maxAge?,
+  secure?, sameSite? })` / `page.clearCookies()` work on same-origin cookies
+  from the page context (HttpOnly cookies are not visible; use the browser's
+  saved login instead of reading them).
+- `await page.storage()` returns `{ localStorage, sessionStorage }`;
+  `page.setStorage(key, value, { session? })` and `page.clearStorage({ session? })`
+  edit them.
+- `fn-agent-browser nodejs --repl` (and `remote-client.mjs --repl`) runs one
+  script per input line on a single connection; `--repl --json` prints one JSON
+  document per line. `.exit` or EOF ends the session.
 - `await page.goto(url)` resolves to `{ url, title, status }` (the landing URL,
   document title and HTTP status) plus any `popups`/`dialog` receipt fields.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
