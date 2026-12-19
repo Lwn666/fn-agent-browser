@@ -63,3 +63,27 @@ test("G14/G16/G11: viewport, readableText, cookies and storage helpers", async (
   assert.match(r.stdout, /STORAGE=\{.*"k1":"v1".*"s1":"sv1"/);
   assert.match(r.stdout, /STORAGE_AFTER=\{"localStorage":\{\},"sessionStorage":\{\}\}/);
 });
+
+test("U2: option validation errors carry EGO_INVALID_ARGUMENT", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env: { FNAB_HOME: home },
+    input: `
+    const task = await createTaskSpace("arg-test");
+    const page = task.page("p1");
+    for (const [label, fn] of [
+      ["zero", () => page.setViewport({ width: 0, height: 600 })],
+      ["unknown", () => page.setViewport({ width: 800, height: 600, bogus: 1 })],
+      ["badType", () => page.screenshot({ fullPage: "yes" })],
+    ]) {
+      try { await fn(); console.log(label + "=ok"); }
+      catch (e) { console.log(label + "=" + (e.error_code || "none") + ":" + e.name); }
+    }
+    `,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /zero=EGO_INVALID_ARGUMENT:TypeError/);
+  assert.match(r.stdout, /unknown=EGO_INVALID_ARGUMENT:TypeError/);
+  assert.match(r.stdout, /badType=EGO_INVALID_ARGUMENT:TypeError/);
+});

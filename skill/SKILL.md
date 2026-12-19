@@ -110,7 +110,8 @@ JS
   `EGO_ACTION_TIMEOUT` / `EGO_ELEMENT_NOT_FOUND` (click/fill/wait targets),
   `EGO_NAVIGATION_TIMEOUT` / `EGO_NAVIGATION_FAILED` (goto),
   `EGO_NOT_SUPPORTED` (uploads/downloads disabled), `EGO_EVALUATION_FAILED`
-  (page JS threw), `EGO_PAGE_DIALOG_OPENED` (a JS dialog blocks the page — call
+  (page JS threw), `EGO_INVALID_ARGUMENT` (bad option or argument to an API
+  call), `EGO_PAGE_DIALOG_OPENED` (a JS dialog blocks the page — call
   `page.acceptDialog()` / `page.dismissDialog()`). Branch on `err.error_code`,
   not on the message text.
 - `page.goto()` returns `{ url, title, status }` even for HTTP error pages

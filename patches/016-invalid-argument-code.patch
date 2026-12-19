@@ -1,0 +1,24 @@
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index 1a9ba74..97eac09 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -836,6 +836,19 @@ export function publicApiEntry(name: string): PublicApiEntry | undefined {
+ 
+ /** Validate an option object using the same schema shown in help and docs. */
+ export function validatePublicApiOptions(name: string, value: unknown): void {
++  try {
++    validatePublicApiOptionsInner(name, value);
++  } catch (error) {
++    // fn-agent-browser: option validation errors are TypeError but agents
++    // branch on error_code, so tag them like the other API errors.
++    if (error instanceof TypeError && !(error as { error_code?: string }).error_code) {
++      (error as { error_code?: string }).error_code = "EGO_INVALID_ARGUMENT";
++    }
++    throw error;
++  }
++}
++
++function validatePublicApiOptionsInner(name: string, value: unknown): void {
+   const entry = publicApiEntry(name);
+   if (!entry?.options) {
+     throw new Error(`public API schema has no options for ${name}`);
