@@ -1,4 +1,4 @@
-# 开发计划与进度（截至 2026-12-19 08:00，v1.0.22）
+# 开发计划与进度（截至 2026-12-19 08:50，v1.0.23 已交付 / v1.0.24 已构建）
 
 > 进度口径：以测试报告（`fnab-remote-review-*.md`）实测为准。✅ 已完成并实测；🟡 部分完成；⬜ 未开始；⏸ 等待外部条件（证书/真机/测试）。
 
@@ -53,20 +53,20 @@
 - [ ] **D6 远程链路**：文档明确仅 LAN/隧道暴露；可选 `FNAB_REMOTE_HOST` 默认改 `127.0.0.1`（需管理员显式开启），或支持 TLS 终止说明。
 
 ### P1 — 远程开发体验（低成本高收益，下一批 1.0.23）
-- [ ] **G6 `--json` 结构化输出**：`fn-agent-browser nodejs --json` 把脚本返回值/错误码/耗时/空间列表输出为 JSON。
-- [ ] **G2 令牌自助管理**：CLI/API 增加 `token list/create/revoke`（管理员经网关，或本机管理员 uid），不再只能手机面板操作。
+- [x] **G6 `--json` 结构化输出**：`fn-agent-browser nodejs --json` 把脚本返回值/错误码/耗时/空间列表输出为 JSON。
+- [x] **G2 令牌自助管理**：CLI/API 增加 `token list/create/revoke`（管理员经网关，或本机管理员 uid），不再只能手机面板操作。
 - [ ] **G5 远程可观测性**：远程调用方可通过 SDK 查询版本/健康状态/自身调用统计；`/api/state` 已有基础。
 - [ ] **G3/U5 长驻客户端/REPL**：`remote-client.mjs` 支持一条连接多轮（`--repl` 或批量脚本），省去每轮 ~0.1s 启动开销。
-- [ ] **G17 Chrome 崩溃自动拉起**：bridge 检测 CDP 断开后重启 Chrome 并恢复会话。
+- [x] **G17 Chrome 崩溃自动拉起**：bridge 检测 CDP 断开后重启 Chrome 并恢复会话。
 - [ ] **R2 视口一致性**：`--window-size` 与 `screen` 尺寸对齐，减少指纹矛盾；R1 UA/WebGL 在文档说明（不主动伪装）。
 
 ### P2 — 浏览器高阶能力（G10–G16）
 - [ ] **G10 多 Profile**（同时根治 N2）
 - [ ] **G11 Cookie/Storage 高层 API**：`page.cookies()/setCookie()/clearCookies()`、`page.storage()`（受调用方隔离约束）
 - [ ] **G12 网络拦截/监听**：`page.route()`/`onRequest()`/HAR 导出便利封装（内部走既有 Fetch/CDP，注意不削弱安全策略）
-- [ ] **G13 控制台日志转发**：页面 `console.*` 可订阅并回传调用方
+- [x] **G13 控制台日志转发**：页面 `console.*` 可订阅并回传调用方
 - [ ] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`、`page.emulateDevice()` 高层 API
-- [ ] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
+- [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
 - [ ] **G16 可读文本抽取**：`page.readableText()` 基于快照/正文提取
 - [ ] **G8 上传/下载（可选）**：若上架审核或用户需要，提供显式开关 + 下载目录白名单
 

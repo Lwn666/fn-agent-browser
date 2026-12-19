@@ -745,5 +745,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     });
   }
 
-  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner };
+  function resetSessions() {
+    sessionToTarget.clear();
+    policyApplied.clear();
+    automationSuppressed.clear();
+  }
+
+  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions };
 }

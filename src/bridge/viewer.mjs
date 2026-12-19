@@ -448,5 +448,14 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false }) {
     }
   }
 
-  return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy };
+  function reset() {
+    sessions.clear();
+    attaching.clear();
+    layouts.clear();
+    policyApplied.clear();
+    sessionBySid.clear();
+    cdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+  }
+
+  return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy, reset };
 }

@@ -17,6 +17,9 @@ Usage:
   fn-agent-browser nodejs [--sdk-path <bundle>]   run the script on stdin
   fn-agent-browser nodejs -e "<script>" | <file>  run inline code or a file
   fn-agent-browser nodejs --remote host:port --token <token>
+  fn-agent-browser nodejs --json                  emit one JSON result document
+  fn-agent-browser token list|create <name>|revoke <id>
+                                                  manage remote agent tokens
   fn-agent-browser skill [--sdk] [--sdk-path <bundle>]
                                                   print the fnOS usage guide (--sdk: full API)
   fn-agent-browser --version                      print the CLI version
@@ -136,9 +139,11 @@ async function runNodejs(args) {
   let token = process.env.FNAB_TOKEN || "";
   let evalCode = null;
   let scriptFile = null;
+  let json = false;
   const rest = [];
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--remote" && i + 1 < args.length) remote = args[++i];
+    if (args[i] === "--json") json = true;
+    else if (args[i] === "--remote" && i + 1 < args.length) remote = args[++i];
     else if (args[i] === "--token" && i + 1 < args.length) token = args[++i];
     else if ((args[i] === "-e" || args[i] === "--eval") && i + 1 < args.length) evalCode = args[++i];
     else if (args[i] === "--sdk-path" && i + 1 < args.length) rest.push(args[i], args[++i]);
@@ -191,32 +196,147 @@ async function runNodejs(args) {
       return 1;
     }
   }
+  const startedAt = Date.now();
+  const collected = { stdout: "", stderr: "" };
   return await new Promise((resolve) => {
     let invalid = false;
+    let protocolError = null;
+    let finished = false;
+    const finish = (result) => {
+      if (finished) return;
+      finished = true;
+      socket.end();
+      if (!json) {
+        resolve(result.code);
+        return;
+      }
+      const doc = {
+        ok: result.code === 0,
+        code: result.code,
+        durationMs: Date.now() - startedAt,
+        mode: remote ? "remote" : "local",
+        stdout: collected.stdout,
+        stderr: collected.stderr,
+        ...(result.failure ? { error: result.failure.message, errorCode: result.failure.errorCode } : {}),
+        ...(protocolError ? { protocolError } : {}),
+      };
+      process.stdout.write(`${JSON.stringify(doc)}\n`);
+      resolve(result.code);
+    };
     createJsonLineReader(
       socket,
       (msg) => {
         if (msg.type === "out") {
-          (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
+          collected[msg.stream === "stderr" ? "stderr" : "stdout"] += msg.chunk;
+          if (!json) (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
         } else if (msg.type === "done") {
-          socket.end();
-          resolve(invalid ? 1 : msg.code);
+          finish({ code: invalid ? 1 : msg.code, failure: msg.failure });
         } else if (msg.type === "fatal") {
-          process.stderr.write(`${msg.message}\n`);
-          socket.end();
-          resolve(1);
+          if (json) collected.stderr += `${msg.message}\n`;
+          else process.stderr.write(`${msg.message}\n`);
+          finish({ code: 1, failure: { message: msg.message, errorCode: "EGO_OPERATION_FAILED" } });
         }
       },
       (info) => {
         if (info && info.overflow) {
           invalid = true;
-          process.stderr.write(`protocol error: ${info.message}\n`);
+          protocolError = info.message;
+          if (!json) process.stderr.write(`protocol error: ${info.message}\n`);
         }
       },
     );
-    socket.on("close", () => resolve(invalid ? 1 : 1));
+    socket.on("close", () => finish({ code: invalid ? 1 : 1 }));
     writeJsonLine(socket, { type: "run", sdkPath, script });
   });
+}
+
+// ---- token management (G2) -------------------------------------------------
+// Tokens are managed through the app's gateway API. A local admin reaches it
+// through the bridge socket; the gateway still enforces the admin header, which
+// this CLI sets only for an explicit local admin call.
+
+let gatewaySeq = 0;
+async function gatewayRequest(socket, method, apiPath, body) {
+  return await new Promise((resolve, reject) => {
+    const id = ++gatewaySeq;
+    const timer = setTimeout(() => reject(new Error("gateway request timed out")), 10000);
+    createJsonLineReader(
+      socket,
+      (msg) => {
+        if (msg.type === "gatewayResult" && msg.id === id) {
+          clearTimeout(timer);
+          resolve({ status: msg.status, body: msg.body || {} });
+        } else if (msg.type === "fatal") {
+          clearTimeout(timer);
+          reject(new Error(msg.message || "gateway request failed"));
+        }
+      },
+      () => {},
+    );
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    writeJsonLine(socket, { type: "gateway", id, method, path: apiPath, body });
+  });
+}
+
+async function runToken(args) {
+  const [action, ...rest] = args;
+  const usage = "usage: fn-agent-browser token list | create <name> | revoke <id>\n";
+  if (!action) {
+    process.stderr.write(usage);
+    return 2;
+  }
+  const socket = await ensureBridge().catch((error) => {
+    process.stderr.write(`${error.message}\n`);
+    return null;
+  });
+  if (!socket) return 1;
+  try {
+    if (action === "list") {
+      const res = await gatewayRequest(socket, "GET", "/api/state");
+      if (res.status !== 200) {
+        process.stderr.write(`gateway error ${res.status}: ${JSON.stringify(res.body)}\n`);
+        return 1;
+      }
+      const tokens = res.body.tokens || [];
+      for (const token of tokens) {
+        process.stdout.write(`${token.id}\t${token.name}\tcreated ${token.createdAt}\tlast used ${token.lastUsedAt || "never"}\n`);
+      }
+      if (tokens.length === 0) process.stdout.write("no tokens\n");
+      return 0;
+    }
+    if (action === "create") {
+      const name = rest.join(" ").trim() || "remote agent";
+      const res = await gatewayRequest(socket, "POST", "/api/tokens", { name });
+      if (res.status !== 200 || !res.body.token) {
+        process.stderr.write(`gateway error ${res.status}: ${JSON.stringify(res.body)}\n`);
+        return 1;
+      }
+      process.stdout.write(`${res.body.token}\n`);
+      process.stderr.write(`token "${res.body.name}" created; it is shown only once\n`);
+      return 0;
+    }
+    if (action === "revoke") {
+      const id = rest[0];
+      if (!id) {
+        process.stderr.write(usage);
+        return 2;
+      }
+      const res = await gatewayRequest(socket, "DELETE", `/api/tokens/${encodeURIComponent(id)}`);
+      if (res.status !== 200) {
+        process.stderr.write(`gateway error ${res.status}: ${JSON.stringify(res.body)}\n`);
+        return 1;
+      }
+      process.stdout.write(`revoked ${id}\n`);
+      return 0;
+    }
+    process.stderr.write(usage);
+    return 2;
+  } finally {
+    socket.destroy();
+  }
 }
 
 async function runSkill(args) {
@@ -264,6 +384,7 @@ export async function main(argv) {
     return 0;
   }
   if (cmd === "skill") return runSkill(rest);
+  if (cmd === "token") return runToken(rest);
   if (cmd === "nodejs") return runNodejs(rest);
   process.stderr.write(`Unknown command: ${cmd}\n${USAGE}`);
   return 2;

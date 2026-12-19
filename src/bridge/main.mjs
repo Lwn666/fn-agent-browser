@@ -10,6 +10,7 @@ import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../sh
 import { createBindings } from "./bindings.mjs";
 import { remoteSandboxArgs } from "./sandbox.mjs";
 import { CdpConnection } from "./cdp.mjs";
+import { createCdpHub } from "./cdp-hub.mjs";
 import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
 import { createGateway } from "./gateway.mjs";
@@ -106,11 +107,39 @@ async function main() {
   const shotsTimer = setInterval(() => cleanupShots(shotsDir), 3600 * 1000);
   shotsTimer.unref?.();
   await cleanupShots("/tmp", 24 * 3600 * 1000).catch(() => {});
-  const chrome = await launchChromium({
+  let chrome = await launchChromium({
     binaryPath: chromiumBinary,
     userDataDir: chromeProfileDir(),
   });
-  let cdp = null;
+  let state = null;
+  let bindingsRef = null;
+  let viewerRef = null;
+  // A CDP hub survives Chrome restarts: when Chrome exits, the hub relaunches
+  // it and re-applies listeners so the app recovers without a package restart.
+  const cdp = createCdpHub({
+    launch: async () => {
+      const next = await launchChromium({
+        binaryPath: chromiumBinary,
+        userDataDir: chromeProfileDir(),
+      });
+      chrome = next;
+      return next;
+    },
+    onRestart: () => {
+      // Tabs and sessions from the old browser are gone; let spaces start fresh.
+      try {
+        for (const space of state ? state.spaces() : []) {
+          space.tabs = [];
+          space.activeTargetId = null;
+        }
+        if (bindingsRef) bindingsRef.resetSessions();
+        if (viewerRef) viewerRef.reset();
+      } catch {
+        // best effort
+      }
+      process.stderr.write("[cdp-hub] Chrome restarted after exit\n");
+    },
+  });
   let bridge = null;
   let gateway = null;
   let proxy = null;
@@ -122,13 +151,14 @@ async function main() {
   const remoteHost = process.env.FNAB_REMOTE_HOST || "0.0.0.0";
   const wwwDir = process.env.FNAB_WWW_DIR || path.join(root, "web");
   try {
-    cdp = await CdpConnection.connect(chrome.wsUrl);
-    const state = createState({ stateFile: stateFile() });
+    await cdp.connect(await CdpConnection.connect(chrome.wsUrl));
+    state = createState({ stateFile: stateFile() });
     const loopbackAllowed = () =>
       process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
     const appVersion = await readVersion();
     const bindings = createBindings({ state, cdp, chrome, allowLoopback: loopbackAllowed, audit, version: appVersion });
+    bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
     // it is and would have to drop or guess.
@@ -148,6 +178,7 @@ async function main() {
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
       peerSecret,
+      gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
       nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key) : []),
       audit,
@@ -225,6 +256,7 @@ async function main() {
 
     if (gatewaySocket || gatewayPort) {
       const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed });
+      viewerRef = viewer;
       gateway = createGateway({
         state,
         bindings,

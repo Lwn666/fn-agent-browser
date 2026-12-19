@@ -52,6 +52,18 @@ JS
 - `console.log()` / `cliLog()` lines are streamed to your output as they happen
   (set `FNAB_STREAM_OUTPUT=0` to buffer until the script ends). Long scripts show
   progress immediately.
+- `fn-agent-browser nodejs --json` prints one JSON document
+  `{ ok, code, durationMs, mode, stdout, stderr, error?, errorCode? }` instead of
+  raw streams — handy for scripts that parse results.
+- `fn-agent-browser token list | create <name> | revoke <id>` manages remote
+  tokens from the CLI (local authorized users only).
+- `await page.pdf({ path?, encoding?, landscape?, printBackground?, paperWidth?,
+  paperHeight?, scale? })` prints the page to PDF; returns a path, or base64
+  when `encoding: "base64"` (remote callers default to base64).
+- `await page.consoleLogs({ wait?, clear? })` returns page `console.*` entries
+  `{ type, text, url?, lineNumber? }` captured since the last call.
+- If Chrome exits unexpectedly the bridge relaunches it automatically; open
+  Pages of the old browser are gone, so create a new one with `task.newPage()`.
 - `await page.goto(url)` resolves to `{ url, title, status }` (the landing URL,
   document title and HTTP status) plus any `popups`/`dialog` receipt fields.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`

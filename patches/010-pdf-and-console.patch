@@ -1,0 +1,237 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index e74065f..457db59 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -1,5 +1,7 @@
++import { randomInt } from "node:crypto";
+ import { mkdir, writeFile } from "node:fs/promises";
+-import { dirname, isAbsolute } from "node:path";
++import { tmpdir } from "node:os";
++import { dirname, isAbsolute, join } from "node:path";
+ 
+ import {
+   browserCdp,
+@@ -362,6 +364,53 @@ type PageScreenshotOptions = Omit<CaptureScreenshotOptions, "full"> & {
+   fullPage?: boolean;
+ };
+ 
++type PagePdfOptions = {
++  path?: string;
++  encoding?: "base64";
++  landscape?: boolean;
++  printBackground?: boolean;
++  paperWidth?: number;
++  paperHeight?: number;
++  scale?: number;
++};
++
++type PageConsoleLogsOptions = {
++  wait?: number;
++  clear?: boolean;
++};
++
++type PageConsoleLog = {
++  type: string;
++  text: string;
++  url?: string;
++  lineNumber?: number;
++};
++
++const consoleCaptureState = new Map<
++  string,
++  { logs: PageConsoleLog[]; subscribed: boolean }
++>();
++
++function defaultPdfPath(): string {
++  const outputDir = (globalThis as { EGO_BROWSER_OUTPUT_DIR?: unknown })
++    .EGO_BROWSER_OUTPUT_DIR;
++  let directory = tmpdir();
++  if (outputDir !== undefined) {
++    if (
++      typeof outputDir !== "string" ||
++      outputDir.length === 0 ||
++      !isAbsolute(outputDir)
++    ) {
++      throw new TypeError(
++        "globalThis.EGO_BROWSER_OUTPUT_DIR must be an absolute directory path",
++      );
++    }
++    directory = outputDir;
++  }
++  const suffix = String(randomInt(0, 1_000_000)).padStart(6, "0");
++  return join(directory, `ego-browser-print-${suffix}.pdf`);
++}
++
+ type CdpOptions = {
+   timeout?: number;
+ };
+@@ -2964,6 +3013,116 @@ class Page {
+     });
+   }
+ 
++  /**
++   * Print this Page to PDF (fn-agent-browser). Returns base64 when `encoding`
++   * is "base64" (also the default for remote callers) or the file path.
++   */
++  async pdf(options: PagePdfOptions = {}): Promise<string> {
++    validatePublicApiOptions("Page.pdf", options);
++    if (options.path !== undefined) {
++      assertAbsoluteFilePath(options.path, "page.pdf path");
++    }
++    const page = await this.#resolve();
++    return this.#withPage(page, async ({ sessionId }) => {
++      const params: Record<string, unknown> = {};
++      if (options.landscape !== undefined) params.landscape = options.landscape;
++      if (options.printBackground !== undefined) {
++        params.printBackground = options.printBackground;
++      }
++      if (options.paperWidth !== undefined) {
++        params.paperWidth = options.paperWidth;
++      }
++      if (options.paperHeight !== undefined) {
++        params.paperHeight = options.paperHeight;
++      }
++      if (options.scale !== undefined) params.scale = options.scale;
++      const result = await this.#services.cdp(
++        "Page.printToPDF",
++        params,
++        sessionId,
++      );
++      const data = result && typeof result.data === "string" ? result.data : "";
++      if (!data) {
++        throw new Error("page.pdf failed: Page.printToPDF returned no data");
++      }
++      if (
++        options.encoding === "base64" ||
++        (options.encoding === undefined &&
++          Boolean(
++            (globalThis as { FNAB_SCREENSHOT_BASE64_DEFAULT?: unknown })
++              .FNAB_SCREENSHOT_BASE64_DEFAULT,
++          ))
++      ) {
++        return data;
++      }
++      const outputPath = options.path ?? defaultPdfPath();
++      await mkdir(dirname(outputPath), { recursive: true });
++      await state.writeFile(outputPath, Buffer.from(data, "base64"));
++      return outputPath;
++    });
++  }
++
++  /**
++   * Page console messages captured so far (fn-agent-browser). Console events are
++   * hidden from automation by default; calling this turns capture on for this
++   * Page and returns `{ type, text, url?, lineNumber? }` entries.
++   */
++  async consoleLogs(
++    options: PageConsoleLogsOptions = {},
++  ): Promise<PageConsoleLog[]> {
++    validatePublicApiOptions("Page.consoleLogs", options);
++    const page = await this.#resolve();
++    const targetId = page.targetId;
++    return this.#withPage(page, async ({ sessionId }) => {
++      let capture = consoleCaptureState.get(targetId);
++      if (!capture) {
++        capture = { logs: [], subscribed: false };
++        consoleCaptureState.set(targetId, capture);
++      }
++      if (!capture.subscribed) {
++        capture.subscribed = true;
++        const stateRef = capture;
++        this.#services.subscribePageEvents(targetId, (event) => {
++          if (!event || event.method !== "Runtime.consoleAPICalled") return;
++          const params = event.params || {};
++          const args = Array.isArray(params.args) ? params.args : [];
++          const text = args
++            .map((arg: any) =>
++              arg && Object.hasOwn(arg, "value")
++                ? String(arg.value)
++                : (arg && (arg.description ?? arg.type)) ?? "",
++            )
++            .join(" ");
++          const frame =
++            params.stackTrace && Array.isArray(params.stackTrace.callFrames)
++              ? params.stackTrace.callFrames[0]
++              : undefined;
++          stateRef.logs.push({
++            type: String(params.type || "log"),
++            text,
++            ...(frame && frame.url ? { url: frame.url } : {}),
++            ...(frame && typeof frame.lineNumber === "number"
++              ? { lineNumber: frame.lineNumber }
++              : {}),
++          });
++          if (stateRef.logs.length > 500) {
++            stateRef.logs.splice(0, stateRef.logs.length - 500);
++          }
++        });
++      }
++      await this.#services
++        .cdp("egoAutomated.disable", {}, sessionId)
++        .catch(() => {});
++      await this.#services.cdp("Runtime.enable", {}, sessionId).catch(() => {});
++      if (typeof options.wait === "number" && options.wait > 0) {
++        await this.#services.sleep(options.wait);
++      }
++      const logs = capture.logs.slice();
++      if (options.clear !== false) capture.logs.length = 0;
++      return logs;
++    });
++  }
++
+   async click(
+     selector: string,
+     options: PageClickOptions = {},
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index 1c85d30..c6f8e6f 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -300,6 +300,48 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+       ),
+     },
+   },
++  {
++    name: "Page.pdf",
++    signature:
++      "await page.pdf({ path?, encoding?, landscape?, printBackground?, paperWidth?, paperHeight?, scale? })",
++    summary:
++      "Print this Page to PDF (fn-agent-browser). Returns a base64 string when encoding is \"base64\" (also the default for remote callers) or the file path.",
++    options: {
++      path: option(
++        "string",
++        "Absolute output path; missing parent directories are created.",
++      ),
++      encoding: option(
++        "string",
++        "Return the PDF as a base64 string instead of writing a file.",
++        ["base64"],
++      ),
++      landscape: option("boolean", "Landscape orientation."),
++      printBackground: option("boolean", "Print background graphics."),
++      paperWidth: option("nonNegativeNumber", "Paper width in inches."),
++      paperHeight: option("nonNegativeNumber", "Paper height in inches."),
++      scale: option(
++        "nonNegativeNumber",
++        "Scale of the webpage rendering (0.1 - 2).",
++      ),
++    },
++  },
++  {
++    name: "Page.consoleLogs",
++    signature: "await page.consoleLogs({ wait?, clear? })",
++    summary:
++      "Page console messages captured so far (fn-agent-browser). Turns console capture on for this Page and returns { type, text, url?, lineNumber? } entries.",
++    options: {
++      wait: option(
++        "nonNegativeNumber",
++        "Milliseconds to wait for pending console messages before returning.",
++      ),
++      clear: option(
++        "boolean",
++        "Clear the captured list after returning it; defaults to true.",
++      ),
++    },
++  },
+   {
+     name: "Page.url",
+     signature: "await page.url()",

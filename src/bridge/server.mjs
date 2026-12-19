@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, gatewayRequest = null }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -75,7 +75,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         if (msg.type === "done") {
-          if (entry.conn && !entry.conn.destroyed) writeJsonLine(entry.conn, { type: "done", code: msg.code });
+          if (entry.conn && !entry.conn.destroyed) {
+            writeJsonLine(entry.conn, { type: "done", code: msg.code, ...(msg.failure ? { failure: msg.failure } : {}) });
+          }
           const pending = entry.pendingRounds.get(msg.id);
           entry.pendingRounds.delete(msg.id);
           if (audit) audit.record({ event: "round.end", caller: entry.currentCaller, round: msg.id, code: msg.code });
@@ -139,6 +141,42 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         }
         if (msg.type === "ping") {
           writeJsonLine(socket, { type: "pong" });
+          return;
+        }
+        if (msg.type === "gateway") {
+          // Local CLI management calls (token list/create/revoke) are proxied to
+          // the gateway HTTP handler. Only local (kernel-authenticated) callers
+          // may use this path; the admin header is set here, never taken from
+          // the client, so a remote token cannot manage tokens.
+          if (caller.kind !== "local" || !gatewayRequest) {
+            writeJsonLine(socket, {
+              type: "gatewayResult",
+              id: msg.id,
+              status: 403,
+              body: { error: "gateway management is only available to local callers" },
+            });
+            return;
+          }
+          Promise.resolve()
+            .then(() =>
+              gatewayRequest({
+                method: msg.method,
+                path: msg.path,
+                body: msg.body,
+                headers: { "x-trim-isadmin": "1", "x-trim-userid": String(caller.uid ?? process.getuid?.() ?? 0) },
+              }),
+            )
+            .then((result) => {
+              writeJsonLine(socket, { type: "gatewayResult", id: msg.id, status: result.status, body: result.body });
+            })
+            .catch((error) => {
+              writeJsonLine(socket, {
+                type: "gatewayResult",
+                id: msg.id,
+                status: 500,
+                body: { error: String((error && error.message) || error) },
+              });
+            });
           return;
         }
         if (msg.type === "run") {

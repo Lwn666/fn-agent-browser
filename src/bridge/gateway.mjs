@@ -323,6 +323,44 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
   }
 
   return {
+    /**
+     * Call the gateway HTTP handler directly (in-process) for bridge-proxied
+     * management calls from the local CLI.
+     */
+    async request({ method = "GET", path: apiPath = "/", body = undefined, headers = {} } = {}) {
+      return await new Promise((resolve) => {
+        const payload = body === undefined ? "" : JSON.stringify(body);
+        const req = new http.IncomingMessage(null);
+        req.method = method;
+        req.url = apiPath;
+        req.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
+        req.push(payload);
+        req.push(null);
+        let status = 200;
+        const chunks = [];
+        const res = {
+          writeHead(code) {
+            status = code;
+          },
+          end(chunk) {
+            if (chunk !== undefined) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+            const text = Buffer.concat(chunks).toString("utf8");
+            let parsed = {};
+            try {
+              parsed = JSON.parse(text);
+            } catch {
+              parsed = { raw: text };
+            }
+            resolve({ status, body: parsed });
+          },
+          setHeader() {},
+          get headersSent() {
+            return false;
+          },
+        };
+        handle(req, res).catch((error) => resolve({ status: 500, body: { error: String((error && error.message) || error) } }));
+      });
+    },
     async listen({ socket, port, host = "127.0.0.1" }) {
       server = http.createServer((req, res) => {
         handle(req, res).catch((error) => {

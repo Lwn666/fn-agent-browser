@@ -93,12 +93,17 @@ async function runRound({ id, sdkPath, script, caller }) {
   const stdout = writer("stdout");
   const stderr = writer("stderr");
   let code = 0;
+  let failure = null;
   try {
     const mod = await loadSdk(sdkPath);
     const result = await mod.runMain({ argv: [], stdinText: script, stdout, stderr });
     if (typeof result === "number" && result !== 0) code = result;
   } catch (error) {
     code = 1;
+    failure = {
+      message: String((error && error.message) || error),
+      errorCode: (error && (error.error_code || error.code)) || null,
+    };
     sendFrame({
       type: "out",
       id,
@@ -109,7 +114,8 @@ async function runRound({ id, sdkPath, script, caller }) {
     setSpaceId(null);
     globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = false;
   }
-  sendFrame({ type: "done", id, code });
+  // `failure` lets --json callers branch on the error code without parsing stderr.
+  sendFrame({ type: "done", id, code, ...(failure ? { failure } : {}) });
   activeRoundId = null;
 }
 

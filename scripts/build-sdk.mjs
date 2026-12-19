@@ -39,15 +39,12 @@ async function main() {
   const patchFiles = existsSync(patchesDir)
     ? readdirSync(patchesDir).filter((f) => f.endsWith(".patch")).sort()
     : [];
+  // Always apply patches to a clean checkout of the pinned commit: later
+  // patches edit lines introduced by earlier ones, so a reverse-check cannot
+  // reliably tell whether a patch is already applied.
+  run(git, ["-C", cloneDir, "checkout", "--force", EGO_LITE_COMMIT]);
   for (const file of patchFiles) {
-    const patchPath = path.join(patchesDir, file);
-    try {
-      execFileSync(git, ["-C", cloneDir, "apply", "--reverse", "--check", patchPath], { stdio: "pipe" });
-      continue; // already applied
-    } catch {
-      // not applied yet
-    }
-    run(git, ["-C", cloneDir, "apply", patchPath]);
+    run(git, ["-C", cloneDir, "apply", path.join(patchesDir, file)]);
   }
 
   const nodeDir = path.dirname(process.execPath);

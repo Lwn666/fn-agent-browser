@@ -22,6 +22,7 @@ export class CdpConnection {
   #sdkListeners = [];
   #sdkSendErrorListeners = [];
   #sdkResponseListeners = [];
+  #closeListeners = [];
   // Resolves which caller (uid/token key) owns a CDP event, so responses and
   // events reach the host process that produced them instead of whichever
   // caller happened to speak last.
@@ -33,6 +34,13 @@ export class CdpConnection {
     ws.addEventListener("close", () => {
       for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
       this.#pending.clear();
+      for (const fn of this.#closeListeners) {
+        try {
+          fn();
+        } catch {
+          // a close listener must not break the others
+        }
+      }
     });
   }
 
@@ -110,6 +118,11 @@ export class CdpConnection {
 
   onSdkResponse(fn) {
     this.#sdkResponseListeners.push(fn);
+  }
+
+  /** Called once when the underlying WebSocket closes (Chrome exited). */
+  onClose(fn) {
+    this.#closeListeners.push(fn);
   }
 
   forwardSdkMessage(rawJson, context) {

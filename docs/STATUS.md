@@ -1,6 +1,6 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 08:35（+08:00）
+更新时间：2026-12-19 08:50（+08:00）
 
 ## 版本与交付判定
 
@@ -62,6 +62,15 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - K2 公共 socket：代理同样拒绝应用自身 uid，远程脚本不能冒充本机调用方；本机授权用户（984）正常
 - K3/S2/S3：远程调用方宿主在 Node 权限模型下运行（`--permission`，只读应用代码 + 自己的状态/输出目录，禁止子进程），实测读 state.json/audit.log/chrome-profile/`/etc/passwd`/execSync 均 ERR_ACCESS_DENIED；远程截图写入独立目录
 - 测试 89/89
+
+## 1.0.24 已完成开发（按 ROADMAP，尚未安装：测试对话正在测 1.0.23）
+
+- G6 `--json`：`nodejs --json` 输出单个 JSON（ok/code/durationMs/mode/stdout/stderr/error/errorCode），host 在 done 帧带 failure{message,errorCode}
+- G2 令牌自助：`fn-agent-browser token list|create <name>|revoke <id>`，经 bridge 的 `gateway` 消息代理到网关 HTTP（仅本地调用方，admin 头由 bridge 设置）
+- G17 Chrome 崩溃自动拉起：`src/bridge/cdp-hub.mjs`，CDP 断开后重启 Chrome、重挂监听、清空旧会话与空间标签、复位 viewer/bindings
+- G13/G15：SDK 补丁 010 —— `page.pdf({path?,encoding?,landscape?,printBackground?,paperWidth?,paperHeight?,scale?})`、`page.consoleLogs({wait?,clear?})`
+- `scripts/build-sdk.mjs` 改为在固定提交的干净检出上依次打补丁（不再依赖反向检查）
+- 测试 93/93；包 `dist/fn-agent-browser-1.0.24.fpk` 已构建；装包待 1.0.23 测试结束
 
 ## 已知未完成（按报告优先级）
 
