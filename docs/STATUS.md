@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 11:05（+08:00）
+更新时间：2026-12-19 11:40（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.28**，包 `dist/fn-agent-browser-1.0.28.fpk`（158MB），已安装运行于 NAS。
+- 当前版本 **1.0.28**（已安装；1.0.29 已构建推送，等 1.0.28 测试报告后安装），包 `dist/fn-agent-browser-1.0.29.fpk`。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.28.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.29.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -108,6 +108,15 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - G12 `page.networkLog({ wait?, clear?, filter? })`：SDK 补丁 015（`Page.networkLog` + `peekPageEvents` 播种页面缓冲事件），返回 `{ id, url, method, resourceType?, status?, statusText?, mimeType?, ok?, error?, bytes?, startedAt? }`，按页面会话隔离、调用后清空（`clear:false` 保留）
 - U2 补充：API 选项校验的 TypeError 统一带 `error_code: "EGO_INVALID_ARGUMENT"`（SDK 补丁 016）
 - 测试 104/104（新增 `test/observability-network.test.mjs` 2 项 + capabilities 的 EGO_INVALID_ARGUMENT 1 项）；安装版实测：bridgeInfo 返回 1.0.28/Chrome 159/uid 984/remote 0.0.0.0:18770，page.networkLog 抓到 example.com Document+Script 200，setViewport 非法参数 error_code=EGO_INVALID_ARGUMENT
+
+## 1.0.29 已完成开发（待安装）
+
+- V1 浅色/深色主题对比度：浅色 `--faint #4f5c68`、`--muted #52606d`、`--agent #7d4a05`、`--you #b8392a`、`--you-strong #a83225`；深色 `--faint #7e8d9c`、`--muted #9dacba`。预览下空状态/Agent 控制/用户接管 × 浅/深 四组 190 个可见文字元素全部 ≥4.5:1（大字 ≥3:1）
+- V2 横屏工具栏：只有 `#chromeToggleBtn`「工具栏」按钮切换上下栏（隐藏→显示，显示→隐藏）；点画面始终转发给页面；闲置 4.5 秒自动隐藏；按钮上的触摸事件不转发
+- V3 `--version --json` / `-v --json` / `help --json` / `--help --json` 与 `--json --version` 一致：CLI_USAGE JSON 提示（rc=2）
+- V4 SKILL.md：`remote-client.mjs` 支持 `--repl` 但不支持 `--json`（已注明）
+- R2 视口一致性：Chrome 启动参数加 `--ozone-override-screen-size=1280,800`，screen/avail 与窗口 1280×800 一致（`test/observability-network.test.mjs` 的 R2 测试）
+- 测试 106/106（新增 V3 测试、R2 测试）
 
 ## 已知未完成（按报告优先级）
 

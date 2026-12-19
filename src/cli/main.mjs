@@ -500,11 +500,16 @@ export async function main(argv) {
     return jsonCliError(argv[1] === undefined ? "Unknown command: --json" : `Unknown command: ${argv[1]}`, 2);
   }
   const [cmd, ...rest] = argv;
-  if (cmd === "--version" || cmd === "-v") {
-    process.stdout.write(`${await readVersion()}\n`);
-    return 0;
-  }
-  if (!cmd || cmd === "help" || cmd === "-h" || cmd === "--help") {
+  const wantsJson = rest.includes("--json");
+  if (cmd === "--version" || cmd === "-v" || cmd === "help" || cmd === "-h" || cmd === "--help" || !cmd) {
+    if (wantsJson) {
+      // Same rule as `--json --version`: --json belongs to the nodejs command.
+      return jsonCliError(`--json only applies to the nodejs command; run "fn-agent-browser ${cmd === "-v" ? "--version" : cmd || "help"}" without --json`, 2);
+    }
+    if (cmd === "--version" || cmd === "-v") {
+      process.stdout.write(`${await readVersion()}\n`);
+      return 0;
+    }
     process.stdout.write(USAGE);
     return 0;
   }

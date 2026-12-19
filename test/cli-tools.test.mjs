@@ -279,3 +279,14 @@ test("--json only applies to the nodejs command; other commands say so", async (
   assert.equal(doc.errorCode, "CLI_USAGE");
   assert.match(doc.error, /--json only applies to the nodejs command/);
 });
+
+test("V3: --version/--help with --json give the nodejs-only hint", async () => {
+  for (const args of [["--version", "--json"], ["-v", "--json"], ["help", "--json"], ["--help", "--json"]]) {
+    const r = await runCli(args, { env: { FNAB_HOME: "/nonexistent-v3" } });
+    assert.equal(r.status, 2, args.join(" ") + ": " + r.stdout + r.stderr);
+    assert.equal(r.stderr, "");
+    const doc = JSON.parse(r.stdout.trim());
+    assert.equal(doc.errorCode, "CLI_USAGE");
+    assert.match(doc.error, /--json only applies to the nodejs command/);
+  }
+});

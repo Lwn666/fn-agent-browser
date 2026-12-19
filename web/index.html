@@ -15,7 +15,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     --ink: #0b1015; --panel: #121920; --raise: #18222b; --line: #222e38; --line-2: #32414e;
-    --text: #e9eff5; --muted: #8c9cab; --faint: #5b6a78;
+    --text: #e9eff5; --muted: #9dacba; --faint: #7e8d9c;
     --agent: #f2b544; --you: #ef6350;
     --tally: #2c3945;
     --on-agent: #1b1406; --on-you: #1b0d0b;
@@ -35,17 +35,17 @@
   @media (prefers-color-scheme: light) {
     body {
       --ink: #eef1f4; --panel: #ffffff; --raise: #f2f5f8; --line: #e1e6ec; --line-2: #c8d1db;
-      --text: #18222c; --muted: #586878; --faint: #8b98a6;
-      --agent: #a8690c; --you: #c8402f;
+      --text: #18222c; --muted: #52606d; --faint: #4f5c68;
+      --agent: #7d4a05; --you: #b8392a;
       --tally: #cfd7df;
       --on-agent: #ffffff; --on-you: #ffffff;
       --stage: #e3e8ed; --frame-bg: #ffffff; --hint-bg: rgba(255, 255, 255, .88);
       --glass: rgba(255, 255, 255, .92); --glass-2: rgba(255, 255, 255, .94);
       --mask: rgba(20, 28, 36, .38); --pre-text: #33414f; --focus: #8a99a8;
-      --warn-text: #8a5a05; --you-strong: #b5382a; --you-text: #9e2d21;
-      --you-wash: rgba(200, 64, 47, .09); --you-wash-2: rgba(200, 64, 47, .12);
-      --you-wash-3: rgba(200, 64, 47, .16); --you-edge: rgba(200, 64, 47, .26);
-      --you-edge-2: rgba(200, 64, 47, .32);
+      --warn-text: #8a5a05; --you-strong: #a83225; --you-text: #9e2d21;
+      --you-wash: rgba(184, 57, 42, .09); --you-wash-2: rgba(184, 57, 42, .12);
+      --you-wash-3: rgba(184, 57, 42, .16); --you-edge: rgba(184, 57, 42, .26);
+      --you-edge-2: rgba(184, 57, 42, .32);
       --agent-wash: rgba(168, 105, 12, .08); --agent-edge: rgba(168, 105, 12, .45);
       --toast-bg: rgba(255, 255, 255, .98);
     }
@@ -363,7 +363,7 @@
     <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
   </footer>
 </div>
-<div id="chromeToggle"><button id="chromeToggleBtn" type="button" aria-label="显示工具栏"><svg class="ico"><use href="#i-eye"/></svg>工具栏</button></div>
+<div id="chromeToggle"><button id="chromeToggleBtn" type="button" aria-label="显示或隐藏工具栏"><svg class="ico"><use href="#i-eye"/></svg>工具栏</button></div>
 <button id="fsExit">退出全屏</button>
 <div id="copyPanel">
   <div id="copyText"></div>
@@ -440,6 +440,7 @@
   var chromeHidden = false;
   var chromePinned = false;
   var chromeIdleTimer = 0;
+  var chromeSuppressClickUntil = 0;
   var CHROME_IDLE_MS = 4500;
   function isLandscape() {
     return window.innerWidth > window.innerHeight;
@@ -495,8 +496,17 @@
   }
   $("chromeToggleBtn").addEventListener("click", function () {
     if (chromeHidden) setChromePinned(true);
-    else if (inFullscreenLike()) setChromePinned(false);
+    else setChromePinned(false);
+    chromeSuppressClickUntil = Date.now() + 400;
   });
+  // The button sits on top of the picture: the tap that presses it must not
+  // also reach the remote page as a click.
+  ["pointerdown", "pointerup", "touchstart", "touchend"].forEach(function (type) {
+    $("chromeToggle").addEventListener(type, function (ev) { ev.stopPropagation(); }, true);
+  });
+  function chromeToggleRecent() {
+    return Date.now() < chromeSuppressClickUntil;
+  }
   function noteChromeInteraction() {
     if (chromePinned && !chromeHidden) scheduleChromeIdleHide();
   }
@@ -987,6 +997,9 @@
       drag = null;
       if (d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
       if (!d.moved && Date.now() - d.at < 700) {
+        // Taps on the picture always belong to the remote page; only the
+        // #chromeToggle button shows or hides the bars (user requirement).
+        if (chromeToggleRecent()) return;
         if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
         else {
           var pt = remotePoint(d.startX, d.startY);
@@ -1223,7 +1236,7 @@
       document.body.classList.add("fs-pseudo");
       setChromePinned(false);
       updateViewportBox();
-      toast("已进入沉浸模式，轻点画面显示工具栏");
+      toast("已进入沉浸模式，点「工具栏」按钮显示上下栏");
     };
     if (!req) { enterPseudo(); return; }
     try {

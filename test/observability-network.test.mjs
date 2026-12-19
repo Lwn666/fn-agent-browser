@@ -132,3 +132,25 @@ test("G12: page.networkLog records requests for the caller's own page", async (t
   const after = JSON.parse((r.stdout.match(/AFTER=(.*)/) || [])[1]);
   assert.deepEqual(after, []);
 });
+
+test("R2: viewport, outer and screen sizes are consistent", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env: { FNAB_HOME: home },
+    input: `
+    const task = await createTaskSpace("r2-space");
+    const page = task.page("p1");
+    await page.goto("about:blank");
+    const d = await page.evaluate(() => ({ iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight, sw: screen.width, sh: screen.height, aw: screen.availWidth, ah: screen.availHeight }));
+    console.log("DIMS=" + JSON.stringify(d));
+    `,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const d = JSON.parse((r.stdout.match(/DIMS=(.*)/) || [])[1]);
+  assert.equal(d.iw, d.ow, "innerWidth should equal outerWidth");
+  assert.equal(d.sw, d.ow, "screen.width should equal outerWidth");
+  assert.equal(d.sh, d.oh, "screen.height should equal outerHeight");
+  assert.equal(d.aw, d.sw, "availWidth should equal screen.width");
+  assert.equal(d.ah, d.sh, "availHeight should equal screen.height");
+});

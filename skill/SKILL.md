@@ -81,11 +81,13 @@ JS
 - `await page.storage()` returns `{ localStorage, sessionStorage }`;
   `page.setStorage(key, value, { session? })` and `page.clearStorage({ session? })`
   edit them.
-- `fn-agent-browser nodejs --repl` (and `remote-client.mjs --repl`) runs one
-  script per input line on a single connection; `--repl --json` prints one JSON
-  document per line with the same fields as `nodejs --json` (`ok, code,
-  durationMs, mode, stdout, stderr, error?, errorCode?`; warn/error and error
-  stacks land in `stderr`). `.exit` or EOF ends the session.
+- `fn-agent-browser nodejs --repl` (and `remote-client.mjs --repl` for the
+  single-file client) runs one script per input line on a single connection;
+  `--repl --json` prints one JSON document per line with the same fields as
+  `nodejs --json` (`ok, code, durationMs, mode, stdout, stderr, error?,
+  errorCode?`; warn/error and error stacks land in `stderr`). `.exit` or EOF
+  ends the session. The single-file `remote-client.mjs` supports `--repl` but
+  not `--json` (it only streams text).
 - `-e` and a script-file argument are mutually exclusive (combining them is a
   `CLI_USAGE` error). `--json` applies to the `nodejs` command only
   (`fn-agent-browser --json nodejs …` works as a shorthand); `token` / `skill`

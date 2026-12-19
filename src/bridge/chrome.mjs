@@ -54,6 +54,10 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
   const args = [
     "--headless=new",
     "--window-size=1280,800",
+    // R2: keep screen/avail size in step with the window instead of Chrome's
+    // default 800x600, so screen.width/outerWidth and screen.height/outerHeight
+    // do not contradict each other.
+    "--ozone-override-screen-size=1280,800",
     // CDP over a pipe (fds 3/4) instead of a TCP port: there is no DevTools
     // port for another local process to find and drive directly.
     "--remote-debugging-pipe",
