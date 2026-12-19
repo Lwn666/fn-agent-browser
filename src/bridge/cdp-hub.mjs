@@ -49,7 +49,7 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
       for (let attempt = 0; attempt <= maxRetries && !closing; attempt++) {
         try {
           const chrome = await launch();
-          const next = await CdpConnection.connect(chrome.wsUrl);
+          const next = CdpConnection.fromPipe(chrome.readStream, chrome.writeStream);
           if (closing) {
             next.close();
             return;

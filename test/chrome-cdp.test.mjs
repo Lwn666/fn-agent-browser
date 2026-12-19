@@ -10,7 +10,7 @@ import { CdpConnection } from "../src/bridge/cdp.mjs";
 test("launches headless shell, speaks CDP, and restores SDK message ids", async (t) => {
   const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-chrome-"));
   const chrome = await launchChromium({ binaryPath: CHROMIUM_BIN, userDataDir });
-  const cdp = await CdpConnection.connect(chrome.wsUrl);
+  const cdp = CdpConnection.fromPipe(chrome.readStream, chrome.writeStream);
   t.after(async () => {
     try {
       cdp.close();
@@ -45,7 +45,7 @@ test("ignores a stale DevToolsActivePort left by a previous run", async (t) => {
   const { writeFile } = await import("node:fs/promises");
   await writeFile(path.join(userDataDir, "DevToolsActivePort"), "1\n/devtools/browser/stale\n");
   const chrome = await launchChromium({ binaryPath: CHROMIUM_BIN, userDataDir });
-  const cdp = await CdpConnection.connect(chrome.wsUrl);
+  const cdp = CdpConnection.fromPipe(chrome.readStream, chrome.writeStream);
   t.after(async () => {
     try { cdp.close(); } catch {}
     await chrome.close();

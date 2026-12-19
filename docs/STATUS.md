@@ -70,6 +70,7 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - G17 Chrome 崩溃自动拉起：`src/bridge/cdp-hub.mjs`，CDP 断开后重启 Chrome、重挂监听、清空旧会话与空间标签、复位 viewer/bindings
 - G13/G15：SDK 补丁 010 —— `page.pdf({path?,encoding?,landscape?,printBackground?,paperWidth?,paperHeight?,scale?})`、`page.consoleLogs({wait?,clear?})`
 - `scripts/build-sdk.mjs` 改为在固定提交的干净检出上依次打补丁（不再依赖反向检查）
+- 安全加固（针对测试对话在途反馈）：Chrome 改走 `--remote-debugging-pipe`（无 DevTools TCP 端口，远程脚本无法扫描端口直连）；网关内部 socket 要求经 SO_PEERCRED 代理注入随机密钥头（直连被拒）
 - 测试 93/93；包 `dist/fn-agent-browser-1.0.24.fpk` 已构建；装包待 1.0.23 测试结束
 
 ## 已知未完成（按报告优先级）

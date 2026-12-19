@@ -1,4 +1,5 @@
 import http from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { chmod, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 
@@ -103,9 +104,24 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null }) {
   let server = null;
   let socketPath = null;
+  const SECRET_HEADER = "x-fnab-gateway-secret";
+
+  // On the Unix socket the gateway is reached through a SO_PEERCRED proxy that
+  // injects a per-process secret header. A direct connection (e.g. a remote
+  // agent script running as the app user) cannot know it, so it is refused.
+  function connectionAuthorized(req) {
+    if (!secret) return true;
+    const sock = req.socket;
+    if (sock && sock.__fnabGatewayAuthed) return true;
+    const given = Buffer.from(String(req.headers[SECRET_HEADER] || ""), "utf8");
+    const expected = Buffer.from(secret, "utf8");
+    const ok = given.length === expected.length && timingSafeEqual(given, expected);
+    if (ok && sock) sock.__fnabGatewayAuthed = true;
+    return ok;
+  }
 
   function isAdmin(req) {
     if (!requireAdmin) return true;
@@ -121,6 +137,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 400, { error: "bad request url" });
     }
     pathname = stripPrefix(pathname);
+
+    if (!connectionAuthorized(req)) {
+      return sendJson(res, 403, { error: "forbidden" });
+    }
 
     if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
       try {

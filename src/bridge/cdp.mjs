@@ -1,10 +1,82 @@
 const SDK_ID_BASE = 10_000_000;
 
+class WebSocketTransport {
+  #ws;
+  #onMessage = () => {};
+  #onClose = () => {};
+  constructor(ws) {
+    this.#ws = ws;
+    ws.addEventListener("message", (event) => this.#onMessage(String(event.data)));
+    ws.addEventListener("close", () => this.#onClose());
+  }
+  setHandlers(onMessage, onClose) {
+    this.#onMessage = onMessage;
+    this.#onClose = onClose;
+  }
+  send(text) {
+    this.#ws.send(text);
+  }
+  close() {
+    try {
+      this.#ws.close();
+    } catch {
+      // already closed
+    }
+  }
+}
+
+/**
+ * CDP over Chrome's --remote-debugging-pipe: commands go to fd 3 and responses
+ * come from fd 4, NUL-delimited. There is no listening port at all, so a local
+ * process (a remote agent script running as the app user) cannot scan for the
+ * DevTools port and drive the browser directly, bypassing the bridge policy.
+ */
+class PipeTransport {
+  #write;
+  #read;
+  #onMessage = () => {};
+  #onClose = () => {};
+  #buffer = "";
+  constructor(readStream, writeStream) {
+    this.#write = writeStream;
+    this.#read = readStream;
+    readStream.setEncoding("utf8");
+    readStream.on("data", (chunk) => {
+      this.#buffer += chunk;
+      let index;
+      while ((index = this.#buffer.indexOf("\0")) >= 0) {
+        const text = this.#buffer.slice(0, index);
+        this.#buffer = this.#buffer.slice(index + 1);
+        if (text) this.#onMessage(text);
+      }
+    });
+    const closed = () => this.#onClose();
+    readStream.on("end", closed);
+    readStream.on("close", closed);
+    readStream.on("error", closed);
+    writeStream.on("error", () => {});
+  }
+  setHandlers(onMessage, onClose) {
+    this.#onMessage = onMessage;
+    this.#onClose = onClose;
+  }
+  send(text) {
+    this.#write.write(`${text}\0`);
+  }
+  close() {
+    try {
+      this.#write.end();
+    } catch {
+      // already closed
+    }
+  }
+}
+
 export class CdpConnection {
   static connect(wsUrl) {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
-      ws.addEventListener("open", () => resolve(new CdpConnection(ws)), { once: true });
+      ws.addEventListener("open", () => resolve(new CdpConnection(new WebSocketTransport(ws))), { once: true });
       ws.addEventListener(
         "error",
         () => reject(new Error(`CDP connection failed: ${wsUrl}`)),
@@ -13,7 +85,12 @@ export class CdpConnection {
     });
   }
 
-  #ws;
+  /** Connect over the remote-debugging pipe (Chrome's stdio fds 3 and 4). */
+  static fromPipe(readStream, writeStream) {
+    return new CdpConnection(new PipeTransport(readStream, writeStream));
+  }
+
+  #transport;
   #nextId = 1;
   #nextSdkId = SDK_ID_BASE;
   #pending = new Map();
@@ -27,21 +104,26 @@ export class CdpConnection {
   // events reach the host process that produced them instead of whichever
   // caller happened to speak last.
   #eventOwner = null;
+  #closed = false;
 
-  constructor(ws) {
-    this.#ws = ws;
-    ws.addEventListener("message", (event) => this.#onMessage(String(event.data)));
-    ws.addEventListener("close", () => {
-      for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
-      this.#pending.clear();
-      for (const fn of this.#closeListeners) {
-        try {
-          fn();
-        } catch {
-          // a close listener must not break the others
+  constructor(transport) {
+    this.#transport = transport;
+    transport.setHandlers(
+      (text) => this.#onMessage(text),
+      () => {
+        if (this.#closed) return;
+        this.#closed = true;
+        for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
+        this.#pending.clear();
+        for (const fn of this.#closeListeners) {
+          try {
+            fn();
+          } catch {
+            // a close listener must not break the others
+          }
         }
-      }
-    });
+      },
+    );
   }
 
   #onMessage(text) {
@@ -85,13 +167,13 @@ export class CdpConnection {
     for (const fn of this.#sdkListeners) fn(text, owner);
   }
 
+  #emitSdkSendError(message, code) {
+    for (const fn of this.#sdkSendErrorListeners) fn(message, code);
+  }
+
   /** Set the resolver that maps a CDP event to its owning caller key. */
   setEventOwnerResolver(fn) {
     this.#eventOwner = typeof fn === "function" ? fn : null;
-  }
-
-  #emitSdkSendError(message, code) {
-    for (const fn of this.#sdkSendErrorListeners) fn(message, code);
   }
 
   send(method, params = {}, sessionId = undefined) {
@@ -100,7 +182,7 @@ export class CdpConnection {
     if (sessionId) payload.sessionId = sessionId;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
-      this.#ws.send(JSON.stringify(payload));
+      this.#transport.send(JSON.stringify(payload));
     });
   }
 
@@ -120,7 +202,7 @@ export class CdpConnection {
     this.#sdkResponseListeners.push(fn);
   }
 
-  /** Called once when the underlying WebSocket closes (Chrome exited). */
+  /** Called once when the underlying transport closes (Chrome exited). */
   onClose(fn) {
     this.#closeListeners.push(fn);
   }
@@ -138,7 +220,7 @@ export class CdpConnection {
       return;
     }
     if (msg.id === undefined) {
-      this.#ws.send(rawJson);
+      this.#transport.send(rawJson);
       return;
     }
     const browserId = this.#nextSdkId++;
@@ -147,14 +229,11 @@ export class CdpConnection {
       callerKey: context && context.callerKey ? context.callerKey : null,
       meta: { method: msg.method, params: msg.params || {}, context },
     });
-    this.#ws.send(JSON.stringify({ ...msg, id: browserId }));
+    this.#transport.send(JSON.stringify({ ...msg, id: browserId }));
   }
 
   close() {
-    try {
-      this.#ws.close();
-    } catch {
-      // already closed
-    }
+    this.#closed = true;
+    this.#transport.close();
   }
 }

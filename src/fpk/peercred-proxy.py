@@ -48,6 +48,25 @@ def reject(conn, message):
         pass
 
 
+def inject_http_header(conn, upstream, name, value):
+    """Read the first HTTP request head and add one header line, then relay."""
+    buf = b""
+    while b"\r\n\r\n" not in buf and len(buf) < 65536:
+        try:
+            chunk = conn.recv(65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            break
+        buf += chunk
+    first = buf.find(b"\r\n")
+    if first >= 0 and b"\r\n\r\n" in buf:
+        head = buf[: first + 2] + ("%s: %s\r\n" % (name, value)).encode("utf-8") + buf[first + 2 :]
+    else:
+        head = buf
+    upstream.sendall(head)
+
+
 def handle(conn, internal_path, options):
     uid = -1
     try:
@@ -66,6 +85,8 @@ def handle(conn, internal_path, options):
             if options["secret"]:
                 peer["secret"] = options["secret"]
             upstream.sendall((json.dumps(peer) + "\n").encode("utf-8"))
+        elif options["http_header"] and options["secret"]:
+            inject_http_header(conn, upstream, options["http_header"], options["secret"])
     except OSError:
         reject(conn, "bridge unavailable")
         return
@@ -81,7 +102,7 @@ def handle(conn, internal_path, options):
 
 
 def parse_args(argv):
-    options = {"inject_peer": True, "secret": None, "reject_uid": None, "mode": 0o666}
+    options = {"inject_peer": True, "secret": None, "reject_uid": None, "mode": 0o666, "http_header": None}
     positional = []
     index = 0
     while index < len(argv):
@@ -100,6 +121,11 @@ def parse_args(argv):
             if index >= len(argv):
                 raise ValueError("--mode needs a value")
             options["mode"] = int(argv[index], 8)
+        elif arg == "--http-header":
+            index += 1
+            if index >= len(argv):
+                raise ValueError("--http-header needs a value")
+            options["http_header"] = argv[index]
         else:
             positional.append(arg)
         index += 1
@@ -113,7 +139,7 @@ def main():
         public_path, internal_path, options = parse_args(sys.argv[1:])
     except ValueError as error:
         sys.stderr.write("usage: peercred-proxy.py <public-socket> <internal-socket> "
-                         "[--no-inject-peer] [--reject-uid N] [--mode OCTAL]\n")
+                         "[--no-inject-peer] [--reject-uid N] [--mode OCTAL] [--http-header NAME]\n")
         sys.stderr.write("%s\n" % error)
         return 2
     # Optional handshake secret on the first stdin line (plain text or JSON).

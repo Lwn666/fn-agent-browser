@@ -54,7 +54,9 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
   const args = [
     "--headless=new",
     "--window-size=1280,800",
-    "--remote-debugging-port=0",
+    // CDP over a pipe (fds 3/4) instead of a TCP port: there is no DevTools
+    // port for another local process to find and drive directly.
+    "--remote-debugging-pipe",
     `--user-data-dir=${userDataDir}`,
     "--no-sandbox",
     "--disable-gpu",
@@ -69,33 +71,68 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     "--disable-blink-features=AutomationControlled",
     ...extraArgs,
   ];
-  const proc = spawn(binaryPath, args, { stdio: ["ignore", "ignore", "pipe"] });
+  const proc = spawn(binaryPath, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   let stderr = "";
   proc.stderr.on("data", (chunk) => {
     stderr = (stderr + chunk).slice(-4000);
   });
+  const writeStream = proc.stdio[3];
+  const readStream = proc.stdio[4];
+  writeStream.on("error", () => {});
+  readStream.on("error", () => {});
 
-  const portFile = path.join(userDataDir, "DevToolsActivePort");
-  let wsUrl = null;
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    if (proc.exitCode !== null) break;
-    try {
-      const text = await readFile(portFile, "utf8");
-      const lines = text
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-      if (lines.length >= 2) {
-        wsUrl = `ws://127.0.0.1:${lines[0]}${lines[1]}`;
-        break;
+  // Wait for Chrome to answer one CDP command over the pipe before returning.
+  const ready = await new Promise((resolve) => {
+    let buffer = "";
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      readStream.removeListener("data", onData);
+      resolve(ok);
+    };
+    const onData = (chunk) => {
+      buffer += chunk.toString("utf8");
+      const index = buffer.indexOf("\0");
+      if (index >= 0) {
+        const text = buffer.slice(0, index);
+        try {
+          const msg = JSON.parse(text);
+          if (msg.id === 0) finish(true);
+        } catch {
+          // ignore garbage
+        }
       }
-    } catch {
-      // not written yet
-    }
-    await sleep(50);
-  }
-  if (!wsUrl) {
+    };
+    readStream.on("data", onData);
+    const timer = setTimeout(() => finish(false), 10000);
+    const probe = () => {
+      if (done) return;
+      if (proc.exitCode !== null) return finish(false);
+      try {
+        writeStream.write(`${JSON.stringify({ id: 0, method: "Browser.getVersion" })}\0`);
+      } catch {
+        // retry on the next tick
+      }
+    };
+    probe();
+    const retry = setInterval(() => {
+      if (done) {
+        clearInterval(retry);
+        return;
+      }
+      if (proc.exitCode !== null) {
+        clearInterval(retry);
+        finish(false);
+        return;
+      }
+      if (buffer.length === 0) probe();
+    }, 200);
+    retry.unref?.();
+    readStream.once("close", () => finish(false));
+  });
+  if (!ready) {
     try {
       proc.kill("SIGKILL");
     } catch {
@@ -106,8 +143,9 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
 
   let closed = false;
   return {
-    wsUrl,
     proc,
+    readStream,
+    writeStream,
     async close() {
       if (closed) return;
       closed = true;

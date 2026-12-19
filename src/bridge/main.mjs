@@ -144,6 +144,7 @@ async function main() {
   let gateway = null;
   let proxy = null;
   let gatewayProxy = null;
+  let gatewaySecret = null;
   const publicSocket = process.env.FNAB_PUBLIC_SOCKET || "";
   let gatewaySocket = process.env.FNAB_GATEWAY_SOCKET || "";
   const gatewayPort = process.env.FNAB_GATEWAY_PORT ? Number(process.env.FNAB_GATEWAY_PORT) : 0;
@@ -151,7 +152,7 @@ async function main() {
   const remoteHost = process.env.FNAB_REMOTE_HOST || "0.0.0.0";
   const wwwDir = process.env.FNAB_WWW_DIR || path.join(root, "web");
   try {
-    await cdp.connect(await CdpConnection.connect(chrome.wsUrl));
+    await cdp.connect(CdpConnection.fromPipe(chrome.readStream, chrome.writeStream));
     state = createState({ stateFile: stateFile() });
     const loopbackAllowed = () =>
       process.env.FNAB_ALLOW_LOOPBACK === "1" || state.allowLoopback();
@@ -233,11 +234,25 @@ async function main() {
       const gatewayInternal = path.join(fnbHome(), "run/gateway-internal.sock");
       await mkdir(path.dirname(gatewayInternal), { recursive: true, mode: 0o700 }).catch(() => {});
       await rm(gatewayInternal, { force: true }).catch(() => {});
+      gatewaySecret = randomBytes(24).toString("hex");
       gatewayProxy = spawn(
         "/usr/bin/python3",
-        [gatewayProxyScript, gatewaySocket, gatewayInternal, "--no-inject-peer", "--reject-uid", String(selfUid), "--mode", "660"],
-        { stdio: ["ignore", "ignore", "pipe"] },
+        [
+          gatewayProxyScript,
+          gatewaySocket,
+          gatewayInternal,
+          "--no-inject-peer",
+          "--reject-uid",
+          String(selfUid),
+          "--mode",
+          "660",
+          "--http-header",
+          "X-Fnab-Gateway-Secret",
+        ],
+        { stdio: ["pipe", "ignore", "pipe"] },
       );
+      gatewayProxy.stdin.on("error", () => {});
+      gatewayProxy.stdin.end(`${JSON.stringify({ secret: gatewaySecret })}\n`);
       gatewayProxy.stderr.on("data", (chunk) => process.stderr.write(`[gateway-proxy] ${chunk}`));
       for (let i = 0; i < 50; i++) {
         const ok = await new Promise((resolve) => {
@@ -266,6 +281,7 @@ async function main() {
         remotePort,
         audit,
         version: appVersion,
+        secret: gatewaySocket ? gatewaySecret : null,
         onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
       });
       await gateway.listen(gatewaySocket ? { socket: gatewaySocket } : { port: gatewayPort });
