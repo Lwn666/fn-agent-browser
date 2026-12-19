@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 16:10（+08:00）
+更新时间：2026-12-19 16:45（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.0**，包 `dist/fn-agent-browser-1.2.0.fpk`，已安装运行于 NAS。
+- 当前版本 **1.2.1**，包 `dist/fn-agent-browser-1.2.1.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.0.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.1.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -195,6 +195,16 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - CLI 新增 `fn-agent-browser mcp --stdio ...`；HTTP 校验 Bearer 令牌（无效/吊销 401）与 Origin（不同源 403）；`GET /health` 探活
 - 文档：`docs/6-mcp.md`（工具表、客户端配置、安全边界、验收清单）；README / SKILL.md / BETA / RELEASE 更新
 - 测试 129/129（新增 `test/mcp.test.mjs` 6 项：脚本注入安全、信封解析、JSON-RPC 分发、stdio/HTTP mock、真 bridge 端到端）
+
+## 1.2.1 已完成并安装（帮助页 MCP 快速接入）
+
+- 帮助页新增「MCP 快速接入」段：显示 MCP 服务当前状态（未启用/已保存未运行/已启用 + 监听地址），未启用时提供「立即启用」一键开关
+- 方式一 Streamable HTTP：`claude mcp add --transport http ...` 命令 + JSON 配置，一键复制
+- 方式二 stdio：`node fnab-mcp.mjs --stdio ...` 命令 + Codex 配置，一键复制
+- 「MCP 设置」「去创建令牌」快捷入口
+- 创建远程令牌后的面板追加含令牌的 MCP 命令/配置（HTTP 命令、JSON 配置、stdio 命令、Codex 配置）四个一键复制按钮，与原有脚本接入命令并列
+- 实测：本地预览页帮助面板显示正确、点「立即启用」后 toast「MCP 服务已启用」且状态刷新为已启用；安装版 1.2.1 的 www/index.html 含新段
+- 测试 129/129
 
 ## 已知未完成（按报告优先级）
 

@@ -1539,6 +1539,55 @@
     $("sheet").classList.remove("open");
     if (!$("morePanel").classList.contains("open")) $("sheetMask").classList.remove("open");
   }
+  function mcpHostPort() {
+    var host = (location.host || "NAS").split(":")[0];
+    var port = (state.mcp && state.mcp.port) || 18771;
+    var rport = state.remotePort || 18770;
+    return { host: host, port: port, remotePort: rport };
+  }
+  function mcpQuickCommands() {
+    var hp = mcpHostPort();
+    return {
+      http: "claude mcp add --transport http fn-agent-browser http://" + hp.host + ":" + hp.port + "/mcp --header \"Authorization: Bearer <令牌>\"",
+      json: JSON.stringify({
+        mcpServers: {
+          "fn-agent-browser": {
+            type: "http",
+            url: "http://" + hp.host + ":" + hp.port + "/mcp",
+            headers: { Authorization: "Bearer <令牌>" },
+          },
+        },
+      }, null, 2),
+      stdio: "node fnab-mcp.mjs --stdio --remote " + hp.host + ":" + hp.remotePort + " --token <令牌>",
+      stdioJson: JSON.stringify({
+        mcpServers: {
+          "fn-agent-browser": {
+            command: "node",
+            args: ["/path/to/fnab-mcp.mjs", "--stdio"],
+            env: { FNAB_REMOTE: hp.host + ":" + hp.remotePort, FNAB_TOKEN: "<令牌>" },
+          },
+        },
+      }, null, 2),
+      codex: "[mcp_servers.fn-agent-browser]\ncommand = \"node\"\nargs = [\"/path/to/fnab-mcp.mjs\", \"--stdio\"]\nenv = { FNAB_REMOTE = \"" + hp.host + ":" + hp.remotePort + "\", FNAB_TOKEN = \"<令牌>\" }",
+    };
+  }
+  function mcpQuickHtml() {
+    var hp = mcpHostPort();
+    var q = mcpQuickCommands();
+    var enabled = !!(state.mcp && state.mcp.enabled);
+    var running = !!state.mcpRunning;
+    var status = enabled ? (running ? "已启用，监听 " + (state.mcp.lan ? "0.0.0.0" : "127.0.0.1") + ":" + hp.port : "已保存，未在运行") : "未启用（默认关闭）";
+    return '<h2>MCP 快速接入</h2>' +
+      '<p>MCP 让 Claude Code、Codex、Cursor 等客户端用类型化工具（snapshot / goto / click / fill / screenshot…）驱动浏览器，比脚本更小的暴露面。当前状态：<b>' + escHtml(status) + "</b>" + (enabled ? "" : ' — <a href="#" id="helpEnableMcp">立即启用</a>') + "。</p>" +
+      '<p class="field-label">方式一：Streamable HTTP（推荐，需先启用 MCP 服务）</p>' +
+      '<pre id="mcpHttpCmd">' + escHtml(q.http) + "</pre>" +
+      '<div class="btn-row"><button class="ghost sm" id="copyMcpHttp">复制命令</button><button class="ghost sm" id="copyMcpJson">复制 JSON 配置</button></div>' +
+      '<p class="field-label">方式二：stdio（本机或同网机器，无需开启 MCP 服务）</p>' +
+      '<pre id="mcpStdioCmd">' + escHtml(q.stdio) + "</pre>" +
+      '<div class="btn-row"><button class="ghost sm" id="copyMcpStdio">复制命令</button><button class="ghost sm" id="copyMcpCodex">复制 Codex 配置</button></div>' +
+      "<p>把 <code>&lt;令牌&gt;</code> 换成「远程令牌」里创建的一次性令牌。HTTP 方式默认只监听 NAS 本机；远程机器接入请在「设置 → 安全 → MCP 服务」打开局域网开关（或使用 Tailscale / SSH 隧道）。敏感工具（evaluate / cdp / Cookie / Storage / route / 视口 / PDF）默认关闭，需要时在设置里单独打开。</p>" +
+      '<div class="btn-row"><button class="ghost" id="helpToMcpSettings">MCP 设置</button><button class="ghost" id="helpToTokens2">去创建令牌</button></div>';
+  }
   function openHelp() {
     closeMore();
     $("helpSheet").classList.add("open");
@@ -1546,7 +1595,8 @@
     box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、打包、常见问题）见应用 README。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 远程令牌」创建后得到的令牌替换）。</p>" +
       '<pre id="helpCmd">加载中…</pre>' +
       '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
-      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：在「远程令牌」创建令牌，创建后点「复制接入命令（含令牌）」一次复制即可。</p>";
+      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：在「远程令牌」创建令牌，创建后点「复制接入命令（含令牌）」一次复制即可。</p>" +
+      mcpQuickHtml();
     loadHelp().then(function () {
       var el = $("helpCmd");
       if (el) el.textContent = $("guideCmd").textContent || "fn-agent-browser nodejs";
@@ -1558,6 +1608,20 @@
       if (helpInfo && helpInfo.skill) copyText(helpInfo.skill, "技能说明已复制", btn);
       else loadHelp().then(function (d) { if (d && d.skill) copyText(d.skill, "技能说明已复制", btn); else toast("技能说明读取失败"); });
     });
+    $("helpToTokens2").addEventListener("click", function () { closeHelp(); openSheet("tokens"); });
+    $("helpToMcpSettings").addEventListener("click", function () { closeHelp(); openSheet("security"); setTimeout(function () { var el = $("mcpEnabled"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" }); }, 60); });
+    var enable = $("helpEnableMcp");
+    if (enable) enable.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveMcp({ enabled: true }, null, function () {
+        if ($("helpSheet").classList.contains("open")) openHelp();
+      });
+    });
+    var q = mcpQuickCommands();
+    $("copyMcpHttp").addEventListener("click", function () { copyText(q.http, "MCP 命令已复制", this); });
+    $("copyMcpJson").addEventListener("click", function () { copyText(q.json, "JSON 配置已复制", this); });
+    $("copyMcpStdio").addEventListener("click", function () { copyText(q.stdio, "stdio 命令已复制", this); });
+    $("copyMcpCodex").addEventListener("click", function () { copyText(q.codex, "Codex 配置已复制", this); });
   }
   function closeHelp() { $("helpSheet").classList.remove("open"); }
   $("helpClose").addEventListener("click", closeHelp);
@@ -1704,12 +1768,24 @@
         if (box) {
           var port = state.remotePort || 18770;
           var host = (location.host || "NAS").split(":")[0];
+          var q = mcpQuickCommands();
+          var httpCmd = q.http.split("<令牌>").join(d.token);
+          var httpJson = q.json.split("<令牌>").join(d.token);
+          var stdioCmd = q.stdio.split("<令牌>").join(d.token);
+          var codexCfg = q.codex.split("<令牌>").join(d.token);
           box.innerHTML = '<pre>新令牌（只显示一次）：' + escHtml(d.token) + "\n\nfn-agent-browser nodejs --remote " + escHtml(host) + ":" + port + " --token " + escHtml(d.token) + " &lt;&lt;'JS'\nconsole.log(await listTaskSpaces());\nJS</pre>" +
-            '<div class="btn-row"><button class="primary" id="copyToken">复制接入命令（含令牌）</button><button class="ghost" id="copyTokenOnly">只复制令牌</button></div>';
+            '<div class="btn-row"><button class="primary" id="copyToken">复制脚本接入命令（含令牌）</button><button class="ghost" id="copyTokenOnly">只复制令牌</button></div>' +
+            '<p class="field-label">MCP 快速接入（含令牌）</p>' +
+            "<pre>" + escHtml(httpCmd) + "</pre>" +
+            '<div class="btn-row"><button class="ghost sm" id="copyMcpHttpTok">复制 HTTP MCP 命令</button><button class="ghost sm" id="copyMcpJsonTok">复制 JSON 配置</button><button class="ghost sm" id="copyMcpStdioTok">复制 stdio MCP 命令</button><button class="ghost sm" id="copyMcpCodexTok">复制 Codex 配置</button></div>';
           $("copyToken").addEventListener("click", function () {
             copyText("fn-agent-browser nodejs --remote " + host + ":" + port + " --token " + d.token + " <<'JS'\nconsole.log(await listTaskSpaces());\nJS", "接入命令已复制", this);
           });
           $("copyTokenOnly").addEventListener("click", function () { copyText(d.token, "令牌已复制", this); });
+          $("copyMcpHttpTok").addEventListener("click", function () { copyText(httpCmd, "MCP HTTP 命令已复制", this); });
+          $("copyMcpJsonTok").addEventListener("click", function () { copyText(httpJson, "JSON 配置已复制", this); });
+          $("copyMcpStdioTok").addEventListener("click", function () { copyText(stdioCmd, "stdio 命令已复制", this); });
+          $("copyMcpCodexTok").addEventListener("click", function () { copyText(codexCfg, "Codex 配置已复制", this); });
         }
       })
       .catch(function (e) { toast(e.message); });
@@ -1942,13 +2018,14 @@
       .then(function (d) { state.profiles = d.profiles || []; renderProfileList(); toast("已删除 Profile"); })
       .catch(function (e) { toast(e.message); });
   }
-  function saveMcp(patch, checkbox) {
+  function saveMcp(patch, checkbox, done) {
     api("mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
       .then(function (d) {
         state.mcp = d.mcp;
         state.mcpRunning = d.mcpRunning;
         toast(d.mcp && d.mcp.enabled ? (d.mcpRunning ? "MCP 服务已启用" : "MCP 设置已保存") : "MCP 服务已关闭");
         renderSheet();
+        if (typeof done === "function") done(d);
       })
       .catch(function (e) { toast(e.message); if (checkbox) checkbox.checked = !checkbox.checked; });
   }
