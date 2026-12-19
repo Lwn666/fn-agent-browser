@@ -1,0 +1,23 @@
+diff --git a/package/ego-browser/src/driver/downloads.ts b/package/ego-browser/src/driver/downloads.ts
+index ccd0760..0a0309b 100644
+--- a/package/ego-browser/src/driver/downloads.ts
++++ b/package/ego-browser/src/driver/downloads.ts
+@@ -69,8 +69,16 @@ const activeDownloadTargets = new Set<string>();
+  * Files are named after their Chromium download guid.
+  */
+ export function downloadDirectory(): string {
+-  if (sharedDirectory) return sharedDirectory;
+-  const directory = join(runtimeStateDir(), "downloads");
++  // fn-agent-browser: the app passes its whitelisted download directory
++  // (default: the fnOS app-files folder) for every round.
++  const override = (globalThis as { FNAB_DOWNLOAD_DIR?: unknown })
++    .FNAB_DOWNLOAD_DIR;
++  const target =
++    typeof override === "string" && override.length > 0
++      ? override
++      : join(runtimeStateDir(), "downloads");
++  if (sharedDirectory === target) return sharedDirectory;
++  const directory = target;
+   mkdirSync(join(directory, WAITERS_DIRECTORY), { recursive: true });
+   removeStaleFiles(directory);
+   sharedDirectory = directory;

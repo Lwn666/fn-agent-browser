@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -103,12 +103,19 @@ async function main() {
   const shotsDir = process.env.FNAB_SHOTS_DIR || path.join(fnbHome(), "shots");
   process.env.FNAB_SHOTS_DIR = shotsDir;
   let stateRef = null;
+  // fnOS 应用文件目录（data-share）: the app's own share folder is visible in
+  // 文件 → 应用文件 and is authorised to the app user automatically.
+  const appShareDir = (() => {
+    const home = path.resolve(fnbHome());
+    return path.join(path.dirname(path.dirname(home)), "@appshare", path.basename(home));
+  })();
+  const defaultDownloadDir = () => (existsSync(appShareDir) ? appShareDir : path.join(fnbHome(), "downloads"));
   const downloadDirPath = () => {
     try {
       const custom = stateRef && stateRef.downloadDir ? stateRef.downloadDir() : "";
-      return path.resolve(custom || path.join(fnbHome(), "downloads"));
+      return path.resolve(custom || defaultDownloadDir());
     } catch {
-      return path.join(fnbHome(), "downloads");
+      return defaultDownloadDir();
     }
   };
   const downloadRoots = () => [downloadDirPath(), egoStateBase];
@@ -194,10 +201,10 @@ async function main() {
       handleEgoCall: bindings.handleEgoCall,
       authorizePeer,
       peerSecret,
-      filePolicy: () => ({ allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads() }),
+      filePolicy: () => ({ allowUploads: state.allowUploads(), allowDownloads: state.allowDownloads(), downloadDir: downloadDirPath() }),
       gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
-      nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key) : []),
+      nodeArgsForCaller: (key) => (key.startsWith("token:") ? remoteSandboxArgs(egoStateBase, shotsDir, key, downloadDirPath()) : []),
       audit,
       stateDirForCaller: (key) => {
         const safeKey = key.replace(/[^a-zA-Z0-9._-]/g, "_");

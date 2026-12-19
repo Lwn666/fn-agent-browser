@@ -245,17 +245,22 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       } catch (error) {
         return sendJson(res, 400, { error: error.message });
       }
-      if (typeof body.downloadDir === "string" && body.downloadDir.trim()) {
+      if (typeof body.downloadDir === "string") {
         const dir = body.downloadDir.trim();
-        if (!path.isAbsolute(dir)) {
-          return sendJson(res, 400, { error: "downloadDir must be an absolute path" });
+        if (dir) {
+          if (!path.isAbsolute(dir)) {
+            return sendJson(res, 400, { error: "downloadDir must be an absolute path" });
+          }
+          try {
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
+          } catch (error) {
+            return sendJson(res, 400, { error: `cannot use downloadDir: ${error.message}` });
+          }
+          state.setDownloadDir(dir);
+        } else {
+          // Empty string resets to the default directory (应用文件/fn-agent-browser).
+          state.setDownloadDir("");
         }
-        try {
-          mkdirSync(dir, { recursive: true, mode: 0o700 });
-        } catch (error) {
-          return sendJson(res, 400, { error: `cannot use downloadDir: ${error.message}` });
-        }
-        state.setDownloadDir(dir);
       }
       if (body.allowUploads !== undefined) state.setAllowUploads(!!body.allowUploads);
       if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);

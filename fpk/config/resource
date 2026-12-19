@@ -1,5 +1,14 @@
 {
   "usr-local-linker": {
-    "bin": ["bin/fn-agent-browser"]
+    "bin": [
+      "bin/fn-agent-browser"
+    ]
+  },
+  "data-share": {
+    "shares": [
+      {
+        "name": "fn-agent-browser"
+      }
+    ]
   }
 }

@@ -84,6 +84,7 @@ async function runRound({ id, sdkPath, script, caller, files }) {
   // G8: admin-controlled upload/download switch, read fresh on every round.
   globalThis.FNAB_ALLOW_UPLOADS = !!(files && files.allowUploads);
   globalThis.FNAB_ALLOW_DOWNLOADS = !!(files && files.allowDownloads);
+  globalThis.FNAB_DOWNLOAD_DIR = files && typeof files.downloadDir === "string" ? files.downloadDir : null;
   activeRoundId = id;
   const writer = (stream) => ({
     write(chunk) {

@@ -17,11 +17,11 @@ const appRoot = path.resolve(here, "../..");
  * Local (uid-authorized) callers keep the full runtime: they are real NAS users
  * the administrator has explicitly trusted.
  */
-export function remoteSandboxArgs(stateBase, shotsDir, callerKey) {
+export function remoteSandboxArgs(stateBase, shotsDir, callerKey, downloadsDir = "") {
   const safeKey = String(callerKey || "remote").replace(/[^a-zA-Z0-9._-]/g, "_");
   const stateDir = path.join(stateBase, safeKey);
   const outputDir = path.join(shotsDir, safeKey);
-  return [
+  const args = [
     "--permission",
     `--allow-fs-read=${appRoot}`,
     `--allow-fs-read=${stateDir}`,
@@ -29,4 +29,8 @@ export function remoteSandboxArgs(stateBase, shotsDir, callerKey) {
     `--allow-fs-write=${stateDir}`,
     `--allow-fs-write=${outputDir}`,
   ];
+  // The whitelisted download directory is readable so a remote caller can
+  // wait for its download and saveAs it into its own output directory.
+  if (downloadsDir) args.push(`--allow-fs-read=${path.resolve(downloadsDir)}`);
+  return args;
 }

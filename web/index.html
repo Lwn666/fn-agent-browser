@@ -1608,7 +1608,7 @@
         '<label class="user-row"><input type="checkbox" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
         '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="下载目录（绝对路径）"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
         '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
-        "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单；开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
+        "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单（默认是应用文件目录「应用文件/fn-agent-browser」，在飞牛「文件」里可见）。要使用其他文件夹：在飞牛主界面的「应用设置 → 可访问文件」用官方目录选择器添加并授权，再把路径填到上面。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
         '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div>';
       $("allowLoopback").addEventListener("change", toggleLoopback);
