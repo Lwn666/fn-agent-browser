@@ -50,6 +50,8 @@ JS
 - 安全提示：持有令牌的远程 Agent 可以在 NAS 上以 `fn-agent-browser` 用户身份运行任意 Node 脚本（受该用户文件权限限制），请只发给可信的 Agent，用完及时吊销。
 - 每个令牌/系统用户只能看到自己的任务空间。
 
+- MCP 接入：当前版本不提供 MCP 服务器；Agent 直接用 CLI / JS 脚本（或 `--json` 结构化输出），MCP 客户端可按需包装成工具。
+
 ### 让 Agent 自己知道怎么用
 
 把 `fn-agent-browser skill` 的输出（或 `skill/SKILL.md`）放进 Agent 的系统提示/技能目录即可。

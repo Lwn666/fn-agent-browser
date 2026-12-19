@@ -27,6 +27,12 @@ JS
 - One script per call: state that must survive between calls is the TaskSpace (name), its
   Pages (labels like `p1`), and snapshot refs — keep using the same space name.
 
+### MCP
+
+No MCP server is provided in this build. Drive the browser with the CLI
+commands in this guide (or `fn-agent-browser nodejs --json` for machine-readable
+results); any MCP client can wrap them as tools.
+
 ### From a remote machine (token)
 
 ```bash
