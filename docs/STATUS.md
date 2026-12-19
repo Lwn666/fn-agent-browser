@@ -6,8 +6,8 @@
 
 - 当前版本 **1.2.4**，包 `dist/fn-agent-browser-1.2.4.fpk`，已安装运行于 NAS。
 - 内测文档：`docs/BETA.md`（内测说明 1.2.4，含 QA 清单第 6 节）、`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
-- 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
-- 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
+- 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
+- 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
 
 ## 怎么装/重启（开发侧）
 
@@ -108,7 +108,7 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - G5 `bridgeInfo()`：返回 `{ app, version, uptimeSec, chromeVersion, caller: { kind, name }, spaces: { total, mine }, remote: { host, port } }`（`src/host/ego.mjs` + `src/bridge/bindings.mjs` + `main.mjs`）
 - G12 `page.networkLog({ wait?, clear?, filter? })`：SDK 补丁 015（`Page.networkLog` + `peekPageEvents` 播种页面缓冲事件），返回 `{ id, url, method, resourceType?, status?, statusText?, mimeType?, ok?, error?, bytes?, startedAt? }`，按页面会话隔离、调用后清空（`clear:false` 保留）
 - U2 补充：API 选项校验的 TypeError 统一带 `error_code: "EGO_INVALID_ARGUMENT"`（SDK 补丁 016）
-- 测试 104/104（新增 `test/observability-network.test.mjs` 2 项 + capabilities 的 EGO_INVALID_ARGUMENT 1 项）；安装版实测：bridgeInfo 返回 1.0.28/Chrome 159/uid 984/remote 0.0.0.0:18770，page.networkLog 抓到 example.com Document+Script 200，setViewport 非法参数 error_code=EGO_INVALID_ARGUMENT
+- 测试 104/104（新增 `test/observability-network.test.mjs` 2 项 + capabilities 的 EGO_INVALID_ARGUMENT 1 项）；安装版实测：bridgeInfo 返回 1.0.28/Chrome 159/调用方 uid/remote 0.0.0.0:18770，page.networkLog 抓到 example.com Document+Script 200，setViewport 非法参数 error_code=EGO_INVALID_ARGUMENT
 
 ## 1.0.29 已完成开发（待安装）
 

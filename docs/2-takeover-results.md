@@ -16,7 +16,7 @@
   - `POST /api/space/:id/hand-off` / `hand-back` 交接控制权；`activate-tab` 切标签；
   - `POST /api/authorized` 保存授权调用方 uid。
   - 所有 `/api/*` 要求网关注入的 `X-Trim-Isadmin` 为 true/1/yes，否则 403。
-- **CLI 鉴权（SO_PEERCRED）**：对外 socket 由 `src/fpk/peercred-proxy.py` 监听，读取连接进程 uid 后带 `{"type":"peer","uid":N}` 转发到内部 socket；桥接服务按「包用户 / root / 已授权 uid」表决定是否接受，未授权直接回 `fatal` 并断开。授权表持久化在 `$TRIM_PKGVAR/state.json`，管理员可在页面「授权」面板勾选或填写 uid。当前已授权 ClaudeCode（uid 984）。
+- **CLI 鉴权（SO_PEERCRED）**：对外 socket 由 `src/fpk/peercred-proxy.py` 监听，读取连接进程 uid 后带 `{"type":"peer","uid":N}` 转发到内部 socket；桥接服务按「包用户 / root / 已授权 uid」表决定是否接受，未授权直接回 `fatal` 并断开。授权表持久化在 `$TRIM_PKGVAR/state.json`，管理员可在页面「授权」面板勾选或填写 uid。当前已授权运行测试的系统用户。
 - **手机页面（`web/index.html`）**：观察/接管分离（Agent 控制时只读，点「接管」后才能操作）；页面按 `visualViewport` 适配 iOS 键盘弹起（来自 0b 结论）；单指拖动＝滚轮滚动、点按＝点击、双指捏合＝1×–4× 本地缩放并在放大后单指拖动画面；隐藏输入框承接手机键盘和中文输入法（组合中显示预览，上屏后 `insertText`）；底部有回车、退格、Tab、Esc、方向键按钮；右上「授权」面板管理可调用 uid。
 
 ## 验证
@@ -25,7 +25,7 @@
   - `test/gateway.test.mjs`：真实桥接 + 临时网关端口，验证状态/画面拉取、未接管时输入被 409 拒绝、接管后点击+中文文字写入远端页面、交还后 Agent 读到值；验证无 `X-Trim-Isadmin` 时 API 403。
   - `test/bridge-peer-auth.test.mjs`：验证未授权 uid 被拒、授权 uid 可 ping、无身份声明的连接被拒；验证 peercred 代理注入真实 uid 并正确中继（修复了中继 `SHUT_RDWR` 导致数据丢失的问题）。
 - 安装实测（以 `appcenter-cli` 远程安装并启动）：
-  - 未授权时 `/usr/local/bin/fn-agent-browser nodejs` 返回 `caller uid 984 is not authorized to drive the browser`，退出码 1；
+  - 未授权时 `/usr/local/bin/fn-agent-browser nodejs` 返回 `caller uid <uid> is not authorized to drive the browser`，退出码 1；
   - 页面授权 984 后，安装版 CLI 正常创建空间、访问 Bing 并返回结果；
   - 网关 socket `app.sock` 返回页面 200、`api/state` 与 `frame` 正常；无管理员头时 API 403（网关 socket 本身 0660 仅包用户可连）。
 - 本地（开发 TCP 网关 + 真实 Chrome）用浏览器自动化跑通完整页面流程：点「接管」→ 点页面输入框 → 点「键盘」→ 输入「你好UI」→ 交还；随后用 Agent CLI 读到远端输入框值为 `测试abZ测试你好UI`，滚轮事件使页面滚动 111px。

@@ -6,7 +6,7 @@
 
 1. **本机 Agent（NAS 上的系统用户）**：`/usr/local/bin/fn-agent-browser nodejs <<'JS' … JS`
    - 走 Unix socket `/vol1/@appcenter/fn-agent-browser/run/bridge.sock` → Python SO_PEERCRED 代理读取真实 uid → 桥接层按 `authorizedUids` 表放行（包用户、root 始终允许）。
-   - 管理员在页面「授权」面板勾选 uid 或填写额外 uid；当前已授权 ClaudeCode（984）。
+   - 管理员在页面「授权」面板勾选 uid 或填写额外 uid；当前已授权运行测试的系统用户。
 2. **远程 Agent（另一台机器）**：`fn-agent-browser nodejs --remote <NAS地址>:18770 --token fnab_…`
    - 应用在 `0.0.0.0:18770`（`FNAB_REMOTE_PORT` 可改）监听 NDJSON 协议；首帧必须发送 `{type:"auth", token}`，令牌校验失败或吊销后立即 `fatal` 断开。
    - 令牌由管理员在页面「授权 → 远程 Agent 令牌」创建，明文只显示一次，服务端只存 SHA-256 哈希，可随时吊销；记录创建时间与最近使用时间。

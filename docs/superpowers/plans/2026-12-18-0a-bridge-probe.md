@@ -4,23 +4,23 @@
 
 **Goal:** 让 ego-lite 的开源驱动（`ego-browser`）跑在飞牛 NAS 上：自写 `globalThis.ego` 绑定层接到无头 Chromium 159，并用它自带的 92 个端到端用例逐条记录通过/失败，据此判定设计文档方案 A 是否成立。
 
-**Architecture:** 三个进程。薄客户端 `bin/fn-agent-browser` 把标准输入里的脚本经 Unix Socket 送给桥接服务；桥接服务（常驻、Node 22+、开发期以 `ClaudeCode` 用户运行）拥有 Chromium 与 CDP 连接、Space/Profile 状态，并启动一个宿主子进程；宿主进程常驻、加载锁定的 ego-lite 驱动包、把 `globalThis.ego` 的调用经标准输入输出转发回桥接服务后调用 `runMain()` 执行脚本。宿主的父进程号由此稳定（驱动按父进程号索引跨轮状态）。
+**Architecture:** 三个进程。薄客户端 `bin/fn-agent-browser` 把标准输入里的脚本经 Unix Socket 送给桥接服务；桥接服务（常驻、Node 22+、开发期以普通系统用户运行）拥有 Chromium 与 CDP 连接、Space/Profile 状态，并启动一个宿主子进程；宿主进程常驻、加载锁定的 ego-lite 驱动包、把 `globalThis.ego` 的调用经标准输入输出转发回桥接服务后调用 `runMain()` 执行脚本。宿主的父进程号由此稳定（驱动按父进程号索引跨轮状态）。
 
 **Tech Stack:** Node.js ≥ 22（ESM，无第三方依赖；Node 内置 `WebSocket` 与 `node:test`）；Chromium headless shell 159.0.8154.112（Chrome for Testing）；ego-lite 提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5` 的 `dist/out`（MIT）。
 
-**Spec:** `/vol1/1000/Claude/fn-agent-browser/docs/superpowers/specs/2026-12-18-agent-browser-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-18-agent-browser-design.md`
 
 **驱动契约参考（实现时以这些文件为准）：**
-- `/vol1/1000/Claude/fn-agent-browser/vendor/ego-lite/package/ego-browser/scripts/real-browser-e2e/`（端到端用例与运行器）
-- `/vol1/1000/Claude/_thirdparty/ego-lite/repo/docs/native-bindings-api.md`（`globalThis.ego` 各方法与错误码）
-- `/vol1/1000/Claude/_thirdparty/ego-lite/repo/docs/native-snapshot-ref-requirement.md`（快照要求）
-- `/vol1/1000/Claude/_thirdparty/ego-lite/repo/docs/ego-browser-skill-command.md`（`skill` 子命令契约）
+- `vendor/ego-lite/package/ego-browser/scripts/real-browser-e2e/`（端到端用例与运行器）
+- ego-lite 源码 `docs/native-bindings-api.md`（`globalThis.ego` 各方法与错误码）
+- ego-lite 源码 `docs/native-snapshot-ref-requirement.md`（快照要求）
+- ego-lite 源码 `docs/ego-browser-skill-command.md`（`skill` 子命令契约）
 
 ## Global Constraints
 
 - Node ≥ 22。本机 PATH 上的 node 是 v26.15.0；飞牛 `nodejs_v22` 应用是 v22.24.0（`/var/apps/nodejs_v22/target/bin/node`）。两者都要能跑。
 - 只用 Node 标准库，不引入任何 npm 运行时依赖（驱动包的构建依赖装在 `vendor/ego-lite` 内，不进本项目）。
-- 目标机器 x86_64。开发期以 `ClaudeCode` 用户运行，不用 root，不用 sudo。
+- 目标机器 x86_64。开发期以普通系统用户运行，不用 root，不用 sudo。
 - 驱动包锁定提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`；保留 MIT 许可声明。
 - Chromium 固定 `159.0.8154.112`，下载地址 `https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip`（131,970,436 字节；官方未提供校验文件，以 `--version` 输出核对版本）。
 - `vendor/`、`node_modules/`、`dist/` 已在 `.gitignore` 中，不提交。

@@ -32,7 +32,7 @@ DEST_HAVE_FNOS=true
 
 ## 说明与决定
 
-- 阶段 1 仍是开发进程（`ClaudeCode` 用户、Unix Socket、无安装、无对外入口），符合设计 5.5 的鉴权约定。
+- 阶段 1 仍是开发进程（普通系统用户、Unix Socket、无安装、无对外入口），符合设计 5.5 的鉴权约定。
 - 本期只有默认 Profile；多 Profile 的选择与授权在阶段 2/3 接入鉴权表时一起做。
 - 快照等待：页面跳转/搜索结果是异步渲染的，脚本用 `page.waitForFunction` 等结果内容出现后再快照；`page.snapshot()` 返回带 ref 的文本，解析出的 `[ref=N]` 可直接用 `@N` 点击。
 - 点击搜索结果会打开新标签（弹窗），SDK 的 `page.waitForEvent("popup")` 能正确拿到新 Page，空间标签列表同步显示 `p2`。

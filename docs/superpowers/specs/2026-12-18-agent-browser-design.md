@@ -2,7 +2,7 @@
 
 日期：2026-12-18
 状态：待用户确认
-位置：`/vol1/1000/Claude/fn-agent-browser/docs/superpowers/specs/`，仓库 `github.com/Lwn666/fn-agent-browser`（私有）
+位置：本仓库 `docs/superpowers/specs/`（私有）
 
 ## 1. 意图
 
@@ -57,7 +57,7 @@ Agent 做网页任务时，缺的不是「能打开网页」，而是三样东�
 | 项 | 事实 |
 |---|---|
 | 本机 | fnOS v1.2.1202，x86_64，4 核 15G，137G 可用 |
-| 权限 | 以 `ClaudeCode` 用户（uid 984）登录，无 sudo；`appcenter-cli` 不可用 |
+| 权限 | 以普通系统用户（非 root）登录，无 sudo；`appcenter-cli` 不可用 |
 | 打包 | `fnpack` 1.3.3，支持 `fnpack build --nosign`（仅本地调试） |
 | 安装 | 每一版都要用户在「应用中心 → 手动安装」上传 |
 | 上架 | 需要开发者中心账号和证书签名；第一版不上架 |
@@ -206,7 +206,7 @@ NAS 宿主机上的 Agent                       远程 Agent
 | 默认屏蔽本机回环地址（127.0.0.0/8、::1）和链路本地元数据地址（169.254.169.254）；管理员可按 Profile 打开 | 本机回环上有数据库、缓存等非 HTTP 服务 |
 | 子树快照在桥接层实现 | 驱动在调用前已把根节点解析成节点编号加框架编号，桥接层过滤即可；使用指南让 Agent 靠它在 iframe 里操作 |
 | 使用指南发修正版：去掉下载和上传，改正安装说明为飞牛环境 | 原版指南假设 macOS / Windows，且介绍了非目标功能 |
-| 鉴权从第一个可安装的 fpk 起就做；0a 和阶段 1 以开发进程方式跑在 `ClaudeCode` 用户下，不需要安装 | 不让 NAS 上出现任何无鉴权的入口 |
+| 鉴权从第一个可安装的 fpk 起就做；0a 和阶段 1 以开发进程方式跑在普通系统用户下，不需要安装 | 不让 NAS 上出现任何无鉴权的入口 |
 | 远程 Agent：先做应用自己的令牌 + 独立端口（局域网或 Tailscale 可达），统一网关上的免登录路径留作待核实项 | 网关默认校验登录，文档没写怎么声明免登录路径 |
 | 输入法：本地隐藏输入框接管手机键盘，把文字和组合状态转发到远程页面 | 远程页面的输入框不在手机上，只能转发；`fn-browser` 现有实现只转发最终文字，中文组合要重做 |
 
@@ -260,6 +260,6 @@ NAS 宿主机上的 Agent                       远程 Agent
 ## 8. 参考
 
 - 飞牛开发文档：https://developer.fnnas.com/docs/guide
-- ego-lite：https://github.com/citrolabs/ego-lite （本地克隆：`/vol1/1000/Claude/_thirdparty/ego-lite/repo`）
+- ego-lite：https://github.com/citrolabs/ego-lite 
 - fn-browser：https://github.com/zyx2402/my-nas-tool
 - Chrome for Testing：https://googlechromelabs.github.io/chrome-for-testing/
