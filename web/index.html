@@ -183,9 +183,10 @@
   /* Immersive viewing: while the bars are hidden a small translucent button is
      the only chrome left; tapping it (and only it) brings the bars back. Taps on
      the picture always go to the remote page, never to the toolbar. */
-  #chromeToggle { position: fixed; z-index: 16; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); display: none; }
+  /* Top-left corner: the centre of the picture stays free for page taps. */
+  #chromeToggle { position: fixed; z-index: 16; top: calc(6px + env(safe-area-inset-top, 0px)); left: calc(6px + env(safe-area-inset-left, 0px)); display: none; }
   body.chrome-hidden #chromeToggle, body.fs-pseudo #chromeToggle { display: flex; }
-  #chromeToggle button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: rgba(10, 14, 18, .38); border: 1px solid rgba(255, 255, 255, .18); color: rgba(255, 255, 255, .9); font: inherit; font-size: 12px; opacity: .55; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: opacity .12s, transform .08s; }
+  #chromeToggle button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px; background: rgba(10, 14, 18, .38); border: 1px solid rgba(255, 255, 255, .18); color: rgba(255, 255, 255, .9); font: inherit; font-size: 11.5px; opacity: .5; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: opacity .12s, transform .08s; }
   #chromeToggle button:active { opacity: .95; transform: scale(.95); }
   #chromeToggle svg { width: 15px; height: 15px; }
   body.chrome-hidden #hint { display: none; }
@@ -440,7 +441,6 @@
   var chromeHidden = false;
   var chromePinned = false;
   var chromeIdleTimer = 0;
-  var chromeSuppressClickUntil = 0;
   var CHROME_IDLE_MS = 4500;
   function isLandscape() {
     return window.innerWidth > window.innerHeight;
@@ -452,8 +452,10 @@
     return !document.body.classList.contains("chrome-hidden");
   }
   function chromeBlocked() {
-    // Never yank the bars away while the user is typing or has a panel open.
-    return $("morePanel").classList.contains("open") || $("sheet").classList.contains("open") ||
+    // Never yank the bars away while the user is typing, touching the picture,
+    // or has a panel open.
+    return pointers.size > 0 || drag !== null ||
+      $("morePanel").classList.contains("open") || $("sheet").classList.contains("open") ||
       $("helpSheet").classList.contains("open") || $("copyPanel").classList.contains("open") ||
       document.activeElement === ime;
   }
@@ -497,16 +499,13 @@
   $("chromeToggleBtn").addEventListener("click", function () {
     if (chromeHidden) setChromePinned(true);
     else setChromePinned(false);
-    chromeSuppressClickUntil = Date.now() + 400;
   });
   // The button sits on top of the picture: the tap that presses it must not
   // also reach the remote page as a click.
   ["pointerdown", "pointerup", "touchstart", "touchend"].forEach(function (type) {
     $("chromeToggle").addEventListener(type, function (ev) { ev.stopPropagation(); }, true);
   });
-  function chromeToggleRecent() {
-    return Date.now() < chromeSuppressClickUntil;
-  }
+
   function noteChromeInteraction() {
     if (chromePinned && !chromeHidden) scheduleChromeIdleHide();
   }
@@ -583,6 +582,9 @@
     view.fitH = Math.max(1, ih * fit);
     view.baseX = (r.width - view.fitW) / 2;
     view.baseY = (r.height - view.fitH) / 2;
+    // The stage resizes when the bars appear or the phone rotates; an old pan
+    // offset can point the picture off-screen, so re-clamp it here.
+    if (typeof clampView === "function") clampView();
     applyTransform();
   }
   function applyTransform() {
@@ -596,8 +598,14 @@
     applyTransform();
   }
   function clampView() {
-    var maxX = view.fitW * view.zoom - view.fitW * 0.2;
-    var maxY = view.fitH * view.zoom - view.fitH * 0.2;
+    var r = stage.getBoundingClientRect();
+    var sw = view.fitW * view.zoom;
+    var sh = view.fitH * view.zoom;
+    // Pan is relative to the centred base position: when the zoomed picture is
+    // larger than the stage its edges may not come inside; when it is smaller
+    // it stays centred.
+    var maxX = Math.max(0, (sw - r.width) / 2);
+    var maxY = Math.max(0, (sh - r.height) / 2);
     view.panX = Math.max(-maxX, Math.min(maxX, view.panX));
     view.panY = Math.max(-maxY, Math.min(maxY, view.panY));
   }
@@ -803,17 +811,27 @@
     return { x: (clientX - r.left) / r.width, y: (clientY - r.top) / r.height, inside: clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom };
   }
   var inputChain = Promise.resolve();
+  var inputFailures = 0;
   function sendInput(event) {
     var space = selectedSpace();
     if (!space || space.control !== "user") { toast("先点「接管」才能操作"); return Promise.resolve(); }
     // Serialize: the remote page must see text before the Enter that submits it.
-    inputChain = inputChain.then(function () {
-      return api("space/" + space.id + "/input", {
+    // A failed request is retried once (a transient 502 while the screencast
+    // re-attaches used to swallow taps), then reported.
+    var body = JSON.stringify(event);
+    var spaceId = space.id;
+    function attempt(n) {
+      return api("space/" + spaceId + "/input", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(event)
-      }).catch(function (e) { toast(e.message); });
-    });
+        body: body
+      }).catch(function (e) {
+        if (n > 0) return new Promise(function (r) { setTimeout(r, 120); }).then(function () { return attempt(n - 1); });
+        inputFailures += 1;
+        toast(e.message);
+      });
+    }
+    inputChain = inputChain.then(function () { return attempt(1); });
     return inputChain;
   }
   function stagePoint(ev) {
@@ -892,45 +910,64 @@
     }
   });
 
-  stage.addEventListener("pointerdown", function (ev) {
+  // ---- touch / pointer gesture state machine ----
+  // Events are handled through Pointer Events when the WebView delivers them,
+  // and through Touch Events as a fallback (some Android WebViews drop
+  // pointercancel / a second pointer, which made mouse-mode taps and pinch
+  // flaky). A single gesture table keeps both paths consistent.
+  var TOUCH_SLOP = 8;
+  var MOUSE_SLOP = 14;
+  var TAP_MAX_MS = 1200;
+
+  function gestureStart(id, clientX, clientY, fromTouch) {
     if (selectMode) return;
-    if (ev.target === frame || ev.target === stage) {
-      try { stage.setPointerCapture(ev.pointerId); } catch (err) {}
-      var pt = stagePoint(ev);
-      pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
-      if (pointers.size === 1) {
-        drag = { startX: ev.clientX, startY: ev.clientY, lastX: ev.clientX, lastY: ev.clientY, moved: false, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode };
-        gesture = null;
-        if (mouseMode && !cursorPos) centerCursor();
-        if (!chromeHidden) noteChromeInteraction();
-      } else if (pointers.size === 2) {
-        var arr = Array.from(pointers.values());
-        var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
-        gesture = {
-          dist: Math.hypot(dx, dy) || 1,
-          mx: (arr[0].cx + arr[1].cx) / 2,
-          my: (arr[0].cy + arr[1].cy) / 2,
-          zoom: view.zoom,
-          panX: view.panX,
-          panY: view.panY,
-          scroll: mouseMode,
-          lastMx: (arr[0].cx + arr[1].cx) / 2,
-          lastMy: (arr[0].cy + arr[1].cy) / 2
-        };
-        drag = null;
-      }
+    // Pointer capture only for real pointer ids; touch ids ("t1") are strings.
+    if (!fromTouch) {
+      try { stage.setPointerCapture(id); } catch (err) {}
     }
-  });
-  stage.addEventListener("pointermove", function (ev) {
-    if (!pointers.has(ev.pointerId)) return;
-    var pt = stagePoint(ev);
-    pointers.set(ev.pointerId, { x: pt.x, y: pt.y, cx: ev.clientX, cy: ev.clientY });
+    var pt = stagePointXY(clientX, clientY);
+    pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY });
+    if (pointers.size === 1) {
+      drag = {
+        startX: clientX, startY: clientY, lastX: clientX, lastY: clientY,
+        moved: false, at: Date.now(), panX: view.panX, panY: view.panY,
+        mouse: mouseMode, touch: !!fromTouch, multi: false
+      };
+      gesture = null;
+      if (mouseMode && !cursorPos) centerCursor();
+      if (!chromeHidden) noteChromeInteraction();
+    } else if (pointers.size === 2) {
+      var arr = Array.from(pointers.values());
+      var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
+      gesture = {
+        dist: Math.hypot(dx, dy) || 1,
+        mx: (arr[0].cx + arr[1].cx) / 2,
+        my: (arr[0].cy + arr[1].cy) / 2,
+        zoom: view.zoom,
+        panX: view.panX,
+        panY: view.panY,
+        scroll: mouseMode,
+        lastMx: (arr[0].cx + arr[1].cx) / 2,
+        lastMy: (arr[0].cy + arr[1].cy) / 2,
+        lastDist: Math.hypot(dx, dy) || 1
+      };
+      // A second finger turns the gesture into pinch/scroll: no tap, no click.
+      if (drag) { drag.multi = true; drag.moved = true; }
+      drag = null;
+    }
+  }
+
+  function gestureMove(id, clientX, clientY) {
+    if (!pointers.has(id)) return;
+    var pt = stagePointXY(clientX, clientY);
+    pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY });
     if (gesture && pointers.size >= 2) {
       var arr = Array.from(pointers.values());
       var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
       var dist = Math.hypot(dx, dy) || 1;
       var mx = (arr[0].cx + arr[1].cx) / 2, my = (arr[0].cy + arr[1].cy) / 2;
       if (gesture.scroll) {
+        // Two-finger scroll (mouse mode): incremental, throttled.
         var nowS = Date.now();
         if (nowS - lastWheelAt > 40 && isUserControl()) {
           var f2 = frameRect();
@@ -942,75 +979,182 @@
         }
         return;
       }
-      view.zoom = Math.max(1, Math.min(4, gesture.zoom * dist / gesture.dist));
-      view.panX = gesture.panX + (mx - gesture.mx);
-      view.panY = gesture.panY + (my - gesture.my);
+      // Pinch zoom that keeps the point under the fingers fixed, plus a pan
+      // for the midpoint movement. Zooming about the stage centre made the
+      // content slide away from the fingers.
+      var newZoom = Math.max(1, Math.min(4, gesture.zoom * dist / gesture.dist));
+      var r0 = stage.getBoundingClientRect();
+      var sx = gesture.mx - r0.left, sy = gesture.my - r0.top;
+      var nx = mx - r0.left, ny = my - r0.top;
+      var fw = view.fitW || 1, fh = view.fitH || 1;
+      var ux = (sx - view.baseX - gesture.panX) / (gesture.zoom * fw);
+      var uy = (sy - view.baseY - gesture.panY) / (gesture.zoom * fh);
+      view.zoom = newZoom;
+      view.panX = nx - view.baseX - newZoom * ux * fw;
+      view.panY = ny - view.baseY - newZoom * uy * fh;
       if (view.zoom <= 1.01) { view.zoom = 1; view.panX = 0; view.panY = 0; }
       clampView();
       applyTransform();
       return;
     }
     if (!drag) return;
+    var tdx = clientX - drag.startX, tdy = clientY - drag.startY;
+    var movedDist = Math.hypot(tdx, tdy);
     if (drag.mouse) {
-      var mvx = ev.clientX - drag.lastX, mvy = ev.clientY - drag.lastY;
-      if (!drag.moved && Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY) > 6) drag.moved = true;
+      // Touchpad: relative motion moves the arrow; a tap clicks where it points.
+      var mvx = clientX - drag.lastX, mvy = clientY - drag.lastY;
+      if (!drag.moved && movedDist > MOUSE_SLOP) drag.moved = true;
       if (mvx || mvy) {
-        drag.lastX = ev.clientX;
-        drag.lastY = ev.clientY;
-        var base = cursorPos || { x: frameRect().left + frameRect().width / 2, y: frameRect().top + frameRect().height / 2 };
+        drag.lastX = clientX;
+        drag.lastY = clientY;
+        var f = frameRect();
+        var base = cursorPos || { x: f.left + f.width / 2, y: f.top + f.height / 2 };
         placeCursor(base.x + mvx * CURSOR_SPEED, base.y + mvy * CURSOR_SPEED, true);
       }
       return;
     }
-    var dxs = ev.clientX - drag.startX, dys = ev.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dxs, dys) > 7) drag.moved = true;
+    if (!drag.moved && movedDist > TOUCH_SLOP) drag.moved = true;
     if (view.zoom > 1.01) {
-      view.panX = drag.panX + dxs;
-      view.panY = drag.panY + dys;
+      // Zoomed in: one finger pans the picture. Use incremental deltas so the
+      // picture tracks the finger even after a pinch changed the zoom.
+      var pdx = clientX - drag.lastX, pdy = clientY - drag.lastY;
+      drag.lastX = clientX; drag.lastY = clientY;
+      view.panX += pdx;
+      view.panY += pdy;
       clampView();
       applyTransform();
       return;
     }
     if (drag.moved && isUserControl()) {
       var now = Date.now();
-      var dxm0 = ev.clientX - drag.lastX, dym0 = ev.clientY - drag.lastY;
-      var nowD = Date.now();
-      var dt = Math.max(1, nowD - (drag.lastT || nowD));
-      drag.lastT = nowD;
+      var dxm0 = clientX - drag.lastX, dym0 = clientY - drag.lastY;
+      var dt = Math.max(1, now - (drag.lastT || now));
+      drag.lastT = now;
       drag.vx = (drag.vx || 0) * 0.6 + (dxm0 / dt) * 0.4;
       drag.vy = (drag.vy || 0) * 0.6 + (dym0 / dt) * 0.4;
       if (now - lastWheelAt > 40) {
-        drag.lastX = ev.clientX; drag.lastY = ev.clientY;
+        drag.lastX = clientX; drag.lastY = clientY;
         lastWheelAt = now;
         var r = frame.getBoundingClientRect();
         var scale = (r.width ? (frameInfo.width / r.width) : 1);
         sendInput({ type: "wheel", dx: -dxm0 * scale, dy: -dym0 * scale });
       }
     }
-  });
-  function endPointer(ev) {
-    if (!pointers.has(ev.pointerId)) return;
-    pointers.delete(ev.pointerId);
+  }
+
+  function gestureEnd(id, clientX, clientY) {
+    if (!pointers.has(id)) return;
+    try { stage.releasePointerCapture(id); } catch (err) {}
+    var wasSingle = pointers.size === 1;
+    pointers.delete(id);
     if (pointers.size < 2) gesture = null;
     if (pointers.size === 0 && drag) {
       var d = drag;
       drag = null;
       if (d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
-      if (!d.moved && Date.now() - d.at < 700) {
+      var dxEnd = (clientX === undefined ? d.startX : clientX) - d.startX;
+      var dyEnd = (clientY === undefined ? d.startY : clientY) - d.startY;
+      var endDist = Math.hypot(dxEnd, dyEnd);
+      if (d.moved && !d.multi && !d.mouse && endDist > TOUCH_SLOP) {
+        // A short drag may have ended without a final pointermove: flush the
+        // remaining scroll delta so the page does not feel stuck.
+        if (isUserControl() && view.zoom <= 1.01) {
+          var now = Date.now();
+          if (now - lastWheelAt > 40) {
+            var f = frame.getBoundingClientRect();
+            var sc = f.width ? frameInfo.width / f.width : 1;
+            var rdx = (clientX === undefined ? d.lastX : clientX) - d.lastX;
+            var rdy = (clientY === undefined ? d.lastY : clientY) - d.lastY;
+            if (Math.abs(rdx) > 0.5 || Math.abs(rdy) > 0.5) {
+              lastWheelAt = now;
+              sendInput({ type: "wheel", dx: -rdx * sc, dy: -rdy * sc });
+            }
+          }
+        }
+      }
+      if (!d.moved && !d.multi && Date.now() - d.at < TAP_MAX_MS) {
         // Taps on the picture always belong to the remote page; only the
         // #chromeToggle button shows or hides the bars (user requirement).
-        if (chromeToggleRecent()) return;
         if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
         else {
           var pt = remotePoint(d.startX, d.startY);
           if (pt && pt.inside) { sendInput({ type: "click", x: pt.x, y: pt.y }); checkFocusAfterClick(); }
         }
       }
-      if (d.inertia && !d.mouse && view.zoom <= 1.01) startInertia(d.inertia);
+      if (d.inertia && !d.mouse && view.zoom <= 1.01 && !d.multi) startInertia(d.inertia);
+    } else if (pointers.size === 1 && !gesture) {
+      // One finger lifted after a pinch: keep the remaining finger as a pan
+      // without producing a tap click.
+      var rest = Array.from(pointers.values())[0];
+      drag = { startX: rest.cx, startY: rest.cy, lastX: rest.cx, lastY: rest.cy, moved: true, multi: true, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode, touch: true };
+    }
+    void wasSingle;
+  }
+
+  function stagePointXY(clientX, clientY) {
+    var r = stage.getBoundingClientRect();
+    return { x: clientX - r.left, y: clientY - r.top };
+  }
+  // Pointer events handle mouse/pen only. A finger is handled exclusively by
+  // the touch path: many WebViews deliver the same finger as both pointerdown
+  // and touchstart, which registered two pointers and turned taps into a
+  // phantom pinch (no click) — the "mouse click sometimes does nothing" report.
+  function isFingerPointer(ev) {
+    return ev.pointerType === "touch";
+  }
+  stage.addEventListener("pointerdown", function (ev) {
+    if (selectMode) return;
+    if (isFingerPointer(ev)) return;
+    if (ev.target !== frame && ev.target !== stage) return;
+    gestureStart(ev.pointerId, ev.clientX, ev.clientY, false);
+  });
+  stage.addEventListener("pointermove", function (ev) {
+    if (isFingerPointer(ev)) return;
+    gestureMove(ev.pointerId, ev.clientX, ev.clientY);
+  });
+  stage.addEventListener("pointerup", function (ev) {
+    if (isFingerPointer(ev)) return;
+    gestureEnd(ev.pointerId, ev.clientX, ev.clientY);
+  });
+  stage.addEventListener("pointercancel", function (ev) {
+    if (isFingerPointer(ev)) return;
+    gestureEnd(ev.pointerId);
+  });
+  // Touch path: owns every finger, including multi-touch pinch and two-finger
+  // scroll. preventDefault keeps the WebView from also synthesising pointer
+  // events or scrolling the page behind the picture.
+  stage.addEventListener("touchstart", function (ev) {
+    if (selectMode) return;
+    if (ev.target !== frame && ev.target !== stage) return;
+    if (ev.cancelable) ev.preventDefault();
+    var changed = ev.changedTouches;
+    for (var i = 0; i < changed.length; i++) {
+      gestureStart("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY, true);
+    }
+  }, { passive: false });
+  stage.addEventListener("touchmove", function (ev) {
+    if (selectMode) return;
+    if (ev.target !== frame && ev.target !== stage) return;
+    if (ev.cancelable) ev.preventDefault();
+    var changed = ev.changedTouches;
+    for (var i = 0; i < changed.length; i++) {
+      gestureMove("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
+    }
+  }, { passive: false });
+  function onTouchEnd(ev) {
+    if (selectMode) return;
+    if (ev.target !== frame && ev.target !== stage) return;
+    var changed = ev.changedTouches;
+    for (var i = 0; i < changed.length; i++) {
+      gestureEnd("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
     }
   }
-  stage.addEventListener("pointerup", endPointer);
-  stage.addEventListener("pointercancel", endPointer);
+  stage.addEventListener("touchend", onTouchEnd);
+  stage.addEventListener("touchcancel", function (ev) {
+    if (selectMode) return;
+    var changed = ev.changedTouches;
+    for (var i = 0; i < changed.length; i++) gestureEnd("t" + changed[i].identifier);
+  });
   stage.addEventListener("wheel", function (ev) {
     if (!isUserControl()) return;
     ev.preventDefault();
@@ -1095,26 +1239,52 @@
     copyText(copyBuffer, "已复制", this);
     $("copyPanel").classList.remove("open");
   });
-  // select-mode drag overrides normal gestures
-  stage.addEventListener("pointerdown", function (ev) {
-    if (!selectMode || !(ev.target === frame || ev.target === stage)) return;
+  // select-mode drag overrides normal gestures (pointer events for mouse and
+  // touch events for touchscreens; the touch path prevents pointer events)
+  function selectStart(clientX, clientY) {
     selecting = true;
-    selStart = { x: ev.clientX, y: ev.clientY };
-    try { stage.setPointerCapture(ev.pointerId); } catch (err) {}
-    showSelectBox(ev.clientX, ev.clientY, ev.clientX, ev.clientY);
-  }, true);
-  stage.addEventListener("pointermove", function (ev) {
+    selStart = { x: clientX, y: clientY };
+    showSelectBox(clientX, clientY, clientX, clientY);
+  }
+  function selectMove(clientX, clientY) {
     if (!selecting || !selStart) return;
-    showSelectBox(selStart.x, selStart.y, ev.clientX, ev.clientY);
-  }, true);
-  stage.addEventListener("pointerup", function (ev) {
+    showSelectBox(selStart.x, selStart.y, clientX, clientY);
+  }
+  function selectEnd(clientX, clientY) {
     if (!selecting || !selStart) return;
     selecting = false;
     var s = selStart; selStart = null;
     hideSelectBox();
-    if (Math.hypot(ev.clientX - s.x, ev.clientY - s.y) > 8) finishSelect(s.x, s.y, ev.clientX, ev.clientY);
+    if (Math.hypot(clientX - s.x, clientY - s.y) > 8) finishSelect(s.x, s.y, clientX, clientY);
+  }
+  function selectCancel() { selecting = false; selStart = null; hideSelectBox(); }
+  stage.addEventListener("pointerdown", function (ev) {
+    if (!selectMode || !(ev.target === frame || ev.target === stage)) return;
+    try { stage.setPointerCapture(ev.pointerId); } catch (err) {}
+    selectStart(ev.clientX, ev.clientY);
   }, true);
-  stage.addEventListener("pointercancel", function () { selecting = false; selStart = null; hideSelectBox(); }, true);
+  stage.addEventListener("pointermove", function (ev) {
+    if (selectMode) selectMove(ev.clientX, ev.clientY);
+  }, true);
+  stage.addEventListener("pointerup", function (ev) {
+    if (selectMode) selectEnd(ev.clientX, ev.clientY);
+  }, true);
+  stage.addEventListener("pointercancel", function () { if (selectMode) selectCancel(); }, true);
+  stage.addEventListener("touchstart", function (ev) {
+    if (!selectMode || !(ev.target === frame || ev.target === stage)) return;
+    var t = ev.changedTouches[0];
+    if (t) selectStart(t.clientX, t.clientY);
+  }, true);
+  stage.addEventListener("touchmove", function (ev) {
+    if (!selectMode) return;
+    var t = ev.changedTouches[0];
+    if (t) selectMove(t.clientX, t.clientY);
+  }, true);
+  stage.addEventListener("touchend", function (ev) {
+    if (!selectMode) return;
+    var t = ev.changedTouches[0];
+    if (t) selectEnd(t.clientX, t.clientY);
+  }, true);
 
   // navigation buttons (back / scroll to top) and fullscreen fallback
   $("navBackBtn").addEventListener("click", function () {

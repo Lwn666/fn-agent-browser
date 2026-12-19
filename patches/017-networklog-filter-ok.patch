@@ -1,0 +1,206 @@
+diff --git a/package/ego-browser/src/cdp-eval.ts b/package/ego-browser/src/cdp-eval.ts
+index c579d6a..9f8c671 100644
+--- a/package/ego-browser/src/cdp-eval.ts
++++ b/package/ego-browser/src/cdp-eval.ts
+@@ -55,8 +55,11 @@ export function assertNoSessionIdInParams(apiName, method, params, remedy) {
+   ) {
+     return;
+   }
+-  throw new TypeError(
+-    `${apiName}: ${method} does not take sessionId in params; it would be ignored and the command would run in the wrong session. ${remedy}`,
++  throw Object.assign(
++    new TypeError(
++      `${apiName}: ${method} does not take sessionId in params; it would be ignored and the command would run in the wrong session. ${remedy}`,
++    ),
++    { error_code: "EGO_INVALID_ARGUMENT" },
+   );
+ }
+ 
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index afb6e7d..6e1cfda 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -390,9 +390,58 @@ type PageConsoleLog = {
+ type PageNetworkLogOptions = {
+   wait?: number;
+   clear?: boolean;
+-  filter?: string;
++  filter?: string | RegExp | PageNetworkFilter;
+ };
+ 
++type PageNetworkFilter = {
++  url?: string | RegExp;
++  resourceType?: string;
++  method?: string;
++  status?: number;
++};
++
++function matchesNetworkFilter(
++  entry: PageNetworkLogEntry,
++  filter: PageNetworkLogOptions["filter"],
++): boolean {
++  if (filter === undefined || filter === null) return true;
++  if (typeof filter === "string") {
++    const needle = filter.toLowerCase();
++    return (
++      entry.url.toLowerCase().includes(needle) ||
++      String(entry.resourceType || "").toLowerCase() === needle
++    );
++  }
++  if (filter instanceof RegExp) return filter.test(entry.url);
++  if (typeof filter === "object") {
++    if (filter.url !== undefined) {
++      if (filter.url instanceof RegExp) {
++        if (!filter.url.test(entry.url)) return false;
++      } else if (!entry.url.toLowerCase().includes(String(filter.url).toLowerCase())) {
++        return false;
++      }
++    }
++    if (
++      filter.resourceType !== undefined &&
++      String(entry.resourceType || "").toLowerCase() !==
++        String(filter.resourceType).toLowerCase()
++    ) {
++      return false;
++    }
++    if (
++      filter.method !== undefined &&
++      entry.method.toUpperCase() !== String(filter.method).toUpperCase()
++    ) {
++      return false;
++    }
++    if (filter.status !== undefined && entry.status !== filter.status) {
++      return false;
++    }
++    return true;
++  }
++  return true;
++}
++
+ type PageNetworkLogEntry = {
+   id: string;
+   url: string;
+@@ -3114,8 +3163,9 @@ class Page {
+       !Number.isInteger(options.height) ||
+       options.height <= 0
+     ) {
+-      throw new TypeError(
+-        "page.setViewport needs positive integer width and height",
++      throw Object.assign(
++        new TypeError("page.setViewport needs positive integer width and height"),
++        { error_code: "EGO_INVALID_ARGUMENT" },
+       );
+     }
+     const page = await this.#resolve();
+@@ -3189,7 +3239,9 @@ class Page {
+   ): Promise<void> {
+     validatePublicApiOptions("Page.setCookie", options);
+     if (typeof name !== "string" || !name) {
+-      throw new TypeError("page.setCookie needs a non-empty cookie name");
++      throw Object.assign(new TypeError("page.setCookie needs a non-empty cookie name"), {
++        error_code: "EGO_INVALID_ARGUMENT",
++      });
+     }
+     const parts = [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`];
+     if (options.path) parts.push(`path=${options.path}`);
+@@ -3372,8 +3424,15 @@ class Page {
+               entry.resourceType = params.type;
+             }
+           } else if (event.method === "Network.loadingFinished") {
+-            entry.ok = true;
+-            if (typeof params.encodedDataLength === "number") {
++            // Chromium emits loadingFailed (HTTP error page / net error) and
++            // then loadingFinished for the same requestId. Never let that
++            // second event turn a failed request into ok:true, and do not
++            // report the error page's size as the response size.
++            if (entry.error) return;
++            const httpFailed =
++              typeof entry.status === "number" && entry.status >= 400;
++            entry.ok = !httpFailed;
++            if (!httpFailed && typeof params.encodedDataLength === "number") {
+               entry.bytes = params.encodedDataLength;
+             }
+           } else if (event.method === "Network.loadingFailed") {
+@@ -3381,6 +3440,7 @@ class Page {
+             entry.error = String(
+               params.errorText || params.blockedReason || "failed",
+             );
++            delete entry.bytes;
+           }
+         };
+         // Seed from the Page's buffered CDP events so a page that loaded
+@@ -3393,11 +3453,9 @@ class Page {
+         await this.#services.sleep(options.wait);
+       }
+       let entries = capture.entries.slice();
+-      if (typeof options.filter === "string" && options.filter) {
+-        const needle = options.filter;
+-        entries = entries.filter(
+-          (entry) =>
+-            entry.url.includes(needle) || entry.resourceType === needle,
++      if (options.filter !== undefined && options.filter !== "") {
++        entries = entries.filter((entry) =>
++          matchesNetworkFilter(entry, options.filter),
+         );
+       }
+       if (options.clear !== false) {
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index 97eac09..1acbc2c 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -9,6 +9,7 @@ export type PublicApiOptionKind =
+   | "positiveMilliseconds"
+   | "string"
+   | "stringRecord"
++  | "networkFilter"
+   | "point";
+ 
+ export type PublicApiOption = {
+@@ -357,8 +358,8 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+         "Clear the captured list after returning it; defaults to true.",
+       ),
+       filter: option(
+-        "string",
+-        "Only return entries whose URL contains this text or whose resourceType equals it.",
++        "networkFilter",
++        "Match entries: a case-insensitive URL substring or resourceType, a RegExp tested against the URL, or an object { url?, resourceType?, method?, status? }.",
+       ),
+     },
+   },
+@@ -944,6 +945,9 @@ function validateOptionValue(
+     case "point":
+       valid = isPoint(value);
+       break;
++    case "networkFilter":
++      valid = isNetworkFilter(value);
++      break;
+   }
+   if (!valid) {
+     if (specification.kind === "positiveMilliseconds") {
+@@ -985,6 +989,26 @@ function validateOptionValue(
+   }
+ }
+ 
++function isNetworkFilter(value: unknown): boolean {
++  if (typeof value === "string" || value instanceof RegExp) return true;
++  if (!isPlainObject(value)) return false;
++  const allowed = new Set(["url", "resourceType", "method", "status"]);
++  for (const key of Object.keys(value)) {
++    if (!allowed.has(key)) return false;
++  }
++  if (
++    value.url !== undefined &&
++    typeof value.url !== "string" &&
++    !(value.url instanceof RegExp)
++  ) {
++    return false;
++  }
++  if (value.resourceType !== undefined && typeof value.resourceType !== "string") return false;
++  if (value.method !== undefined && typeof value.method !== "string") return false;
++  if (value.status !== undefined && typeof value.status !== "number") return false;
++  return true;
++}
++
+ function isPlainObject(value: unknown): value is Record<string, unknown> {
+   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+ }

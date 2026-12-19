@@ -1,10 +1,10 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 11:40（+08:00）
+更新时间：2026-12-19 12:00（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.0.28**（已安装；1.0.29 已构建推送，等 1.0.28 测试报告后安装），包 `dist/fn-agent-browser-1.0.29.fpk`。
+- 当前版本 **1.0.30**，包 `dist/fn-agent-browser-1.0.30.fpk`，已安装运行于 NAS。
 - 交付判定（测试轮询用）：`dist/` 有比 `.fnab-test-state.json` 更新的 fpk、`/vol1/@appcenter/fn-agent-browser/version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：`/vol1/1000/Claude/fnab-remote-review.md`（由测试对话维护，勾选 `[x]`）。
 
@@ -13,7 +13,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.29.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.0.30.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -117,6 +117,15 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - V4 SKILL.md：`remote-client.mjs` 支持 `--repl` 但不支持 `--json`（已注明）
 - R2 视口一致性：Chrome 启动参数加 `--ozone-override-screen-size=1280,800`，screen/avail 与窗口 1280×800 一致（`test/observability-network.test.mjs` 的 R2 测试）
 - 测试 106/106（新增 V3 测试、R2 测试）
+
+## 1.0.30 已完成并安装（1151 报告 W1–W3 + 触摸/鼠标交互重做，含 1.0.29 的 V1–V4/R2）
+
+- **触摸/鼠标交互重做**：触摸只走 touch 事件（pointerType=touch 的 pointer 事件忽略），鼠标/触控笔走 pointer 事件 —— 同一根手指不再被算成两个指针（此前会变成幽灵双指缩放，点击丢失）；双指缩放以手指中点为锚点（内容不滑走）；放大后单指拖动改为增量平移并按阶段尺寸收紧边界（不再把画面拖出屏幕）；双指结束后剩余手指继续平移、不误触点击；tap 时长上限 1200ms、鼠标模式滑动阈值 14px；输入请求失败重试一次；横屏「工具栏」按钮移到左上角避免挡住画面中央
+- W1 `page.networkLog` 的 `ok` 以请求成败为准：`loadingFailed` 后不再被 `loadingFinished` 覆盖为 true；HTTP ≥400 记 `ok:false`；失败请求不记录错误页 `bytes`
+- W2 `setViewport` 缺 height、`setCookie` 空名字、`cdp()` 在 params 里放 sessionId 三类参数错误带 `EGO_INVALID_ARGUMENT`
+- W3 `networkLog({filter})`：字符串不区分大小写（URL 子串或 resourceType），也接受 RegExp 或 `{ url?, resourceType?, method?, status? }` 对象
+- 包含 1.0.29 的 V1–V4 与 R2（对比度 AA、横屏工具栏只由按钮切换、`--version --json`、SKILL 措辞、screen 尺寸 1280×800）
+- SDK 补丁 017；测试 108/108
 
 ## 已知未完成（按报告优先级）
 

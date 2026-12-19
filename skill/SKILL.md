@@ -101,8 +101,12 @@ JS
   network requests as `{ id, url, method, resourceType?, status?, statusText?,
   mimeType?, ok?, error?, bytes?, startedAt? }`. Capture starts on the first
   call (requests already in the Page's event buffer are seeded), `wait` lets
-  in-flight requests settle, `filter` matches a URL substring or a resource
-  type, and the buffer is cleared after returning unless `clear: false`.
+  in-flight requests settle, and the buffer is cleared after returning unless
+  `clear: false`. `ok` is true only when the request succeeded (no network
+  error and HTTP status < 400); `error` carries the Chromium error text.
+  `filter` accepts a case-insensitive URL substring or resourceType, a RegExp
+  tested against the URL, or an object `{ url?, resourceType?, method?,
+  status? }`.
 - `await listTaskSpaces()` entries include `id`, `name`, `ownership`, `control`
   (`"agent"` or `"user"`), `recentTabTitles` (most recent tabs first),
   `tabCount` and `lastActiveAt` — enough to recognize a space when resuming work.

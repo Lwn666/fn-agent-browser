@@ -154,3 +154,62 @@ test("R2: viewport, outer and screen sizes are consistent", async (t) => {
   assert.equal(d.aw, d.sw, "availWidth should equal screen.width");
   assert.equal(d.ah, d.sh, "availHeight should equal screen.height");
 });
+
+test("W1/W3: networkLog ok reflects success, and filter accepts string/RegExp/object", async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/missing") {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("nope");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><title>OK</title><h1>OK</h1>");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const home = await makeHome();
+  t.after(async () => {
+    await stopBridge(home);
+    await new Promise((r) => server.close(r));
+  });
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env: { FNAB_HOME: home, FNAB_ALLOW_LOOPBACK: "1" },
+    input: `
+    const task = await createTaskSpace("net-w1");
+    const page = task.page("p1");
+    await page.goto(${JSON.stringify(base + "/missing")}).catch(() => {});
+    const notFound = await page.networkLog({ wait: 300 });
+    console.log("NOTFOUND=" + JSON.stringify(notFound.map((e) => ({ url: e.url, status: e.status, ok: e.ok, error: e.error || null }))));
+    await page.goto(${JSON.stringify(base + "/ok")});
+    const all = await page.networkLog({ wait: 300, clear: false });
+    console.log("ALL=" + JSON.stringify(all.map((e) => ({ url: e.url, status: e.status, ok: e.ok }))));
+    const byObj = await page.networkLog({ clear: false, filter: { resourceType: "document", status: 200 } });
+    console.log("OBJ=" + JSON.stringify(byObj.map((e) => e.url)));
+    const byRe = await page.networkLog({ clear: false, filter: /\\/OK$/i });
+    console.log("RE=" + JSON.stringify(byRe.map((e) => e.url)));
+    const byUpper = await page.networkLog({ filter: "DOCUMENT" });
+    console.log("UPPER=" + JSON.stringify(byUpper.map((e) => e.url)));
+    `,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const notFound = JSON.parse((r.stdout.match(/NOTFOUND=(.*)/) || [])[1]);
+  const missing = notFound.find((e) => e.url.endsWith("/missing"));
+  assert.ok(missing, JSON.stringify(notFound));
+  assert.equal(missing.status, 404);
+  assert.equal(missing.ok, false, "404 must not be ok:true");
+  // A 404 with a body may complete without loadingFailed; ok is false via the
+  // HTTP status, and error is only present when Chromium reports one.
+  assert.ok(missing.error || missing.status >= 400, "404 should be marked failed");
+  const all = JSON.parse((r.stdout.match(/ALL=(.*)/) || [])[1]);
+  const okDoc = all.find((e) => e.url.endsWith("/ok"));
+  assert.ok(okDoc, JSON.stringify(all));
+  assert.equal(okDoc.ok, true);
+  assert.equal(okDoc.status, 200);
+  const byObj = JSON.parse((r.stdout.match(/OBJ=(.*)/) || [])[1]);
+  assert.ok(byObj.some((u) => u.endsWith("/ok")), JSON.stringify(byObj));
+  assert.ok(!byObj.some((u) => u.endsWith("/missing")), JSON.stringify(byObj));
+  const byRe = JSON.parse((r.stdout.match(/RE=(.*)/) || [])[1]);
+  assert.ok(byRe.some((u) => u.endsWith("/ok")), JSON.stringify(byRe));
+  const byUpper = JSON.parse((r.stdout.match(/UPPER=(.*)/) || [])[1]);
+  assert.ok(byUpper.length > 0, "resourceType filter should be case-insensitive");
+});

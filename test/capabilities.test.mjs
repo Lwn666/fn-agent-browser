@@ -87,3 +87,25 @@ test("U2: option validation errors carry EGO_INVALID_ARGUMENT", async (t) => {
   assert.match(r.stdout, /unknown=EGO_INVALID_ARGUMENT:TypeError/);
   assert.match(r.stdout, /badType=EGO_INVALID_ARGUMENT:TypeError/);
 });
+
+test("W2: setViewport/setCookie/cdp argument errors carry EGO_INVALID_ARGUMENT", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
+    env: { FNAB_HOME: home },
+    input: `
+    const task = await createTaskSpace("w2-test");
+    const page = task.page("p1");
+    const out = {};
+    try { await page.setViewport({ width: 100 }); out.vp = "ok"; } catch (e) { out.vp = e.error_code; }
+    try { await page.setCookie("", "v"); out.cookie = "ok"; } catch (e) { out.cookie = e.error_code; }
+    try { await page.cdp("Target.getTargets", { sessionId: "x" }); out.cdp = "ok"; } catch (e) { out.cdp = e.error_code; }
+    console.log("W2=" + JSON.stringify(out));
+    `,
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const out = JSON.parse((r.stdout.match(/W2=(.*)/) || [])[1]);
+  assert.equal(out.vp, "EGO_INVALID_ARGUMENT");
+  assert.equal(out.cookie, "EGO_INVALID_ARGUMENT");
+  assert.equal(out.cdp, "EGO_INVALID_ARGUMENT");
+});
