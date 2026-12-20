@@ -15,14 +15,21 @@ export function createHostLink({ hostScript, onMessage, onExit, env, nodeArgs = 
       if (info && info.overflow) process.stderr.write(`host output overflow: ${info.message}\n`);
     });
     child.stderr.on("data", (chunk) => process.stderr.write(chunk));
-    child.on("exit", (code, signal) => {
-      if (proc === child) proc = null;
+    // M2: exit and error share one deduplicated handler, and an old child that
+    // exits after a newer one was spawned must not tear down the new host's
+    // rounds (proc !== child).
+    let finished = false;
+    const handleGone = (code, signal) => {
+      if (finished) return;
+      finished = true;
+      if (proc !== child) return;
+      proc = null;
       if (onExit) onExit(code, signal);
-    });
+    };
+    child.on("exit", (code, signal) => handleGone(code, signal));
     child.on("error", (error) => {
       process.stderr.write(`host spawn error: ${error.message}\n`);
-      if (proc === child) proc = null;
-      if (onExit) onExit(null, null);
+      handleGone(null, null);
     });
     child.stdin.on("error", () => {});
     child.stdout.on("error", () => {});

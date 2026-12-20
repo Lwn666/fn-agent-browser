@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,14 +110,17 @@ async function readVersion() {
   return "";
 }
 
-async function cleanupShots(dir, maxAgeMs = 24 * 3600 * 1000) {
+async function cleanupShots(dir, maxAgeMs = 24 * 3600 * 1000, depth = 0) {
+  if (depth > 4) return;
   try {
     const now = Date.now();
     for (const name of await readdir(dir)) {
       const p = path.join(dir, name);
       try {
-        const st = await stat(p);
+        // lstat: never follow a symlink out of our own directory.
+        const st = await lstat(p);
         if (st.isFile() && now - st.mtimeMs > maxAgeMs) await unlink(p);
+        else if (st.isDirectory()) await cleanupShots(p, maxAgeMs, depth + 1);
       } catch {
         // ignore
       }
@@ -223,7 +226,9 @@ async function main() {
   await cleanupShots(shotsDir);
   const shotsTimer = setInterval(() => cleanupShots(shotsDir), 3600 * 1000);
   shotsTimer.unref?.();
-  await cleanupShots("/tmp", 24 * 3600 * 1000).catch(() => {});
+  // H3: never sweep the shared /tmp — only our own shotsDir above. Earlier
+  // versions deleted every regular file older than 24h in /tmp, which could
+  // remove other apps' files and left no way to tell what was ours.
   let state = null;
   let bindingsRef = null;
   let viewerRef = null;
@@ -280,7 +285,9 @@ async function main() {
     // D6: bind the remote token port to loopback by default; LAN exposure is an
     // explicit admin opt-in (设置 → 安全) or FNAB_REMOTE_HOST.
     const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
-    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost, downloadRoots, downloadRootsFor, uploadRootsFor });
+    // R3: bridgeInfo().remote.host must follow a live LAN switch rebind.
+    const currentRemoteHost = () => (bridge && bridge.remoteAddress && bridge.remoteAddress() && bridge.remoteAddress().host) || remoteHost;
+    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -416,7 +423,7 @@ async function main() {
     const mcpConfig = state.mcp();
     if (mcpConfig.enabled) {
       try {
-        mcp.start(mcpConfig);
+        await mcp.start(mcpConfig);
       } catch (error) {
         process.stderr.write(`[mcp] failed to start: ${error.message}\n`);
       }
@@ -516,7 +523,7 @@ async function main() {
       // best effort
     }
     try {
-      if (mcp) mcp.stop();
+      if (mcp) await mcp.stop();
     } catch {
       // best effort
     }

@@ -2,7 +2,7 @@ import path from "node:path";
 import { realpathSync } from "node:fs";
 import { createSpace } from "./state.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
-import { captureSnapshot } from "./snapshot/capture.mjs";
+import { captureSnapshot, resetSnapshotSessions } from "./snapshot/capture.mjs";
 import { localIso } from "../shared/time.mjs";
 
 const GATED_METHODS = new Set([
@@ -91,16 +91,30 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   // never re-open a blocked address.
   const routesBySpace = new Map();
 
+  // R1: route patterns run on every intercepted request URL; reject inputs that
+  // are trivially able to hang the event loop (nested quantifiers / huge).
+  function looksCatastrophic(source) {
+    if (typeof source !== "string" || source.length > 512) return true;
+    // nested quantifier heuristic: (a+)+, (.*)*, (\d+){2,}, etc.
+    if (/\((?:\\.|[^()\\])*[+*](?:\\.|[^()\\])*\)\s*(?:[+*]|\{\d+,?\d*\})/.test(source)) return true;
+    if (/(?:[+*]|\{\d+,?\d*\})\s*(?:[+*]|\{\d+,?\d*\})/.test(source)) return true;
+    return false;
+  }
+
   function compileRoute(pattern, action) {
     let matcher = null;
     if (typeof pattern === "string" && pattern.length > 0) {
       if (pattern.includes("*")) {
-        const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+        const collapsed = pattern.replace(/\*+/g, "*");
+        if (collapsed.length > 512) return null;
+        const escaped = collapsed.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
         matcher = { regex: new RegExp(`^${escaped}$`, "i") };
       } else {
+        if (pattern.length > 2048) return null;
         matcher = { needle: pattern.toLowerCase() };
       }
     } else if (pattern && typeof pattern === "object" && typeof pattern.source === "string") {
+      if (looksCatastrophic(pattern.source)) return null;
       try {
         // Y2: g/y make RegExp.test stateful across requests; strip them.
         const flags = (typeof pattern.flags === "string" ? pattern.flags : "").replace(/[gy]/g, "");
@@ -338,12 +352,16 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           const sid = parsed.params && parsed.params.sessionId;
           const info = parsed.params && parsed.params.targetInfo;
           if (sid && info) {
-            applyNetworkPolicy(sid);
+            // M1: record the session's target before applying the network
+            // policy — applyNetworkPolicy -> spaceHasRoutes -> spaceForSession
+            // looks the session up in sessionToTarget, so calling it first
+            // skipped Fetch.enable for every newly attached tab/iframe.
             const parent = parsed.sessionId ? sessionToTarget.get(parsed.sessionId) : undefined;
             sessionToTarget.set(
               sid,
               info.type === "iframe" ? info.targetId : parent || info.targetId,
             );
+            applyNetworkPolicy(sid);
           }
         } else if (parsed.method === "Target.detachedFromTarget") {
           const sid = parsed.params && parsed.params.sessionId;
@@ -577,8 +595,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         let targets;
         try {
           targets = (await hubFor(space.profileId).send("Target.getTargets")).targetInfos || [];
-        } catch {
-          return null;
+        } catch (error) {
+          // H2: fail closed. Returning null here let a cross-space CDP session
+          // through whenever Target.getTargets failed (e.g. a wedged/busy hub).
+          return `Unable to verify CDP session ${msg.sessionId} ownership for task space ${space.id}: ${(error && error.message) || error}`;
         }
         infos = targets;
         if ((await classifyTarget(space, targetId, targets)) === "out") {
@@ -699,7 +719,13 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         return { ok: true, value: null };
       }
     }
-    const denied = await authorizeSdkCdp(msg, space, ctx);
+    let denied;
+    try {
+      denied = await authorizeSdkCdp(msg, space, ctx);
+    } catch (error) {
+      // H2: any unexpected failure while verifying session ownership must deny.
+      denied = `Unable to verify CDP session ${msg.sessionId || "(browser)"} ownership: ${(error && error.message) || error}`;
+    }
     if (denied) {
       sendError(denied, "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
@@ -828,7 +854,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             spaces: caller.kind === "remote"
               ? { total: mine.length, mine: mine.length }
               : { total: state.spaces().length, mine: mine.length },
-            remote: remotePort ? { host: remoteHost, port: remotePort } : null,
+            remote: remotePort ? { host: (typeof remoteHost === "function" ? remoteHost() : remoteHost), port: remotePort } : null,
           },
         };
       }
@@ -1092,6 +1118,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   // profile's first Chrome launch must not wipe the other profiles' sessions
   // (that silently interrupted their running rounds).
   function resetSessions(profileId) {
+    // R2: snapshot sessions belong to the old Chrome connection.
+    try { resetSnapshotSessions(); } catch { /* ignore */ }
     if (!profileId) {
       sessionToTarget.clear();
       policyApplied.clear();

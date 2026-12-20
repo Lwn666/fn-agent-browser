@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.mjs",
     "fetch-chromium": "node scripts/fetch-chromium.mjs",
     "build-sdk": "node scripts/build-sdk.mjs",
     "e2e": "node scripts/run-e2e.mjs",

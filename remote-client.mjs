@@ -32,7 +32,7 @@ const idx = remote.lastIndexOf(":");
 if (idx <= 0 || !token) { usage(); process.exit(2); }
 const host = remote.slice(0, idx).replace(/^\[|\]$/g, "");
 const port = Number(remote.slice(idx + 1));
-if (!Number.isInteger(port) || port <= 0) { usage(); process.exit(2); }
+if (!Number.isInteger(port) || port <= 0 || port > 65535) { usage(); process.exit(2); }
 
 let script = "";
 if (!repl) {
@@ -45,6 +45,8 @@ let buf = "";
 let settled = false;
 let authed = false;
 let roundResolve = null;
+let replClosed = false;
+let rlHandle = null;
 const timer = setTimeout(() => { if (!settled) { process.stderr.write("remote bridge did not answer within 10s\n"); socket.destroy(); process.exitCode = 1; } }, 10000);
 const DEFAULT_ROUND_TIMEOUT_MS = 11 * 60 * 1000;
 const ROUND_TIMEOUT_MS = (() => {
@@ -62,13 +64,20 @@ function armRoundTimer() {
   if (ROUND_TIMEOUT_MS <= 0) return;
   roundTimer = setTimeout(() => {
     process.stderr.write(`round timed out after ${ROUND_TIMEOUT_MS}ms waiting for the bridge\n`);
+    // L1 (Z18): the bridge still owes a late `done`; drop the connection and
+    // end the REPL instead of attributing it to the next input line.
+    replClosed = true;
     socket.destroy();
     process.exitCode = 1;
+    try { rlHandle?.close(); } catch { /* ignore */ }
     if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
   }, ROUND_TIMEOUT_MS);
 }
 
-function send(obj) { socket.write(JSON.stringify(obj) + "\n"); }
+function send(obj) {
+  if (socket.destroyed) return;
+  socket.write(JSON.stringify(obj) + "\n");
+}
 function onLine(line) {
   const text = line.trim();
   if (!text) return;
@@ -97,6 +106,7 @@ function onLine(line) {
   }
   if (msg.type === "fatal") {
     clearRoundTimer();
+    replClosed = true;
     process.stderr.write((msg.message || "remote error") + "\n");
     socket.end();
     process.exitCode = 1;
@@ -130,6 +140,7 @@ socket.on("close", () => {
   clearTimeout(timer);
   clearRoundTimer();
   if (!settled && !process.exitCode) process.exitCode = 1;
+  replClosed = true;
   if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
 });
 
@@ -137,7 +148,9 @@ if (repl) {
   await new Promise((resolve) => { if (authed) resolve(); else roundResolve = resolve; });
   roundResolve = null;
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  rlHandle = rl;
   for await (const rawLine of rl) {
+    if (replClosed || socket.destroyed) break;
     const line = rawLine.trim();
     if (!line) continue;
     if (line === ".exit" || line === "exit") break;
@@ -146,7 +159,8 @@ if (repl) {
       armRoundTimer();
       send({ type: "run", sdkPath: null, script: line });
     });
+    if (replClosed || socket.destroyed) break;
   }
   rl.close();
-  socket.end();
+  if (!socket.destroyed) socket.end();
 }

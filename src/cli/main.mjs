@@ -110,7 +110,7 @@ function parseRemoteAddr(value) {
   if (index <= 0) return null;
   const host = text.slice(0, index).replace(/^\[|\]$/g, "");
   const port = Number(text.slice(index + 1));
-  if (!host || !Number.isInteger(port) || port <= 0) return null;
+  if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
   return { host, port };
 }
 

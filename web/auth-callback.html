@@ -38,6 +38,16 @@
     var mod = await import(base + "vendor/trim-web-app.js");
     var sdk = new mod.TrimApp();
     var result = sdk.parseAppAuthCallback(window.location.href);
+    // R6: validate the CSRF state saved by openSharedAuthPage() before trusting
+    // the callback; a forged/cross-site callback link is rejected.
+    var expectedState = null;
+    try {
+      expectedState = sessionStorage.getItem("fnab:auth-state");
+      sessionStorage.removeItem("fnab:auth-state");
+    } catch (e) {}
+    if (!expectedState || !result || result.state !== expectedState) {
+      result = { status: "error", error: "state_mismatch" };
+    }
     try {
       localStorage.setItem("fnab:auth-result", JSON.stringify({ result: result, at: Date.now() }));
     } catch (e) {}
@@ -53,7 +63,8 @@
       titleEl.textContent = "授权未完成";
       descEl.textContent = result.error === "access_denied"
         ? "只有管理员可以授权文件夹。"
-        : (result.error ? "原因：" + result.error : "授权未成功，请返回应用重试。");
+        : (result.error === "state_mismatch" ? "授权校验失败，请返回应用重新发起授权。"
+          : (result.error ? "原因：" + result.error : "授权未成功，请返回应用重试。"));
     }
     try {
       if (window.opener && !window.opener.closed) {

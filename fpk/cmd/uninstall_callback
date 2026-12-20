@@ -21,9 +21,18 @@ case "$TRIM_PKGVAR" in
         exit 0
         ;;
 esac
+# L3: a path containing /../ or /. can still end with the expected suffix while
+# resolving somewhere else; reject any dot-dot / dot component.
+case "$TRIM_PKGVAR" in
+    *"/../"*|*"/.."|*"/./"*|*"/."|*"/..?/"*)
+        echo "数据目录路径异常（${TRIM_PKGVAR}），为安全起见跳过删除"
+        exit 0
+        ;;
+esac
 
 echo "正在删除应用数据目录：${TRIM_PKGVAR}"
 rm -rf "${TRIM_PKGVAR:?}/"* 2>/dev/null || true
 rm -rf "${TRIM_PKGVAR:?}/".[!.]* 2>/dev/null || true
+rm -rf "${TRIM_PKGVAR:?}/"..?* 2>/dev/null || true
 echo "应用数据已删除"
 exit 0

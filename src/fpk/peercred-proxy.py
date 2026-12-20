@@ -49,23 +49,49 @@ def reject(conn, message):
         pass
 
 
+HEADER_TIMEOUT_S = 10.0
+try:
+    HEADER_TIMEOUT_S = float(os.environ.get("FNAB_PROXY_HEADER_TIMEOUT", HEADER_TIMEOUT_S))
+except (TypeError, ValueError):
+    pass
+
+
 def inject_http_header(conn, upstream, name, value):
     """Read the first HTTP request head and add one header line, then relay."""
     buf = b""
-    while b"\r\n\r\n" not in buf and len(buf) < 65536:
+    # R7: never block forever on a client that connects and sends nothing
+    # (or only part of a request head). Time out the header phase only; the
+    # relay that follows stays blocking as before.
+    try:
+        conn.settimeout(HEADER_TIMEOUT_S)
         try:
-            chunk = conn.recv(65536)
+            while b"\r\n\r\n" not in buf and len(buf) < 65536:
+                try:
+                    chunk = conn.recv(65536)
+                except socket.timeout:
+                    # Slow/idle client: abort instead of holding the thread and
+                    # the upstream connection forever.
+                    raise OSError("timed out reading HTTP request head")
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                buf += chunk
+        finally:
+            conn.settimeout(None)
+        first = buf.find(b"\r\n")
+        if first >= 0 and b"\r\n\r\n" in buf:
+            head = buf[: first + 2] + ("%s: %s\r\n" % (name, value)).encode("utf-8") + buf[first + 2 :]
+        else:
+            head = buf
+        upstream.sendall(head)
+    except OSError:
+        # Let handle() close both sockets; nothing has been relayed yet.
+        try:
+            conn.settimeout(None)
         except OSError:
-            chunk = b""
-        if not chunk:
-            break
-        buf += chunk
-    first = buf.find(b"\r\n")
-    if first >= 0 and b"\r\n\r\n" in buf:
-        head = buf[: first + 2] + ("%s: %s\r\n" % (name, value)).encode("utf-8") + buf[first + 2 :]
-    else:
-        head = buf
-    upstream.sendall(head)
+            pass
+        raise
 
 
 def handle(conn, internal_path, options):
@@ -78,6 +104,7 @@ def handle(conn, internal_path, options):
     if options["reject_uid"] is not None and uid == options["reject_uid"]:
         reject(conn, "this socket is not available to the application user")
         return
+    upstream = None
     try:
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         upstream.connect(internal_path)
@@ -89,6 +116,13 @@ def handle(conn, internal_path, options):
         elif options["http_header"] and options["secret"]:
             inject_http_header(conn, upstream, options["http_header"], options["secret"])
     except OSError:
+        # R7: upstream may already be connected (e.g. sendall raised EPIPE);
+        # close it too so failed requests do not leak sockets.
+        if upstream is not None:
+            try:
+                upstream.close()
+            except OSError:
+                pass
         reject(conn, "bridge unavailable")
         return
     up = threading.Thread(target=relay, args=(conn, upstream), daemon=True)

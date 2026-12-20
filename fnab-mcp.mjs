@@ -584,6 +584,60 @@ export class BridgeClient {
     return this.#connect();
   }
 
+  /**
+   * M4: re-validate a pooled connection's token. Sends a fresh `auth` message
+   * over the existing socket; the bridge re-verifies the token and answers
+   * `authed` or `fatal`. A token revoked while the connection sat idle in the
+   * 30s pool window is therefore rejected on the very next HTTP request
+   * (including initialize / tools/list, which never reach a round).
+   */
+  verify(timeoutMs = 5000) {
+    const next = this.chain.then(() => this.#reauth(timeoutMs));
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  async #reauth(timeoutMs) {
+    await this.#connect();
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    const socket = this.socket;
+    return await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.pending = null;
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => {
+        finish(Object.assign(new Error("bridge re-auth timed out"), { code: "FNAB_MCP_TIMEOUT" }));
+      }, timeoutMs);
+      timer.unref?.();
+      this.pending = (msg) => {
+        if (msg.type === "authed") {
+          finish();
+        } else if (msg.type === "fatal") {
+          const auth = /invalid or revoked token|authentication required/i.test(msg.message || "");
+          this.close();
+          finish(Object.assign(new Error(msg.message || "bridge error"), { code: auth ? "FNAB_MCP_UNAUTHORIZED" : "FNAB_MCP_BRIDGE_ERROR" }));
+        } else if (msg.type === "close") {
+          finish(Object.assign(new Error("bridge closed the connection"), { code: "FNAB_MCP_BRIDGE_ERROR" }));
+        }
+      };
+      socket.write(`${JSON.stringify({ type: "auth", token: this.token, client: "mcp" })}\n`);
+    }).finally(() => {
+      if (this.socket && this.connected) {
+        this.idleTimer = setTimeout(() => this.close(), IDLE_CLOSE_MS);
+        this.idleTimer.unref?.();
+      }
+    });
+  }
+
   async #connect() {
     if (this.socket && this.connected) return;
     await new Promise((resolve, reject) => {
@@ -614,9 +668,13 @@ export class BridgeClient {
           let msg;
           try { msg = JSON.parse(line); } catch { continue; }
           if (msg.type === "authed") {
-            this.socket = socket;
-            this.connected = true;
-            finish();
+            if (!this.connected) {
+              this.socket = socket;
+              this.connected = true;
+              finish();
+            } else if (this.pending) {
+              this.pending(msg);
+            }
           } else if (msg.type === "fatal" && !this.connected) {
             const auth = /invalid or revoked token|authentication required/i.test(msg.message || "");
             finish(Object.assign(new Error(msg.message || "bridge refused the connection"), { code: auth ? "FNAB_MCP_UNAUTHORIZED" : "FNAB_MCP_BRIDGE_ERROR" }));
@@ -703,25 +761,52 @@ export class BridgeClient {
     const socket = this.socket;
     this.socket = null;
     this.connected = false;
+    this.buffer = "";
     if (socket) {
       try { socket.destroy(); } catch { /* ignore */ }
     }
   }
 }
 
+const POOL_MAX = 64;
+const POOL_TTL_MS = 10 * 60 * 1000;
+
 function poolFor({ host, port }) {
-  const pool = new Map();
+  const pool = new Map(); // token -> { client, lastUsed }
+  function sweep() {
+    const now = Date.now();
+    for (const [token, entry] of pool) {
+      if (now - entry.lastUsed > POOL_TTL_MS) {
+        entry.client.close();
+        pool.delete(token);
+      }
+    }
+    while (pool.size > POOL_MAX) {
+      const oldest = pool.keys().next().value;
+      const entry = pool.get(oldest);
+      try { entry.client.close(); } catch { /* ignore */ }
+      pool.delete(oldest);
+    }
+  }
   return {
     get(token) {
-      let client = pool.get(token);
-      if (!client) {
-        client = new BridgeClient({ host, port, token });
-        pool.set(token, client);
+      sweep();
+      let entry = pool.get(token);
+      if (!entry) {
+        entry = { client: new BridgeClient({ host, port, token }), lastUsed: Date.now() };
+        pool.set(token, entry);
       }
-      return client;
+      entry.lastUsed = Date.now();
+      return entry.client;
+    },
+    delete(token, client = null) {
+      const entry = pool.get(token);
+      if (!entry || (client && entry.client !== client)) return;
+      try { entry.client.close(); } catch { /* ignore */ }
+      pool.delete(token);
     },
     close() {
-      for (const client of pool.values()) client.close();
+      for (const entry of pool.values()) entry.client.close();
       pool.clear();
     },
   };
@@ -751,40 +836,67 @@ function typeOk(value, type) {
   return true;
 }
 
-/** Validate arguments against the tool's JSON schema subset (required + basic types). */
-export function validateArgs(tool, args) {
-  const schema = tool.inputSchema || {};
-  const props = schema.properties || {};
-  const value = args && typeof args === "object" ? args : {};
-  if (schema.additionalProperties === false) {
-    for (const key of Object.keys(value)) {
-      if (!Object.prototype.hasOwnProperty.call(props, key)) {
-        return `unknown argument: ${key}`;
+function validateSchemaValue(schema, value, prefix) {
+  const at = (key) => (prefix ? `${prefix}.${key}` : key);
+  if (!schema || typeof schema !== "object") return null;
+  // M4: anyOf — the value must satisfy at least one branch.
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    let matched = false;
+    for (const branch of schema.anyOf) {
+      if (!validateSchemaValue(branch, value, prefix)) {
+        matched = true;
+        break;
       }
     }
+    if (!matched) return `argument ${prefix || "value"} does not match any allowed form`;
   }
-  for (const key of schema.required || []) {
-    if (value[key] === undefined || value[key] === null) {
-      return `missing required argument: ${key}`;
+  if (schema.type && !typeOk(value, schema.type)) {
+    return `argument ${prefix || "value"} must be of type ${schema.type}`;
+  }
+  if (schema.enum && !schema.enum.includes(value)) {
+    return `argument ${prefix || "value"} must be one of: ${schema.enum.join(", ")}`;
+  }
+  if (schema.minimum !== undefined && typeof value === "number" && value < schema.minimum) {
+    return `argument ${prefix || "value"} must be >= ${schema.minimum}`;
+  }
+  if (schema.maximum !== undefined && typeof value === "number" && value > schema.maximum) {
+    return `argument ${prefix || "value"} must be <= ${schema.maximum}`;
+  }
+  if (schema.items && Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      const err = validateSchemaValue(schema.items, value[index], `${prefix || "value"}[${index}]`);
+      if (err) return err;
     }
   }
-  for (const [key, prop] of Object.entries(props)) {
-    const given = value[key];
-    if (given === undefined || given === null) continue;
-    if (prop.type && !typeOk(given, prop.type)) {
-      return `argument ${key} must be of type ${prop.type}`;
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const props = schema.properties || {};
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) {
+        if (!Object.prototype.hasOwnProperty.call(props, key)) {
+          return `unknown argument: ${at(key)}`;
+        }
+      }
     }
-    if (prop.enum && !prop.enum.includes(given)) {
-      return `argument ${key} must be one of: ${prop.enum.join(", ")}`;
+    for (const key of schema.required || []) {
+      if (value[key] === undefined || value[key] === null) {
+        return `missing required argument: ${at(key)}`;
+      }
     }
-    if (prop.minimum !== undefined && typeof given === "number" && given < prop.minimum) {
-      return `argument ${key} must be >= ${prop.minimum}`;
-    }
-    if (prop.maximum !== undefined && typeof given === "number" && given > prop.maximum) {
-      return `argument ${key} must be <= ${prop.maximum}`;
+    for (const [key, prop] of Object.entries(props)) {
+      const given = value[key];
+      if (given === undefined || given === null) continue;
+      const err = validateSchemaValue(prop, given, at(key));
+      if (err) return err;
     }
   }
   return null;
+}
+
+/** Validate arguments against the tool's JSON schema subset (required, types, anyOf, nested). */
+export function validateArgs(tool, args) {
+  const schema = tool.inputSchema || {};
+  const value = args && typeof args === "object" ? args : {};
+  return validateSchemaValue(schema, value, "");
 }
 
 export async function callTool({ tool, args, client, sensitive }) {
@@ -967,7 +1079,7 @@ function remoteHostPort(remote) {
   if (index <= 0) return null;
   const host = String(remote).slice(0, index).replace(/^\[|\]$/g, "");
   const port = Number(String(remote).slice(index + 1));
-  if (!host || !Number.isInteger(port) || port <= 0) return null;
+  if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
   return { host, port };
 }
 
@@ -1097,10 +1209,17 @@ async function runHttp(options) {
       res.end();
       return;
     }
-    if (req.method === "GET" && req.url === "/health") {
+    // M4: match on the pathname only, so /health?check=1 and /mcp?x=1 work.
+    let pathname = "";
+    try {
+      pathname = new URL(req.url || "/", "http://localhost").pathname;
+    } catch {
+      pathname = "";
+    }
+    if (req.method === "GET" && pathname === "/health") {
       return send(200, { ok: true, server: SERVER_NAME, version: SERVER_VERSION });
     }
-    if (req.url !== "/mcp") return send(404, { error: "not found" });
+    if (pathname !== "/mcp") return send(404, { error: "not found" });
     if (!sameOrigin(req)) return send(403, { error: "origin not allowed" });
     if (req.method === "DELETE") {
       res.writeHead(204);
@@ -1132,9 +1251,12 @@ async function runHttp(options) {
     // included), so a wrong or revoked token always gets 401.
     const client = pool.get(token);
     try {
-      await client.ensureAuth();
+      // M4: verify() re-auths/re-pings a pooled connection too, so a token
+      // revoked during the 30s idle window is rejected on every method.
+      await client.verify();
     } catch (error) {
       if (error && error.code === "FNAB_MCP_UNAUTHORIZED") {
+        pool.delete(token, client);
         return send(401, rpcError(null, -32001, "invalid or revoked token"), { "WWW-Authenticate": "Bearer" });
       }
       return send(503, rpcError(null, -32603, String((error && error.message) || error)));
@@ -1159,6 +1281,7 @@ async function runHttp(options) {
       // Surface an invalid token as 401 instead of an empty tool result.
       const text = response.result && Array.isArray(response.result.content) ? response.result.content.map((c) => c.text || "").join("\n") : "";
       if (response.result && response.result.isError && text.includes("FNAB_MCP_UNAUTHORIZED")) {
+        pool.delete(token, client);
         return send(401, rpcError(response.id, -32001, "invalid or revoked token"), { "WWW-Authenticate": "Bearer" });
       }
       return send(200, response);
@@ -1211,7 +1334,7 @@ async function main() {
     process.stdout.write(`${SERVER_VERSION}\n`);
     return;
   }
-  if (!Number.isInteger(options.port) || options.port <= 0) {
+  if (!Number.isInteger(options.port) || options.port <= 0 || options.port > 65535) {
     process.stderr.write("invalid --port\n");
     process.exit(2);
   }

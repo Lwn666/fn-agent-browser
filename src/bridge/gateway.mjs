@@ -32,11 +32,20 @@ function readBody(req) {
     });
     req.on("end", () => {
       if (chunks.length === 0) return resolve({});
+      let parsed;
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
         reject(new Error("invalid JSON body"));
+        return;
       }
+      // M5: every endpoint here expects a JSON object; `null`, arrays and
+      // primitives used to slip through and blow up on body.xxx (500).
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        reject(new Error("JSON body must be an object"));
+        return;
+      }
+      resolve(parsed);
     });
     req.on("error", reject);
   });
@@ -237,7 +246,12 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         return sendJson(res, 400, { error: error.message });
       }
       if (!Array.isArray(body.uids)) return sendJson(res, 400, { error: "uids array required" });
-      const uids = state.setAuthorizedUids(body.uids.map(Number));
+      // M5: only real non-negative integers — Number(null)=0, Number("")=0,
+      // Number(true)=1 used to silently authorize uid 0/1.
+      if (!body.uids.every((u) => typeof u === "number" && Number.isInteger(u) && u >= 0)) {
+        return sendJson(res, 400, { error: "uids must be non-negative integers" });
+      }
+      const uids = state.setAuthorizedUids(body.uids);
       if (audit) audit.record({ event: "admin.authorized", user: String(req.headers["x-trim-userid"] || ""), uids });
       return sendJson(res, 200, { authorizedUids: uids });
     }
@@ -371,6 +385,11 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       const profileId = decodeURIComponent(profileMatch[1]);
       const inUse = state.spaces().some((s) => (s.profileId || "default") === profileId);
       if (inUse) return sendJson(res, 409, { error: "该 Profile 仍有任务空间在使用，先关闭空间再删除" });
+      // H1: a profile bound to a remote token cannot be deleted — the token
+      // would silently fall back to the default profile (N2 isolation bypass).
+      if (state.profileTokenBound(profileId)) {
+        return sendJson(res, 409, { error: "该 Profile 仍绑定远程令牌，先吊销令牌再删除" });
+      }
       const ok = state.deleteProfile(profileId);
       if (!ok) return sendJson(res, 404, { error: "profile not found or default" });
       if (audit) audit.record({ event: "admin.profile.delete", user: String(req.headers["x-trim-userid"] || ""), profileId });
@@ -384,6 +403,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       } catch (error) {
         return sendJson(res, 400, { error: error.message });
       }
+      // M5: reject a bad port instead of silently keeping the old value.
+      if (body.port !== undefined && !(typeof body.port === "number" && Number.isInteger(body.port) && body.port > 0 && body.port < 65536)) {
+        return sendJson(res, 400, { error: "port must be an integer between 1 and 65535" });
+      }
       const next = state.setMcp({
         enabled: body.enabled,
         port: body.port,
@@ -393,8 +416,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       let running = false;
       if (mcp) {
         try {
-          if (next.enabled) mcp.start({ ...next, bridgePort: remotePort || 18770 });
-          else mcp.stop();
+          if (next.enabled) await mcp.start({ ...next, bridgePort: remotePort || 18770 });
+          else await mcp.stop();
           running = mcp.running;
         } catch (error) {
           return sendJson(res, 500, { error: `MCP 设置已保存，但启动失败：${error.message}`, mcp: next, mcpRunning: false });
@@ -411,6 +434,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       } catch (error) {
         return sendJson(res, 400, { error: error.message });
       }
+      const previous = state.allowRemoteLan();
       const allow = state.setAllowRemoteLan(!!body.allow);
       let remoteHost = allow ? "0.0.0.0" : "127.0.0.1";
       if (audit) audit.record({ event: "admin.remote_lan", user: String(req.headers["x-trim-userid"] || ""), allow });
@@ -419,7 +443,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
           const result = await onRemoteLanChange(allow);
           if (result && result.host) remoteHost = result.host;
         } catch (error) {
-          return sendJson(res, 500, { error: `已保存，但重新绑定远程端口失败：${error.message}`, allowRemoteLan: allow });
+          // R3: roll the saved switch back too — the listener is still on the
+          // previous host after rebindRemote's rollback.
+          state.setAllowRemoteLan(previous);
+          return sendJson(res, 500, { error: `重新绑定远程端口失败（已保留原设置）：${error.message}`, allowRemoteLan: previous });
         }
       }
       return sendJson(res, 200, { allowRemoteLan: allow, remoteHost });

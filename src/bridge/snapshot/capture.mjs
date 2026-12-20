@@ -2,6 +2,11 @@ import { INTERACTIVE_ROLES, isRefNode, renderAxTree } from "./tree.mjs";
 
 const sessionCache = new Map();
 
+/** R2: drop cached page sessions (called when Chrome exits/restarts). */
+export function resetSnapshotSessions() {
+  sessionCache.clear();
+}
+
 const ROLE_MAP = new Map([
   ["RootWebArea", "root"],
   ["WebArea", "root"],
@@ -147,7 +152,19 @@ async function filterToViewport(cdp, session, root) {
   return prune(root, true) || root;
 }
 
-export async function captureSnapshot({ cdp, targetId, options = {} }) {
+export async function captureSnapshot(args) {
+  // R2: detach OOPIF sessions attached for this snapshot in all cases.
+  const attached = new Set();
+  try {
+    return await captureSnapshotInner({ ...args, attached });
+  } finally {
+    for (const sid of attached) {
+      await args.cdp.send("Target.detachFromTarget", { sessionId: sid }).catch(() => {});
+    }
+  }
+}
+
+async function captureSnapshotInner({ cdp, targetId, options = {}, attached = new Set() }) {
   const scope = options.scope || "full_page";
 
   let session;
@@ -190,6 +207,7 @@ export async function captureSnapshot({ cdp, targetId, options = {} }) {
             continue;
           }
           oopifSessions.set(frameId, sid);
+          attached.add(sid);
           await cdp.send("Accessibility.enable", {}, sid).catch(() => {});
           await cdp.send("DOM.enable", {}, sid).catch(() => {});
           await cdp.send("DOM.getDocument", { depth: 0 }, sid).catch(() => {});

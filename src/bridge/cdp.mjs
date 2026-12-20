@@ -186,6 +186,9 @@ export class CdpConnection {
   }
 
   send(method, params = {}, sessionId = undefined, timeoutMs = undefined) {
+    // M8: a closed connection must fail immediately instead of waiting out the
+    // full 30s CDP timeout.
+    if (this.#closed) return Promise.reject(new Error("CDP connection closed"));
     const id = this.#nextId++;
     const payload = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
@@ -215,7 +218,14 @@ export class CdpConnection {
         timer.unref?.();
       }
       this.#pending.set(id, entry);
-      this.#transport.send(JSON.stringify(payload));
+      try {
+        this.#transport.send(JSON.stringify(payload));
+      } catch (error) {
+        // M8: a synchronous write failure (e.g. broken pipe) also rejects now
+        // rather than leaving the entry pending until the timeout.
+        this.#pending.delete(id);
+        entry.reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 

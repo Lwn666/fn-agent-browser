@@ -15,6 +15,8 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   const entries = new Map();
   let remoteServer = null;
   let remotePort = null;
+  let remoteHost = null;
+  const openSockets = new Set();
   // D1: a round must never hang a caller forever. Default 10 minutes; set
   // FNAB_ROUND_TIMEOUT_MS=0 to disable, or a smaller value for tests.
   const DEFAULT_ROUND_TIMEOUT_MS = 10 * 60 * 1000;
@@ -102,19 +104,21 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         if (msg.type === "done") {
+          // M3a: only a done for a round we are actually waiting on counts.
+          // A late done from an old host (unknown id) must not acknowledge the
+          // new round or get forwarded to the current connection.
+          const pending = entry.pendingRounds.get(msg.id);
+          if (!pending) return;
           // The round is over; any still-pending forwarded CDP request from
           // this host was abandoned by the script (or timed out in the SDK).
           dropPendingForCaller(entry.key);
           if (entry.conn && !entry.conn.destroyed) {
             writeJsonLine(entry.conn, { type: "done", code: msg.code, ...(msg.failure ? { failure: msg.failure } : {}) });
           }
-          const pending = entry.pendingRounds.get(msg.id);
           entry.pendingRounds.delete(msg.id);
           if (audit) audit.record({ event: "round.end", caller: entry.currentCaller, round: msg.id, code: msg.code });
-          if (pending) {
-            clearTimeout(pending.timer);
-            pending.resolve();
-          }
+          clearTimeout(pending.timer);
+          pending.resolve();
         }
       },
     });
@@ -123,6 +127,10 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   }
 
   function handleConnection(socket, mode = "local") {
+    // M7: track every live socket so close() can tear down idle connections
+    // (net.Server.close() otherwise waits for them forever).
+    openSockets.add(socket);
+    socket.on("close", () => openSockets.delete(socket));
     let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
     const caller = { kind: mode, uid: null, tokenId: null, tokenName: null };
     let peerToken = "";
@@ -172,6 +180,23 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           }
           peerState = "trusted";
           caller.uid = msg.uid;
+          return;
+        }
+        if (msg.type === "auth" && mode === "remote") {
+          // M4: re-validate the token on an already-trusted pooled connection
+          // (the MCP server sends this before serving each HTTP request).
+          const identity = remote && remote.verifyToken ? remote.verifyToken(msg.token) : null;
+          if (!identity) {
+            writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
+            socket.end();
+            return;
+          }
+          peerToken = msg.token;
+          caller.tokenId = identity.id;
+          caller.tokenName = identity.name;
+          caller.profileId = identity.profileId || "default";
+          if (typeof msg.client === "string" && /^[a-z0-9_-]{1,20}$/i.test(msg.client)) caller.client = msg.client.toLowerCase();
+          writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
           return;
         }
         if (msg.type === "ping") {
@@ -229,14 +254,23 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
             .then(
               () =>
                 new Promise((resolve) => {
+                  // M3c: a queued round whose client already went away must
+                  // not start (or spawn a host) at all.
+                  if (!socket || socket.destroyed) {
+                    resolve();
+                    return;
+                  }
                   entry.conn = socket;
                   entry.currentCaller = { ...caller };
                   const id = ++roundSeq;
                   let settled = false;
+                  let onClose = null;
                   const pending = { resolve: null, timer: null };
                   const finish = () => {
                     if (settled) return;
                     settled = true;
+                    if (pending.timer) clearTimeout(pending.timer);
+                    if (onClose) socket.removeListener("close", onClose);
                     if (entry.pendingRounds.get(id) === pending) entry.pendingRounds.delete(id);
                     if (entry.conn === socket) entry.conn = null;
                     resolve();
@@ -284,7 +318,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                       pending.timer.unref?.();
                     }
                     entry.pendingRounds.set(id, pending);
-                    socket.once("close", () => {
+                    onClose = () => {
                       if (entry.pendingRounds.has(id)) {
                         entry.host.kill();
                         dropPendingForCaller(entry.key);
@@ -292,7 +326,8 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                         entry.pendingRounds.delete(id);
                         finish();
                       }
-                    });
+                    };
+                    socket.once("close", onClose);
                     entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy(caller) : null });
                   } catch (error) {
                     failRound(error);
@@ -344,6 +379,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         remoteServer.listen(port, host, () => {
           remoteServer.removeListener("error", reject);
           remotePort = remoteServer.address().port;
+          remoteHost = host;
           resolve();
         });
       });
@@ -354,14 +390,25 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     async rebindRemote({ host } = {}) {
       if (!remoteServer || !remotePort) return null;
       const port = remotePort;
+      const oldHost = remoteHost;
       const old = remoteServer;
       remoteServer = null;
       try { old.closeAllConnections?.(); } catch { /* ignore */ }
       await new Promise((resolve) => old.close(() => resolve()));
-      return this.listenRemote({ port, host });
+      try {
+        return await this.listenRemote({ port, host });
+      } catch (error) {
+        // R3: roll back to the previous binding so the remote port is not lost.
+        try {
+          await this.listenRemote({ port, host: oldHost || "127.0.0.1" });
+        } catch {
+          // best effort
+        }
+        throw error;
+      }
     },
     remoteAddress() {
-      return remotePort ? { port: remotePort } : null;
+      return remotePort ? { port: remotePort, host: remoteHost } : null;
     },
     async close() {
       for (const entry of entries.values()) {
@@ -369,12 +416,22 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         if (entry.conn) entry.conn.destroy();
       }
       entries.clear();
+      // M7: destroy every open connection so closing never hangs on an idle
+      // socket (net.Server has no per-server closeAllConnections guarantee).
+      for (const socket of openSockets) {
+        try { socket.destroy(); } catch { /* ignore */ }
+      }
+      openSockets.clear();
       if (remoteServer) {
         const closing = remoteServer;
         remoteServer = null;
+        try { closing.closeAllConnections?.(); } catch { /* ignore */ }
         await new Promise((resolve) => closing.close(() => resolve()));
       }
-      if (server) await new Promise((resolve) => server.close(() => resolve()));
+      if (server) {
+        try { server.closeAllConnections?.(); } catch { /* ignore */ }
+        await new Promise((resolve) => server.close(() => resolve()));
+      }
       await rm(socketPath, { force: true });
     },
     sendToHost(msg) {

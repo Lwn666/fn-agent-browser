@@ -1150,17 +1150,16 @@
     }
   }, { passive: false });
   stage.addEventListener("touchmove", function (ev) {
-    if (selectMode) return;
-    if (ev.target !== frame && ev.target !== stage) return;
-    if (ev.cancelable) ev.preventDefault();
+    // R6: once a finger is tracked it must keep receiving move/end even if it
+    // slides off the frame/stage (target may change) — otherwise pointers are
+    // left behind and the next tap is misread as a pinch/pan.
+    if (ev.cancelable && pointers.size > 0) ev.preventDefault();
     var changed = ev.changedTouches;
     for (var i = 0; i < changed.length; i++) {
       gestureMove("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
     }
   }, { passive: false });
   function onTouchEnd(ev) {
-    if (selectMode) return;
-    if (ev.target !== frame && ev.target !== stage) return;
     var changed = ev.changedTouches;
     for (var i = 0; i < changed.length; i++) {
       gestureEnd("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
@@ -1168,7 +1167,6 @@
   }
   stage.addEventListener("touchend", onTouchEnd);
   stage.addEventListener("touchcancel", function (ev) {
-    if (selectMode) return;
     var changed = ev.changedTouches;
     for (var i = 0; i < changed.length; i++) gestureEnd("t" + changed[i].identifier);
   });
@@ -1963,6 +1961,16 @@
   }
   function handleAuthResult(result) {
     if (!result || typeof result !== "object") return;
+    // R6: if we stored a CSRF state for this flow, the callback must echo it.
+    var expectedState = null;
+    try { expectedState = sessionStorage.getItem("fnab:auth-state"); } catch (e) {}
+    if (expectedState) {
+      try { sessionStorage.removeItem("fnab:auth-state"); } catch (e) {}
+      if (result.state !== expectedState) {
+        toast("授权校验失败，请重新发起授权");
+        return;
+      }
+    }
     if (result.status === "success") {
       var paths = Array.isArray(result.path) ? result.path.filter(function (p) { return typeof p === "string" && p; }) : [];
       state.sharedPaths = null;
@@ -2003,9 +2011,15 @@
     var el = $("profileList");
     if (!el) return;
     var profiles = state.profiles || [{ id: "default", name: "Default", isDefault: true }];
+    // H1: profiles bound to a remote token cannot be deleted (the token would
+    // fall back to the default profile); hide the delete button and say why.
+    var bound = {};
+    (state.tokens || []).forEach(function (t) { if (t && t.profileId) bound[t.profileId] = true; });
     el.innerHTML = profiles.map(function (p) {
-      return '<div class="user-row"><span>' + escHtml(p.name) + '</span><span class="uid">' + escHtml(p.id) + (p.isDefault ? " · 默认" : "") + '</span>' +
-        (p.isDefault ? "" : '<button class="ghost sm" data-del-profile="' + escHtml(p.id) + '">删除</button>') + '</div>';
+      var locked = !p.isDefault && bound[p.id];
+      return '<div class="user-row"><span>' + escHtml(p.name) + '</span><span class="uid">' + escHtml(p.id) + (p.isDefault ? " · 默认" : "") +
+        (locked ? " · 绑定远程令牌" : "") + '</span>' +
+        (p.isDefault || locked ? "" : '<button class="ghost sm" data-del-profile="' + escHtml(p.id) + '">删除</button>') + '</div>';
     }).join("");
     Array.prototype.forEach.call(el.querySelectorAll("[data-del-profile]"), function (b) {
       b.addEventListener("click", function () { deleteProfile(b.getAttribute("data-del-profile")); });
@@ -2040,19 +2054,21 @@
       .catch(function (e) { toast(e.message); if (checkbox) checkbox.checked = !checkbox.checked; });
   }
   function toggleRemoteLan() {
-    var value = this.checked;
+    var box = this;
+    var value = box.checked;
     api("remote-lan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })
       .then(function (d) {
         state.allowRemoteLan = d.allowRemoteLan;
         toast(d.allowRemoteLan ? "已允许局域网访问远程端口" : "已改回仅本机访问");
       })
-      .catch(function (e) { this.checked = !value; toast(e.message); });
+      .catch(function (e) { box.checked = !value; toast(e.message); });
   }
   function toggleLoopback() {
-    var value = this.checked;
+    var box = this;
+    var value = box.checked;
     api("loopback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })
       .then(function (d) { state.allowLoopback = d.allowLoopback; toast(d.allowLoopback ? "已允许访问回环地址" : "已屏蔽回环地址"); })
-      .catch(function (e) { toast(e.message); this.checked = !value; });
+      .catch(function (e) { toast(e.message); box.checked = !value; });
   }
 
   // ---- boot ----

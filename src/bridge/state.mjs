@@ -16,6 +16,7 @@ export function createState({ stateFile }) {
   let allowRemoteLan = false;
   let mcp = { enabled: false, port: 18771, lan: false, sensitive: false };
   let downloadDir = "";
+  const lastPersistAt = new Map();
 
   if (stateFile && existsSync(stateFile)) {
     try {
@@ -110,14 +111,18 @@ export function createState({ stateFile }) {
     },
     deleteProfile(id) {
       if (!id || id === "default") return false;
+      // H1: a profile bound to a remote token must never be deleted — falling
+      // back to the default profile would hand the token the admin's cookies
+      // and saved logins (N2 isolation bypass).
+      if (remoteTokens.some((t) => (t.profileId || "default") === id)) return false;
       const before = customProfiles.length;
       customProfiles = customProfiles.filter((p) => p.id !== id);
       if (customProfiles.length === before) return false;
-      for (const t of remoteTokens) {
-        if (t.profileId === id) t.profileId = "default";
-      }
       persist();
       return true;
+    },
+    profileTokenBound(id) {
+      return remoteTokens.some((t) => (t.profileId || "default") === id);
     },
     spaces() {
       return [...spaces.values()];
@@ -255,8 +260,15 @@ export function createState({ stateFile }) {
       const hash = createHash("sha256").update(token).digest("hex");
       const match = remoteTokens.find((t) => t.hash === hash);
       if (!match) return null;
-      match.lastUsedAt = new Date().toISOString();
-      persist();
+      const now = Date.now();
+      match.lastUsedAt = new Date(now).toISOString();
+      // R5: lastUsedAt is informational; do not rewrite state.json on every
+      // single request (token auth + ping + run). Persist at most once a minute.
+      const last = lastPersistAt.get(match.id) || 0;
+      if (now - last >= 60_000) {
+        lastPersistAt.set(match.id, now);
+        persist();
+      }
       return { id: match.id, name: match.name, profileId: match.profileId || "default" };
     },
   };

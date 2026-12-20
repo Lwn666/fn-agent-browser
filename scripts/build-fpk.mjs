@@ -15,11 +15,11 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
 }
 
-function copyDir(src, dst, { hardlink = false } = {}) {
+function copyDir(src, dst, { hardlink = false, filter = null } = {}) {
   if (hardlink) {
     run("cp", ["-al", src, dst]);
   } else {
-    cpSync(src, dst, { recursive: true });
+    cpSync(src, dst, filter ? { recursive: true, filter } : { recursive: true });
   }
 }
 
@@ -77,7 +77,7 @@ function main() {
   writeFileSync(path.join(app, "version.txt"), `${version}\n`);
   mkdirSync(path.join(app, "skill"), { recursive: true });
   cpSync(path.join(root, "skill/SKILL.md"), path.join(app, "skill/SKILL.md"));
-  copyDir(path.join(root, "src"), path.join(app, "src"));
+  copyDir(path.join(root, "src"), path.join(app, "src"), { filter: (src) => !src.includes("__pycache__") && !src.endsWith(".pyc") });
   copyDir(path.join(root, "vendor/ego-sdk"), path.join(app, "vendor/ego-sdk"));
   if (!existsSync(path.join(root, "vendor/chromium/chrome"))) {
     throw new Error("vendor/chromium/chrome missing; run npm run fetch-chromium first");

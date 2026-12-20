@@ -14,6 +14,7 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
   let child = null;
   let current = null;
   let stopping = false;
+  let stopPromise = Promise.resolve();
 
   function stop() {
     stopping = true;
@@ -21,15 +22,32 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
     child = null;
     current = null;
     if (proc && proc.exitCode === null) {
-      try { proc.kill("SIGTERM"); } catch { /* ignore */ }
-      setTimeout(() => {
-        try { if (proc.exitCode === null) proc.kill("SIGKILL"); } catch { /* ignore */ }
-      }, 1500).unref?.();
+      // R4: wait for the old process to really exit so its port is free before
+      // a restart spawns the new server (otherwise listen gets EADDRINUSE).
+      stopPromise = new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(killTimer);
+          clearTimeout(giveUpTimer);
+          resolve();
+        };
+        proc.once("exit", finish);
+        const killTimer = setTimeout(() => {
+          try { if (proc.exitCode === null) proc.kill("SIGKILL"); } catch { /* ignore */ }
+        }, 1200);
+        killTimer.unref?.();
+        const giveUpTimer = setTimeout(finish, 2500);
+        giveUpTimer.unref?.();
+        try { proc.kill("SIGTERM"); } catch { finish(); }
+      });
     }
+    return stopPromise;
   }
 
-  function start(config) {
-    stop();
+  async function start(config) {
+    await stop();
     stopping = false;
     if (!config || !config.enabled) return null;
     if (!existsSync(scriptPath)) {
@@ -44,9 +62,12 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
       "--remote", `127.0.0.1:${bridgePort}`,
     ];
     if (config.sensitive) args.push("--allow-sensitive");
+    // R4: do not hand the fnOS open-platform token to the MCP child.
+    const childEnv = { ...process.env, FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0", FNAB_MCP_PARENT_PID: String(process.pid) };
+    delete childEnv.TRIM_API_TOKEN;
     const proc = spawn(process.execPath, args, {
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0", FNAB_MCP_PARENT_PID: String(process.pid) },
+      env: childEnv,
       // Z12: if the bridge dies abnormally (crash / SIGKILL) the MCP child must
       // not keep the port as an orphan serving stale code.
       detached: false,

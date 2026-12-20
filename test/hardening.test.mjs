@@ -16,7 +16,15 @@ async function startServer() {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
-  return { url: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () => new Promise((r) => {
+      // Chrome keeps keep-alive sockets open; close them so the test does not
+      // wait forever for server.close().
+      try { server.closeAllConnections?.(); } catch { /* ignore */ }
+      server.close(r);
+    }),
+  };
 }
 
 function run(home, script, extraEnv = {}) {
