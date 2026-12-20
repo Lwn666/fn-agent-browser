@@ -431,3 +431,62 @@ test("L3: uninstall_callback rejects dot-dot paths and removes ..?* entries", as
   assert.match(bad.stdout, /路径异常/);
   assert.equal(existsSync(path.join(appdata, "marker.txt")), true);
 });
+
+test("M3: a done carrying an unknown round id is ignored; the real done completes the round", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-m3-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const hostScript = path.join(dir, "host.mjs");
+  await writeFile(
+    hostScript,
+    `let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.type === "round") {
+      process.stdout.write(JSON.stringify({ type: "done", id: 999999, code: 0 }) + "\\n");
+      setTimeout(() => process.stdout.write(JSON.stringify({ type: "done", id: msg.id, code: 7 }) + "\\n"), 60);
+    }
+  }
+});
+`,
+  );
+  const socketPath = path.join(dir, "bridge.sock");
+  const bridge = createBridge({
+    socketPath,
+    hostScript,
+    handleEgoCall: async () => ({ ok: true, value: null }),
+    authorizePeer: () => true,
+  });
+  await bridge.listen();
+  t.after(() => bridge.close());
+  const lines = [];
+  const socket = net.createConnection(socketPath);
+  t.after(() => socket.destroy());
+  let buf = "";
+  socket.on("data", (c) => {
+    buf += c;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) lines.push(JSON.parse(line));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    socket.once("connect", resolve);
+    socket.once("error", reject);
+  });
+  socket.write(`${JSON.stringify({ type: "peer", uid: 4242 })}\n`);
+  socket.write(`${JSON.stringify({ type: "run", sdkPath: null, script: "1" })}\n`);
+  const until = Date.now() + 3000;
+  while (Date.now() < until && !lines.some((m) => m.type === "done")) await new Promise((r) => setTimeout(r, 20));
+  const dones = lines.filter((m) => m.type === "done");
+  assert.equal(dones.length, 1, `expected exactly one done, got ${JSON.stringify(lines)}`);
+  assert.equal(dones[0].code, 7);
+});
