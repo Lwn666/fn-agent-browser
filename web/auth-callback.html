@@ -38,14 +38,23 @@
     var mod = await import(base + "vendor/trim-web-app.js");
     var sdk = new mod.TrimApp();
     var result = sdk.parseAppAuthCallback(window.location.href);
-    // R6: validate the CSRF state saved by openSharedAuthPage() before trusting
-    // the callback; a forged/cross-site callback link is rejected.
-    var expectedState = null;
+    // R6-3: validate the one-time CSRF state saved by openSharedAuthPage()
+    // (crypto.getRandomValues, 10-minute TTL, consumed on first read). A
+    // missing/expired/mismatched state (new tab, blocked sessionStorage,
+    // forged callback) fails closed — never proceed with the code.
+    var AUTH_STATE_TTL_MS = 10 * 60 * 1000;
+    var stored = null;
     try {
-      expectedState = sessionStorage.getItem("fnab:auth-state");
+      var rawState = sessionStorage.getItem("fnab:auth-state");
       sessionStorage.removeItem("fnab:auth-state");
-    } catch (e) {}
-    if (!expectedState || !result || result.state !== expectedState) {
+      if (rawState) stored = JSON.parse(rawState);
+    } catch (e) {
+      stored = null;
+    }
+    var valid = !!(stored && typeof stored === "object" && typeof stored.value === "string" &&
+      typeof stored.at === "number" && Date.now() - stored.at <= AUTH_STATE_TTL_MS &&
+      result && typeof result.state === "string" && result.state === stored.value);
+    if (!valid) {
       result = { status: "error", error: "state_mismatch" };
     }
     try {
@@ -60,10 +69,10 @@
       titleEl.textContent = "已取消授权";
       descEl.textContent = "未选择文件夹，正在返回…";
     } else {
-      titleEl.textContent = "授权未完成";
+      titleEl.textContent = result.error === "state_mismatch" ? "授权已失效" : "授权未完成";
       descEl.textContent = result.error === "access_denied"
         ? "只有管理员可以授权文件夹。"
-        : (result.error === "state_mismatch" ? "授权校验失败，请返回应用重新发起授权。"
+        : (result.error === "state_mismatch" ? "登录已失效，请重新开始。"
           : (result.error ? "原因：" + result.error : "授权未成功，请返回应用重试。"));
     }
     try {

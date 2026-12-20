@@ -113,8 +113,8 @@
   .tab.active { background: var(--raise); border-color: var(--line); color: var(--text); }
 
   /* ---- stage ---- */
-  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--stage); touch-action: none; user-select: none; -webkit-user-select: none; }
-  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; background: var(--frame-bg); }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--stage); touch-action: none; overscroll-behavior: contain; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; touch-action: none; -webkit-touch-callout: none; background: var(--frame-bg); }
   .vf { position: absolute; inset: 9px; pointer-events: none; z-index: 4; }
   .vf i { position: absolute; width: 13px; height: 13px; border: 0 solid var(--tally); opacity: .6; }
   .vf i:nth-child(1) { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }
@@ -638,12 +638,21 @@
       }
       renderHeader();
       renderTabs();
+      // R6-1: release held pointers / inertia when the space or control mode
+      // changes (user -> agent, space switched).
+      var selSpace = selectedSpace();
+      var controlKey = selSpace ? selSpace.id + ":" + selSpace.control : "none";
+      if (lastControlKey && lastControlKey !== controlKey) releaseAllPointers();
+      lastControlKey = controlKey;
       scheduleFrame(0);
     }).catch(function (err) {
+      // R6-1/connection loss: never leave a pointer stuck down.
+      releaseAllPointers();
       $("modeBadge").textContent = "连接失败";
       $("modeBadge").className = "badge";
     });
   }
+  var lastControlKey = "";
 
   function shortName(name) {
     var v = String(name == null ? "" : name);
@@ -938,8 +947,9 @@
 
   function gestureStart(id, clientX, clientY, fromTouch) {
     if (selectMode) return;
-    // Pointer capture only for real pointer ids; touch ids ("t1") are strings.
-    if (!fromTouch) {
+    // R6-1: capture every pointer id (touch pointers included) so move/up keep
+    // arriving at stage even after the finger leaves its bounds.
+    if (typeof id === "number") {
       try { stage.setPointerCapture(id); } catch (err) {}
     }
     var pt = stagePointXY(clientX, clientY);
@@ -976,6 +986,11 @@
 
   function gestureMove(id, clientX, clientY) {
     if (!pointers.has(id)) return;
+    // R6-1: leaving the frame/stage only clamps the coordinates — the pointer
+    // itself stays tracked until pointerup/pointercancel/lostpointercapture.
+    var clampRect = stage.getBoundingClientRect();
+    clientX = Math.max(clampRect.left, Math.min(clampRect.right, clientX));
+    clientY = Math.max(clampRect.top, Math.min(clampRect.bottom, clientY));
     var pt = stagePointXY(clientX, clientY);
     pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY });
     if (gesture && pointers.size >= 2) {
@@ -1061,7 +1076,11 @@
 
   function gestureEnd(id, clientX, clientY) {
     if (!pointers.has(id)) return;
-    try { stage.releasePointerCapture(id); } catch (err) {}
+    // R6-1: up/cancel remove the pointer unconditionally by id, independent of
+    // where the finger/pointer ended up.
+    if (typeof id === "number") {
+      try { stage.releasePointerCapture(id); } catch (err) {}
+    }
     var wasSingle = pointers.size === 1;
     pointers.delete(id);
     if (pointers.size < 2) gesture = null;
@@ -1112,63 +1131,85 @@
     var r = stage.getBoundingClientRect();
     return { x: clientX - r.left, y: clientY - r.top };
   }
-  // Pointer events handle mouse/pen only. A finger is handled exclusively by
-  // the touch path: many WebViews deliver the same finger as both pointerdown
-  // and touchstart, which registered two pointers and turned taps into a
-  // phantom pinch (no click) — the "mouse click sometimes does nothing" report.
-  function isFingerPointer(ev) {
-    return ev.pointerType === "touch";
+  // R6-1: Pointer Events are the primary path for every pointer type (touch
+  // included); Touch Events remain only as a fallback for WebViews without
+  // PointerEvent. Handling one finger through both paths used to register two
+  // pointers and turn taps into a phantom pinch.
+  function stageEventAllowed(ev) {
+    return ev.target === frame || ev.target === stage;
   }
-  stage.addEventListener("pointerdown", function (ev) {
-    if (selectMode) return;
-    if (isFingerPointer(ev)) return;
-    if (ev.target !== frame && ev.target !== stage) return;
-    gestureStart(ev.pointerId, ev.clientX, ev.clientY, false);
-  });
-  stage.addEventListener("pointermove", function (ev) {
-    if (isFingerPointer(ev)) return;
-    gestureMove(ev.pointerId, ev.clientX, ev.clientY);
-  });
-  stage.addEventListener("pointerup", function (ev) {
-    if (isFingerPointer(ev)) return;
-    gestureEnd(ev.pointerId, ev.clientX, ev.clientY);
-  });
-  stage.addEventListener("pointercancel", function (ev) {
-    if (isFingerPointer(ev)) return;
-    gestureEnd(ev.pointerId);
-  });
-  // Touch path: owns every finger, including multi-touch pinch and two-finger
-  // scroll. preventDefault keeps the WebView from also synthesising pointer
-  // events or scrolling the page behind the picture.
-  stage.addEventListener("touchstart", function (ev) {
-    if (selectMode) return;
-    if (ev.target !== frame && ev.target !== stage) return;
-    if (ev.cancelable) ev.preventDefault();
-    var changed = ev.changedTouches;
-    for (var i = 0; i < changed.length; i++) {
-      gestureStart("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY, true);
-    }
-  }, { passive: false });
-  stage.addEventListener("touchmove", function (ev) {
-    // R6: once a finger is tracked it must keep receiving move/end even if it
-    // slides off the frame/stage (target may change) — otherwise pointers are
-    // left behind and the next tap is misread as a pinch/pan.
-    if (ev.cancelable && pointers.size > 0) ev.preventDefault();
-    var changed = ev.changedTouches;
-    for (var i = 0; i < changed.length; i++) {
-      gestureMove("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
-    }
-  }, { passive: false });
-  function onTouchEnd(ev) {
-    var changed = ev.changedTouches;
-    for (var i = 0; i < changed.length; i++) {
-      gestureEnd("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
+  if (window.PointerEvent) {
+    stage.addEventListener("pointerdown", function (ev) {
+      if (selectMode) return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      if (!stageEventAllowed(ev)) return;
+      if (ev.cancelable) ev.preventDefault();
+      gestureStart(ev.pointerId, ev.clientX, ev.clientY, ev.pointerType === "touch");
+    });
+    stage.addEventListener("pointermove", function (ev) {
+      gestureMove(ev.pointerId, ev.clientX, ev.clientY);
+    }, { passive: false });
+    stage.addEventListener("pointerup", function (ev) {
+      gestureEnd(ev.pointerId, ev.clientX, ev.clientY);
+    });
+    stage.addEventListener("pointercancel", function (ev) {
+      gestureEnd(ev.pointerId);
+    });
+    stage.addEventListener("lostpointercapture", function (ev) {
+      gestureEnd(ev.pointerId);
+    });
+  } else {
+    // Fallback touch path for old WebViews.
+    stage.addEventListener("touchstart", function (ev) {
+      if (selectMode) return;
+      if (!stageEventAllowed(ev)) return;
+      if (ev.cancelable) ev.preventDefault();
+      var changed = ev.changedTouches;
+      for (var i = 0; i < changed.length; i++) {
+        gestureStart("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY, true);
+      }
+    }, { passive: false });
+    stage.addEventListener("touchmove", function (ev) {
+      if (ev.cancelable && pointers.size > 0) ev.preventDefault();
+      var changed = ev.changedTouches;
+      for (var i = 0; i < changed.length; i++) {
+        gestureMove("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
+      }
+    }, { passive: false });
+    stage.addEventListener("touchend", function (ev) {
+      var changed = ev.changedTouches;
+      for (var i = 0; i < changed.length; i++) {
+        gestureEnd("t" + changed[i].identifier, changed[i].clientX, changed[i].clientY);
+      }
+    });
+    stage.addEventListener("touchcancel", function (ev) {
+      var changed = ev.changedTouches;
+      for (var i = 0; i < changed.length; i++) gestureEnd("t" + changed[i].identifier);
+    });
+  }
+  // R6-1: OS/browser interrupts (lock screen, call, notification shade, tab
+  // switch, backgrounding, blur) never send pointerup. Clear every tracked
+  // pointer so the next touch starts clean instead of pinching/panning.
+  function releaseAllPointers() {
+    var ids = Array.from(pointers.keys());
+    pointers.clear();
+    gesture = null;
+    drag = null;
+    stopInertia();
+    for (var i = 0; i < ids.length; i++) {
+      if (typeof ids[i] === "number") {
+        try { stage.releasePointerCapture(ids[i]); } catch (err) {}
+      }
     }
   }
-  stage.addEventListener("touchend", onTouchEnd);
-  stage.addEventListener("touchcancel", function (ev) {
-    var changed = ev.changedTouches;
-    for (var i = 0; i < changed.length; i++) gestureEnd("t" + changed[i].identifier);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) releaseAllPointers();
+  });
+  window.addEventListener("pagehide", releaseAllPointers);
+  window.addEventListener("blur", releaseAllPointers);
+  // Safari's proprietary viewport pinch gesture.
+  ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
+    document.addEventListener(type, function (ev) { ev.preventDefault(); }, { passive: false });
   });
   stage.addEventListener("wheel", function (ev) {
     if (!isUserControl()) return;
@@ -1178,12 +1219,16 @@
     sendInput({ type: "wheel", dx: ev.deltaX * scale, dy: ev.deltaY * scale });
   }, { passive: false });
 
+  var inertiaToken = 0;
+  function stopInertia() { inertiaToken += 1; }
   function startInertia(v) {
     if (!isUserControl()) return;
     var vx = v.vx, vy = v.vy;
     if (Math.abs(vx) < 0.05 && Math.abs(vy) < 0.05) return;
     var last = Date.now();
+    var token = ++inertiaToken;
     var step = function () {
+      if (token !== inertiaToken) return;
       var now = Date.now();
       var dt = Math.min(50, now - last);
       last = now;
@@ -1685,7 +1730,7 @@
     }
     if (sheetTab === "security") {
       box.innerHTML = "<h2>安全</h2>" +
-        '<label class="user-row"><input type="checkbox" id="allowLoopback"' + (state.allowLoopback ? " checked" : "") + "><span>允许浏览器访问本机回环地址（127.0.0.1 等）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" aria-checked="' + (state.allowLoopback ? "true" : "false") + '" id="allowLoopback"' + (state.allowLoopback ? " checked" : "") + "><span>允许浏览器访问本机回环地址（127.0.0.1 等）</span></label>" +
         "<p>默认关闭，避免 Agent 访问 NAS 上的本机服务。需要时临时打开，用完关掉。</p>" +
         '<label class="user-row"><input type="checkbox" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
         '<p class="field-label">下载目录</p>' +
@@ -1696,7 +1741,7 @@
         '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
         "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
-        '<label class="user-row"><input type="checkbox" id="allowRemoteLan"' + (state.allowRemoteLan ? " checked" : "") + "><span>允许局域网其他设备访问远程端口（" + (state.remotePort || 18770) + "，明文 TCP）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" aria-checked="' + (state.allowRemoteLan ? "true" : "false") + '" id="allowRemoteLan"' + (state.allowRemoteLan ? " checked" : "") + "><span>允许局域网其他设备访问远程端口（" + (state.remotePort || 18770) + "，明文 TCP）</span></label>" +
         "<p>默认只监听本机 127.0.0.1。需要从局域网其他机器用令牌接入时再打开；外网访问请用 SSH 隧道或 VPN，不要直接映射端口。</p>" +
         '<p class="field-label">MCP 服务（Streamable HTTP）</p>' +
         '<label class="user-row"><input type="checkbox" id="mcpEnabled"' + (state.mcp && state.mcp.enabled ? " checked" : "") + "><span>启用 MCP 服务（POST /mcp，Bearer 令牌鉴权）</span></label>" +
@@ -1891,9 +1936,31 @@
       renderSharedPathList();
     });
   }
+  // R6-3: CSRF state uses crypto.getRandomValues (no Math.random fallback),
+  // is stored with a 10-minute TTL, and is consumed/deleted on first read.
+  var AUTH_STATE_TTL_MS = 10 * 60 * 1000;
+  function makeAuthState() {
+    if (!window.crypto || typeof window.crypto.getRandomValues !== "function") return null;
+    var buf = new Uint8Array(24);
+    window.crypto.getRandomValues(buf);
+    var hex = "";
+    for (var i = 0; i < buf.length; i++) hex += (buf[i] + 256).toString(16).slice(1);
+    return hex;
+  }
   function openSharedAuthPage(sdk) {
-    var authState = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2);
-    try { sessionStorage.setItem("fnab:auth-state", authState); } catch (e) {}
+    var authState = makeAuthState();
+    if (!authState) {
+      toast("当前环境不支持安全随机数，无法发起授权");
+      return Promise.resolve();
+    }
+    try {
+      sessionStorage.setItem("fnab:auth-state", JSON.stringify({ value: authState, at: Date.now() }));
+    } catch (e) {
+      // iOS "Block All Cookies" / private mode can throw on sessionStorage:
+      // fail gracefully instead of opening a flow whose state cannot be checked.
+      toast("浏览器无法保存授权状态（可能阻止了网站数据），请允许后重试");
+      return Promise.resolve();
+    }
     return sdk.buildAppAuthUrl("pickSharedFile", {
       appName: "fn-agent-browser",
       sidebarGroup: ["myFiles", "otherShare", "external", "favorites"],
@@ -1961,13 +2028,24 @@
   }
   function handleAuthResult(result) {
     if (!result || typeof result !== "object") return;
-    // R6: if we stored a CSRF state for this flow, the callback must echo it.
+    // R6-3: if a CSRF state is still stored for this tab (popup/opener flow),
+    // validate it with TTL and consume it; mismatch/expiry fails closed.
     var expectedState = null;
-    try { expectedState = sessionStorage.getItem("fnab:auth-state"); } catch (e) {}
+    try {
+      var rawState = sessionStorage.getItem("fnab:auth-state");
+      if (rawState) {
+        sessionStorage.removeItem("fnab:auth-state");
+        var st = JSON.parse(rawState);
+        if (st && typeof st.value === "string" && typeof st.at === "number" && Date.now() - st.at <= AUTH_STATE_TTL_MS) {
+          expectedState = st.value;
+        } else {
+          expectedState = "__expired__";
+        }
+      }
+    } catch (e) { expectedState = null; }
     if (expectedState) {
-      try { sessionStorage.removeItem("fnab:auth-state"); } catch (e) {}
       if (result.state !== expectedState) {
-        toast("授权校验失败，请重新发起授权");
+        toast("登录已失效，请重新开始");
         return;
       }
     }
@@ -1990,7 +2068,9 @@
     } else if (result.status === "cancel") {
       toast("已取消授权");
     } else {
-      toast(result.error === "access_denied" ? "只有管理员可以授权文件夹" : "授权未完成：" + (result.error || "未知原因"));
+      toast(result.error === "access_denied"
+        ? "只有管理员可以授权文件夹"
+        : (result.error === "state_mismatch" ? "登录已失效，请重新开始" : "授权未完成：" + (result.error || "未知原因")));
     }
   }
   function consumeAuthResult() {
@@ -2053,22 +2133,49 @@
       })
       .catch(function (e) { toast(e.message); if (checkbox) checkbox.checked = !checkbox.checked; });
   }
+  // R6-2: switches disable while saving, keep aria-checked in sync, and roll
+  // back to the previous value on failure (then refresh the authoritative state).
+  function setSwitchBox(el, on) {
+    el.checked = !!on;
+    el.setAttribute("aria-checked", on ? "true" : "false");
+  }
   function toggleRemoteLan() {
-    var box = this;
-    var value = box.checked;
+    var el = this;
+    var prev = !el.checked;
+    var value = el.checked;
+    el.disabled = true;
+    el.setAttribute("aria-checked", value ? "true" : "false");
     api("remote-lan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })
       .then(function (d) {
         state.allowRemoteLan = d.allowRemoteLan;
+        setSwitchBox(el, d.allowRemoteLan);
         toast(d.allowRemoteLan ? "已允许局域网访问远程端口" : "已改回仅本机访问");
       })
-      .catch(function (e) { box.checked = !value; toast(e.message); });
+      .catch(function (e) {
+        setSwitchBox(el, prev);
+        toast(((e && e.message) ? e.message + "；" : "") + "状态未知，点此重试");
+        refreshState().catch(function () {});
+      })
+      .then(function () { el.disabled = false; });
   }
   function toggleLoopback() {
-    var box = this;
-    var value = box.checked;
+    var el = this;
+    var prev = !el.checked;
+    var value = el.checked;
+    el.disabled = true;
+    el.setAttribute("aria-checked", value ? "true" : "false");
     api("loopback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allow: value }) })
-      .then(function (d) { state.allowLoopback = d.allowLoopback; toast(d.allowLoopback ? "已允许访问回环地址" : "已屏蔽回环地址"); })
-      .catch(function (e) { toast(e.message); box.checked = !value; });
+      .then(function (d) {
+        state.allowLoopback = d.allowLoopback;
+        setSwitchBox(el, d.allowLoopback);
+        toast(d.allowLoopback ? "已允许访问回环地址" : "已屏蔽回环地址");
+      })
+      .catch(function (e) {
+        setSwitchBox(el, prev);
+        toast(((e && e.message) ? e.message + "；" : "") + "状态未知，点此重试");
+        refreshState().catch(function () {});
+      })
+      .then(function () { el.disabled = false; });
   }
 
   // ---- boot ----
