@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null }) {
+export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null, onCallerIdle = null }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -22,6 +22,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   const roundTimeoutMs = rawRoundTimeout === undefined || rawRoundTimeout === ""
     ? DEFAULT_ROUND_TIMEOUT_MS
     : Math.max(0, Number(rawRoundTimeout) || 0);
+
+  function dropPendingForCaller(key) {
+    if (!onCallerIdle) return;
+    try { onCallerIdle(key); } catch { /* ignore */ }
+  }
 
   function getEntry(caller) {
     const key = callerKey(caller);
@@ -44,6 +49,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       command: wrapper && wrapper.command ? wrapper.command : process.execPath,
       nodeArgs: wrapper && Array.isArray(wrapper.prefix) ? [...wrapper.prefix, ...baseArgs] : baseArgs,
       onExit() {
+        // A late CDP response for the dead host must not reach the next host
+        // (whose SDK restarts request ids from 1).
+        dropPendingForCaller(entry.key);
         // Z10: pendingRounds values are { resolve, timer } objects, not bare
         // functions. Calling the object threw inside the exit handler and took
         // the whole bridge down when a remote script called process.exit().
@@ -94,6 +102,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         if (msg.type === "done") {
+          // The round is over; any still-pending forwarded CDP request from
+          // this host was abandoned by the script (or timed out in the SDK).
+          dropPendingForCaller(entry.key);
           if (entry.conn && !entry.conn.destroyed) {
             writeJsonLine(entry.conn, { type: "done", code: msg.code, ...(msg.failure ? { failure: msg.failure } : {}) });
           }
@@ -259,6 +270,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                         if (settled) return;
                         if (audit) audit.record({ event: "round.timeout", caller: entry.currentCaller, round: id });
                         try { entry.host.kill(); } catch { /* ignore */ }
+                        dropPendingForCaller(entry.key);
                         if (socket && !socket.destroyed) {
                           writeJsonLine(socket, { type: "out", stream: "stderr", chunk: `round timed out after ${roundTimeoutMs}ms\n` });
                           writeJsonLine(socket, {
@@ -275,6 +287,8 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     socket.once("close", () => {
                       if (entry.pendingRounds.has(id)) {
                         entry.host.kill();
+                        dropPendingForCaller(entry.key);
+                        if (audit) audit.record({ event: "round.end", caller: entry.currentCaller, round: id, code: 1, reason: "client-disconnect" });
                         entry.pendingRounds.delete(id);
                         finish();
                       }

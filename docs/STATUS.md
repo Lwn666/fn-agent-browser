@@ -1,12 +1,12 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-20 18:10（+08:00）
+更新时间：2026-12-20 22:20（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.10**，包 `dist/fn-agent-browser-1.2.10.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.10，含 QA 清单第 6 节）
-- 1.2.10：修复 1728 报告 Z16–Z18（接管期间路由冻结、SDK 长 CDP 调用不再被 30s 记账掐断、--repl 超时错位）；1.2.9 的 D1/D2/D5 复验通过。
+- 当前版本 **1.2.11**，包 `dist/fn-agent-browser-1.2.11.fpk`（已构建并提交；**待安装**：本会话运行在 lwn0609 用户下没有 sudo，需管理员执行 `appcenter-cli` 安装后 NAS 上才是 1.2.11，当前运行的是 1.2.10）。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.11，含 QA 清单第 6 节）
+- 1.2.11：处理 1914 报告附带观察（跨宿主迟到 CDP 回答串线 + 放弃请求内存回收 + client-disconnect 补记 round.end）；1914 报告复验 1.2.10 的 Z16–Z18 通过、无新发现。
 - 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
@@ -16,7 +16,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.10.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.11.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -285,6 +285,15 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
   - Z16：安装版源码私有实例（网关 dev + 夹具服务器）——接管前 route fulfill `ROUTED`（/only 命中 0）；hand-off 后 `SET=CLEAR=HANDOFF=EGO_TASK_SPACE_USER_IN_CONTROL`；手机 reload 命中真实服务器（hits=1）；hand-back 后页面显示 `SERVER`，再 goto /only 恢复 `ROUTED`
   - Z17：安装版 31 秒 `page.cdp("Runtime.evaluate", awaitPromise, timeout 45000)` → `Z17=31|ms=31011`
   - Z18：安装版 `FNAB_CLI_TIMEOUT_MS=400` 三行 `--repl --json` → 仅 1 个 `FNAB_CLI_TIMEOUT` 文档、无错位输出、rc=1
+
+## 1.2.11 已构建并验证（1914 报告附带观察；待安装）
+
+- 跨宿主迟到 CDP 回答串线（1.2.8 与 1.2.10 存在、1.2.9 因 30 秒清理不复现）：`CdpConnection.dropSdkPending(callerKey)` 删除该调用方在 `#sdkPending` 里的记账；`cdp-hub` / `profile-pool` 透传；`server.mjs` 在宿主 `onExit`、轮次超时杀宿主、客户端断开、以及 `done`（一轮结束）时调用 `onCallerIdle(key)`（`main.mjs` 接到 `cdp.dropSdkPending`）。旧宿主迟到的响应被丢弃，不再落到新宿主编号相同的请求上；被放弃请求占用的桥接内存也随轮次/宿主回收
+- 客户端中途断开时补写 `round.end`（`reason: "client-disconnect"`），审计不再缺结束事件
+- 1914 报告复验：1.2.10 的 Z16/Z17/Z18 全部通过、无新发现
+- 测试 148/148（新增 `test/stale-sdk.test.mjs` 2 项；另修了 3 个测试自身在并发下的竞态：`test/helpers.mjs` stopBridge 清理加重试、`bridge-peer-auth` 拒绝用例容忍代理提前关闭）
+- 私有实例 1.2.11 实测（仓库源码 + 仓库 CLI）：宿主 1 发 8 秒 `page.cdp` 请求，3.5 秒杀客户端；新宿主同样前缀的 6 秒请求 → `NEW-RESPONSE=222|ms=6007`，审计有 `round.end reason=client-disconnect`；对照安装版 1.2.10 源码同一脚本 → `NEW-RESPONSE=111|ms=5103`（迟到回答串线）且无 client-disconnect 记录
+- **待安装**：`sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser` → `install-fpk dist/fn-agent-browser-1.2.11.fpk` → `start fn-agent-browser`；装完后需在安装版上复测跨宿主串线、`round.end` 审计与基本回归
 
 ## 已知未完成（按报告优先级）
 

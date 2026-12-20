@@ -52,5 +52,7 @@ export async function stopBridge(home) {
   } catch {
     // no bridge running for this home
   }
-  await rm(home, { recursive: true, force: true });
+  // Chrome can still be flushing its profile dir right as the bridge exits;
+  // retry the removal instead of failing the test with ENOTEMPTY.
+  await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }

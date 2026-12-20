@@ -133,6 +133,11 @@ export function createProfilePool({ launch, onRestart, onHubCreated }) {
       const profileId = context && context.space ? context.space.profileId : "default";
       forProfile(profileId).forwardSdkMessage(rawJson, context);
     },
+    dropSdkPending(callerKey = null) {
+      for (const entry of entries.values()) {
+        if (entry.hub) entry.hub.dropSdkPending(callerKey);
+      }
+    },
     onEvent(fn) {
       register(listeners.event, fn);
     },

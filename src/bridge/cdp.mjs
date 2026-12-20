@@ -240,6 +240,18 @@ export class CdpConnection {
     this.#closeListeners.push(fn);
   }
 
+  /**
+   * Drop forwarded SDK requests belonging to a caller (or all when callerKey
+   * is null). Called when that caller's host process is replaced or a round
+   * ends: a late CDP response must not be delivered to a new host whose SDK
+   * restarts its request ids from 1.
+   */
+  dropSdkPending(callerKey = null) {
+    for (const [id, entry] of [...this.#sdkPending.entries()]) {
+      if (callerKey === null || entry.callerKey === callerKey) this.#sdkPending.delete(id);
+    }
+  }
+
   forwardSdkMessage(rawJson, context) {
     let msg;
     try {

@@ -299,6 +299,7 @@ async function main() {
       socketPath: socketPath(),
       hostScript,
       handleEgoCall: bindings.handleEgoCall,
+      onCallerIdle: (key) => cdp.dropSdkPending(key),
       authorizePeer,
       peerSecret,
       filePolicy: (caller) => {

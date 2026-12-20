@@ -92,6 +92,9 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
       if (!conn) return;
       conn.forwardSdkMessage(rawJson, context);
     },
+    dropSdkPending(callerKey = null) {
+      if (conn) conn.dropSdkPending(callerKey);
+    },
     onEvent(fn) {
       listeners.event.push(fn);
       if (conn) conn.onEvent(fn);
