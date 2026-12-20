@@ -1,10 +1,29 @@
 import { INTERACTIVE_ROLES, isRefNode, renderAxTree } from "./tree.mjs";
 
-const sessionCache = new Map();
+// R2: cache per CDP hub object, so a Chrome restart only drops the sessions of
+// that profile (resetSnapshotSessions(hubFor(profileId))) and other profiles'
+// snapshots keep their warm sessions.
+const sessionCaches = new WeakMap();
+const knownCdps = new Set();
 
-/** R2: drop cached page sessions (called when Chrome exits/restarts). */
-export function resetSnapshotSessions() {
-  sessionCache.clear();
+function sessionCacheFor(cdp) {
+  let cache = sessionCaches.get(cdp);
+  if (!cache) {
+    cache = new Map();
+    sessionCaches.set(cdp, cache);
+    knownCdps.add(cdp);
+  }
+  return cache;
+}
+
+/** R2: drop cached page sessions for one hub, or all hubs when omitted. */
+export function resetSnapshotSessions(cdp) {
+  if (cdp) {
+    sessionCaches.delete(cdp);
+    return;
+  }
+  for (const c of knownCdps) sessionCaches.delete(c);
+  knownCdps.clear();
 }
 
 const ROLE_MAP = new Map([
@@ -30,11 +49,12 @@ function snapshotError(message, code = "EGO_SNAPSHOT_FAILED") {
 }
 
 async function ensureSession(cdp, targetId) {
-  let sessionId = sessionCache.get(targetId);
+  const cache = sessionCacheFor(cdp);
+  let sessionId = cache.get(targetId);
   if (sessionId) return sessionId;
   const attached = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   sessionId = attached.sessionId;
-  sessionCache.set(targetId, sessionId);
+  cache.set(targetId, sessionId);
   return sessionId;
 }
 

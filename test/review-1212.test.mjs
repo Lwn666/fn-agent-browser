@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createState } from "../src/bridge/state.mjs";
+import { createState, createSpace } from "../src/bridge/state.mjs";
+import { createBindings } from "../src/bridge/bindings.mjs";
 import { isBlockedAddress, isBlockedUrl, isBlockedHostResolved } from "../src/bridge/netpolicy.mjs";
 import { CdpConnection } from "../src/bridge/cdp.mjs";
 import { createBridge } from "../src/bridge/server.mjs";
@@ -313,4 +314,120 @@ test("M4: re-auth on a pooled remote connection cannot switch token identity", a
   const revokedFatal = await waitFor(c2.lines, (m) => m.type === "fatal");
   assert.match(revokedFatal.message, /invalid or revoked token/);
   c2.socket.destroy();
+});
+
+function makeFakeBindings({ failTargets = false } = {}) {
+  const state = createState({ stateFile: null });
+  state.addSpace(createSpace({ id: 1, name: "s", profileId: "default", profileName: "Default", tabs: ["tabA"] }));
+  const sent = [];
+  const handlers = { sdk: [] };
+  let forwarded = 0;
+  const cdp = {
+    onEvent() {},
+    onSdkMessage(fn) { handlers.sdk.push(fn); },
+    onSdkSendError() {},
+    onSdkResponse() {},
+    send: async (method, params, sid) => {
+      sent.push({ method, sid });
+      if (method === "Target.getTargets" && failTargets) throw new Error("hub busy");
+      return { targetInfos: [] };
+    },
+    forwardSdkMessage() { forwarded += 1; },
+    profiles: () => ["default"],
+  };
+  const bindings = createBindings({ state, cdp, allowLoopback: true });
+  return { bindings, state, sent, handlers, forwarded: () => forwarded };
+}
+
+test("H2: authorizeSdkCdp fails closed when Target.getTargets throws", async () => {
+  const { bindings, handlers, forwarded } = makeFakeBindings({ failTargets: true });
+  // First call wires the SDK listener.
+  await bindings.handleEgoCall({ method: "getBrowserVersion" }, { caller: { kind: "local" } });
+  handlers.sdk[0](JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "sidX", targetInfo: { type: "page", targetId: "tabOther" } } }));
+  const sentToHost = [];
+  const result = await bindings.handleEgoCall(
+    { method: "sendCDPMessage", spaceId: 1, args: [JSON.stringify({ id: 1, method: "Runtime.evaluate", sessionId: "sidX", params: { expression: "1" } })] },
+    { caller: { kind: "local" }, sendToHost: (m) => sentToHost.push(m) },
+  );
+  const err = sentToHost.find((m) => m.type === "cdpSendError");
+  assert.ok(err, "must deny with an error");
+  assert.match(err.message, /Unable to verify CDP session sidX ownership/);
+  assert.equal(forwarded(), 0, "must not forward the CDP message");
+  assert.ok(result.ok);
+});
+
+test("M1: Target.attachedToTarget registers the session before Fetch.enable", async () => {
+  const { bindings, handlers, sent } = makeFakeBindings();
+  await bindings.handleEgoCall({ method: "setRoute", spaceId: 1, args: ["*/x", "abort"] }, { caller: { kind: "local" } });
+  handlers.sdk[0](JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "sidNew", targetInfo: { type: "page", targetId: "tabA" } } }));
+  assert.ok(sent.some((s) => s.method === "Fetch.enable" && s.sid === "sidNew"), "Fetch.enable must be sent for the new session");
+});
+
+test("L1: remote-client --repl stops after a round timeout", async (t) => {
+  let runs = 0;
+  let sock = null;
+  const server = net.createServer((socket) => {
+    sock = socket;
+    let buf = "";
+    socket.on("data", (c) => {
+      buf += c;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.type === "auth") socket.write(`${JSON.stringify({ type: "authed", name: "m", id: "x" })}\n`);
+        else if (msg.type === "run") runs += 1;
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(async () => {
+    try { sock?.destroy(); } catch { /* ignore */ }
+    await new Promise((r) => server.close(r));
+  });
+  const child = spawn(
+    process.execPath,
+    [path.join(root, "remote-client.mjs"), "--repl", "--remote", `127.0.0.1:${server.address().port}`, "--token", "fnab_x"],
+    { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, FNAB_CLI_TIMEOUT_MS: "250" } },
+  );
+  t.after(() => { try { child.kill("SIGKILL"); } catch { /* ignore */ } });
+  let stderr = "";
+  child.stderr.on("data", (c) => (stderr += c));
+  child.stdin.write("console.log(1)\nconsole.log(2)\nconsole.log(3)\n");
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("timeout"), 5000);
+    child.once("exit", (c) => { clearTimeout(timer); resolve(c); });
+  });
+  assert.equal(code, 1, `expected rc=1, stderr=${stderr}`);
+  assert.equal((stderr.match(/round timed out/g) || []).length, 1);
+  assert.equal(runs, 1, "must not send further lines after timeout");
+});
+
+test("L3: uninstall_callback rejects dot-dot paths and removes ..?* entries", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-l3-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const script = path.join(root, "fpk/cmd/uninstall_callback");
+  const appdata = path.join(dir, "@appdata", "fn-agent-browser");
+  await mkdir(path.join(appdata, "sub"), { recursive: true });
+  for (const name of ["keep.txt", ".hidden", "..dotdot", "sub/x"]) await writeFile(path.join(appdata, name), "x");
+  const del = spawnSync("bash", [script], {
+    env: { ...process.env, TRIM_PKGVAR: appdata, wizard_data_action: "delete" },
+    encoding: "utf8",
+  });
+  assert.equal(del.status, 0);
+  assert.equal(existsSync(path.join(appdata, "keep.txt")), false);
+  assert.equal(existsSync(path.join(appdata, ".hidden")), false);
+  assert.equal(existsSync(path.join(appdata, "..dotdot")), false);
+  // A path containing /../ is refused even when it ends with the expected suffix.
+  await writeFile(path.join(appdata, "marker.txt"), "keep");
+  const sneaky = `${appdata}/../fn-agent-browser`;
+  const bad = spawnSync("bash", [script], {
+    env: { ...process.env, TRIM_PKGVAR: sneaky, wizard_data_action: "delete" },
+    encoding: "utf8",
+  });
+  assert.equal(bad.status, 0);
+  assert.match(bad.stdout, /路径异常/);
+  assert.equal(existsSync(path.join(appdata, "marker.txt")), true);
 });

@@ -92,23 +92,47 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   const routesBySpace = new Map();
 
   // R1: route patterns run on every intercepted request URL; reject inputs that
-  // are trivially able to hang the event loop (nested quantifiers / huge).
+  // are trivially able to hang the event loop (nested quantifiers / huge /
+  // overlapping alternations under a quantifier like (a|aa)+).
   function looksCatastrophic(source) {
     if (typeof source !== "string" || source.length > 512) return true;
-    // nested quantifier heuristic: (a+)+, (.*)*, (\d+){2,}, etc.
+    // nested quantifier heuristic: (a+)+, ((a+))+, (.*)*, (\d+){2,}, etc.
     if (/\((?:\\.|[^()\\])*[+*](?:\\.|[^()\\])*\)\s*(?:[+*]|\{\d+,?\d*\})/.test(source)) return true;
     if (/(?:[+*]|\{\d+,?\d*\})\s*(?:[+*]|\{\d+,?\d*\})/.test(source)) return true;
+    // quantified alternation whose branches share a prefix/suffix: (a|aa)+
+    const alt = /\(([^()|]+)\|([^()|]+)\)\s*(?:[+*]|\{\d+,?\d*\})/g;
+    let match;
+    while ((match = alt.exec(source))) {
+      const a = match[1], b = match[2];
+      if (a.startsWith(b) || b.startsWith(a) || a.endsWith(b) || b.endsWith(a)) return true;
+    }
     return false;
+  }
+
+  // R1: linear-time glob matching for string patterns with `*` (no backtracking).
+  function matchGlob(pattern, text) {
+    const parts = pattern.split("*");
+    if (parts.length === 1) return text === pattern;
+    if (!text.startsWith(parts[0])) return false;
+    let pos = parts[0].length;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      const idx = text.indexOf(part, pos);
+      if (idx < 0) return false;
+      pos = idx + part.length;
+    }
+    const last = parts[parts.length - 1];
+    return text.endsWith(last) && pos <= text.length - last.length;
   }
 
   function compileRoute(pattern, action) {
     let matcher = null;
     if (typeof pattern === "string" && pattern.length > 0) {
       if (pattern.includes("*")) {
-        const collapsed = pattern.replace(/\*+/g, "*");
+        const collapsed = pattern.replace(/\*+/g, "*").toLowerCase();
         if (collapsed.length > 512) return null;
-        const escaped = collapsed.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-        matcher = { regex: new RegExp(`^${escaped}$`, "i") };
+        matcher = { glob: collapsed };
       } else {
         if (pattern.length > 2048) return null;
         matcher = { needle: pattern.toLowerCase() };
@@ -148,7 +172,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     if (!rules || rules.length === 0) return null;
     for (const rule of rules) {
       const m = rule.matcher;
-      if (m.regex ? m.regex.test(url) : url.toLowerCase().includes(m.needle)) {
+      if (m.regex ? m.regex.test(url) : m.glob ? matchGlob(m.glob, url.toLowerCase()) : url.toLowerCase().includes(m.needle)) {
         return rule.action;
       }
     }
@@ -813,6 +837,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const rules = (routesBySpace.get(space.id) || []).filter((rule) => {
           const a = rule.matcher, b = probe.matcher;
           if (a.regex && b.regex) return a.regex.source !== b.regex.source || a.regex.flags !== b.regex.flags;
+          if (a.glob && b.glob) return a.glob !== b.glob;
           if (a.needle && b.needle) return a.needle !== b.needle;
           return true;
         });
@@ -1118,8 +1143,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   // profile's first Chrome launch must not wipe the other profiles' sessions
   // (that silently interrupted their running rounds).
   function resetSessions(profileId) {
-    // R2: snapshot sessions belong to the old Chrome connection.
-    try { resetSnapshotSessions(); } catch { /* ignore */ }
+    // R2: only the restarted profile's hub loses its snapshot sessions.
+    try {
+      if (profileId) resetSnapshotSessions(hubFor(profileId));
+      else resetSnapshotSessions();
+    } catch { /* ignore */ }
     if (!profileId) {
       sessionToTarget.clear();
       policyApplied.clear();

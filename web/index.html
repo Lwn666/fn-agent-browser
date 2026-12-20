@@ -1074,7 +1074,7 @@
     }
   }
 
-  function gestureEnd(id, clientX, clientY) {
+  function gestureEnd(id, clientX, clientY, cancelled) {
     if (!pointers.has(id)) return;
     // R6-1: up/cancel remove the pointer unconditionally by id, independent of
     // where the finger/pointer ended up.
@@ -1087,11 +1087,14 @@
     if (pointers.size === 0 && drag) {
       var d = drag;
       drag = null;
-      if (d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
+      // R6-1: a cancelled gesture (pointercancel/lostpointercapture/touchcancel
+      // — lock screen, call, notification shade, backgrounding) must never
+      // fire a click or inertia scroll.
+      if (!cancelled && d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
       var dxEnd = (clientX === undefined ? d.startX : clientX) - d.startX;
       var dyEnd = (clientY === undefined ? d.startY : clientY) - d.startY;
       var endDist = Math.hypot(dxEnd, dyEnd);
-      if (d.moved && !d.multi && !d.mouse && endDist > TOUCH_SLOP) {
+      if (!cancelled && d.moved && !d.multi && !d.mouse && endDist > TOUCH_SLOP) {
         // A short drag may have ended without a final pointermove: flush the
         // remaining scroll delta so the page does not feel stuck.
         if (isUserControl() && view.zoom <= 1.01) {
@@ -1108,7 +1111,7 @@
           }
         }
       }
-      if (!d.moved && !d.multi && Date.now() - d.at < TAP_MAX_MS) {
+      if (!cancelled && !d.moved && !d.multi && Date.now() - d.at < TAP_MAX_MS) {
         // Taps on the picture always belong to the remote page; only the
         // #chromeToggle button shows or hides the bars (user requirement).
         if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
@@ -1117,7 +1120,7 @@
           if (pt && pt.inside) { sendInput({ type: "click", x: pt.x, y: pt.y }); checkFocusAfterClick(); }
         }
       }
-      if (d.inertia && !d.mouse && view.zoom <= 1.01 && !d.multi) startInertia(d.inertia);
+      if (!cancelled && d.inertia && !d.mouse && view.zoom <= 1.01 && !d.multi) startInertia(d.inertia);
     } else if (pointers.size === 1 && !gesture) {
       // One finger lifted after a pinch: keep the remaining finger as a pan
       // without producing a tap click.
@@ -1153,10 +1156,10 @@
       gestureEnd(ev.pointerId, ev.clientX, ev.clientY);
     });
     stage.addEventListener("pointercancel", function (ev) {
-      gestureEnd(ev.pointerId);
+      gestureEnd(ev.pointerId, undefined, undefined, true);
     });
     stage.addEventListener("lostpointercapture", function (ev) {
-      gestureEnd(ev.pointerId);
+      gestureEnd(ev.pointerId, undefined, undefined, true);
     });
   } else {
     // Fallback touch path for old WebViews.
@@ -1184,7 +1187,7 @@
     });
     stage.addEventListener("touchcancel", function (ev) {
       var changed = ev.changedTouches;
-      for (var i = 0; i < changed.length; i++) gestureEnd("t" + changed[i].identifier);
+      for (var i = 0; i < changed.length; i++) gestureEnd("t" + changed[i].identifier, undefined, undefined, true);
     });
   }
   // R6-1: OS/browser interrupts (lock screen, call, notification shade, tab
@@ -2029,25 +2032,32 @@
   function handleAuthResult(result) {
     if (!result || typeof result !== "object") return;
     // R6-3: if a CSRF state is still stored for this tab (popup/opener flow),
-    // validate it with TTL and consume it; mismatch/expiry fails closed.
+    // validate it with TTL and consume it; mismatch/expiry fails closed. The
+    // same-tab redirect flow has already been validated and consumed by
+    // auth-callback.html, so an empty key here is normal and not an error.
     var expectedState = null;
+    var stateInvalid = false;
+    var stateNow = Date.now();
     try {
       var rawState = sessionStorage.getItem("fnab:auth-state");
       if (rawState) {
         sessionStorage.removeItem("fnab:auth-state");
-        var st = JSON.parse(rawState);
-        if (st && typeof st.value === "string" && typeof st.at === "number" && Date.now() - st.at <= AUTH_STATE_TTL_MS) {
+        var st = null;
+        try { st = JSON.parse(rawState); } catch (e) { st = null; }
+        var age = st && typeof st.at === "number" ? stateNow - st.at : -1;
+        if (st && typeof st.value === "string" && st.value.length > 0 && age >= 0 && age <= AUTH_STATE_TTL_MS) {
           expectedState = st.value;
         } else {
-          expectedState = "__expired__";
+          stateInvalid = true;
         }
       }
-    } catch (e) { expectedState = null; }
-    if (expectedState) {
-      if (result.state !== expectedState) {
-        toast("登录已失效，请重新开始");
-        return;
-      }
+    } catch (e) {
+      // sessionStorage unavailable: fail closed instead of skipping the check.
+      stateInvalid = true;
+    }
+    if (stateInvalid || (expectedState !== null && result.state !== expectedState)) {
+      toast("登录已失效，请重新开始");
+      return;
     }
     if (result.status === "success") {
       var paths = Array.isArray(result.path) ? result.path.filter(function (p) { return typeof p === "string" && p; }) : [];
@@ -2123,6 +2133,11 @@
       .catch(function (e) { toast(e.message); });
   }
   function saveMcp(patch, checkbox, done) {
+    var prev = checkbox ? !checkbox.checked : null;
+    if (checkbox) {
+      checkbox.disabled = true;
+      checkbox.setAttribute("aria-checked", checkbox.checked ? "true" : "false");
+    }
     api("mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
       .then(function (d) {
         state.mcp = d.mcp;
@@ -2131,7 +2146,12 @@
         renderSheet();
         if (typeof done === "function") done(d);
       })
-      .catch(function (e) { toast(e.message); if (checkbox) checkbox.checked = !checkbox.checked; });
+      .catch(function (e) {
+        toast(e.message);
+        if (checkbox) setSwitchBox(checkbox, prev);
+        refreshState().catch(function () {});
+      })
+      .then(function () { if (checkbox) checkbox.disabled = false; });
   }
   // R6-2: switches disable while saving, keep aria-checked in sync, and roll
   // back to the previous value on failure (then refresh the authoritative state).
@@ -2154,7 +2174,7 @@
       .catch(function (e) {
         setSwitchBox(el, prev);
         toast(((e && e.message) ? e.message + "；" : "") + "状态未知，点此重试");
-        refreshState().catch(function () {});
+        refreshState().then(function () { setSwitchBox(el, state.allowRemoteLan); }).catch(function () {});
       })
       .then(function () { el.disabled = false; });
   }
@@ -2173,7 +2193,7 @@
       .catch(function (e) {
         setSwitchBox(el, prev);
         toast(((e && e.message) ? e.message + "；" : "") + "状态未知，点此重试");
-        refreshState().catch(function () {});
+        refreshState().then(function () { setSwitchBox(el, state.allowLoopback); }).catch(function () {});
       })
       .then(function () { el.disabled = false; });
   }

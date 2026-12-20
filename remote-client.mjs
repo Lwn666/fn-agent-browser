@@ -163,4 +163,5 @@ if (repl) {
   }
   rl.close();
   if (!socket.destroyed) socket.end();
+  if (replClosed) process.exit(process.exitCode || 1);
 }

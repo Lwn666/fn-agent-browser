@@ -51,8 +51,10 @@
     } catch (e) {
       stored = null;
     }
-    var valid = !!(stored && typeof stored === "object" && typeof stored.value === "string" &&
-      typeof stored.at === "number" && Date.now() - stored.at <= AUTH_STATE_TTL_MS &&
+    var nowState = Date.now();
+    var stateAge = stored && typeof stored.at === "number" ? nowState - stored.at : -1;
+    var valid = !!(stored && typeof stored === "object" && typeof stored.value === "string" && stored.value.length > 0 &&
+      typeof stored.at === "number" && stateAge >= 0 && stateAge <= AUTH_STATE_TTL_MS &&
       result && typeof result.state === "string" && result.state === stored.value);
     if (!valid) {
       result = { status: "error", error: "state_mismatch" };
