@@ -16,7 +16,7 @@ test("launches headless shell, speaks CDP, and restores SDK message ids", async 
       cdp.close();
     } catch {}
     await chrome.close();
-    await rm(userDataDir, { recursive: true, force: true });
+    await rm(userDataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   const version = await cdp.send("Browser.getVersion");
@@ -49,7 +49,7 @@ test("ignores a stale DevToolsActivePort left by a previous run", async (t) => {
   t.after(async () => {
     try { cdp.close(); } catch {}
     await chrome.close();
-    await rm(userDataDir, { recursive: true, force: true });
+    await rm(userDataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
   const version = await cdp.send("Browser.getVersion");
   assert.match(version.product, /159\.0\.8154\.112/);
@@ -59,7 +59,7 @@ test("stale profile locks do not kill an unrelated process", async (t) => {
   const { clearStaleProfileState } = await import("../src/bridge/chrome.mjs");
   const { symlink } = await import("node:fs/promises");
   const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-lock-"));
-  t.after(() => rm(userDataDir, { recursive: true, force: true }));
+  t.after(() => rm(userDataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const host = (await import("node:os")).hostname();
   await symlink(`${host}-${process.pid}`, path.join(userDataDir, "SingletonLock")).catch(() => {});
   await clearStaleProfileState(userDataDir);
