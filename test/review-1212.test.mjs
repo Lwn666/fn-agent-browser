@@ -242,3 +242,75 @@ test("M5: gateway rejects malformed JSON bodies and bad authorized/mcp inputs", 
   assert.equal((await call("DELETE", `/api/profiles/${prof.id}`)).status, 409);
   assert.equal((await call("GET", "/api/profiles")).data.profiles.some((p) => p.id === prof.id), true);
 });
+
+test("M4: re-auth on a pooled remote connection cannot switch token identity", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-m4b-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const socketPath = path.join(dir, "bridge.sock");
+  const tokens = { tokA: { id: "A", name: "a", profileId: "pa" }, tokB: { id: "B", name: "b", profileId: "pb" } };
+  let revoked = false;
+  const bridge = createBridge({
+    socketPath,
+    hostScript: "unused.mjs",
+    handleEgoCall: async () => ({ ok: true, value: null }),
+    remote: { verifyToken: (tok) => (revoked ? null : tokens[tok] || null) },
+  });
+  await bridge.listen();
+  const port = await new Promise((resolve) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+  await bridge.listenRemote({ port, host: "127.0.0.1" });
+  t.after(() => bridge.close());
+
+  const connect = () =>
+    new Promise((resolve, reject) => {
+      const s = net.createConnection({ host: "127.0.0.1", port });
+      const lines = [];
+      let buf = "";
+      s.on("data", (c) => {
+        buf += c;
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          lines.push(JSON.parse(buf.slice(0, i)));
+          buf = buf.slice(i + 1);
+        }
+      });
+      s.once("connect", () => resolve({ socket: s, lines }));
+      s.once("error", reject);
+    });
+  const waitFor = async (lines, pred, ms = 2000) => {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      const found = lines.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`timeout; lines=${JSON.stringify(lines)}`);
+  };
+
+  const c1 = await connect();
+  c1.socket.write(`${JSON.stringify({ type: "auth", token: "tokA", client: "mcp" })}\n`);
+  const first = await waitFor(c1.lines, (m) => m.type === "authed");
+  assert.equal(first.id, "A");
+  // Same connection re-auth with a *different* valid token must be refused.
+  c1.socket.write(`${JSON.stringify({ type: "auth", token: "tokB", client: "mcp" })}\n`);
+  const mismatch = await waitFor(c1.lines, (m) => m.type === "fatal");
+  assert.match(mismatch.message, /token mismatch/);
+  c1.socket.destroy();
+
+  const c2 = await connect();
+  c2.socket.write(`${JSON.stringify({ type: "auth", token: "tokA", client: "mcp" })}\n`);
+  await waitFor(c2.lines, (m) => m.type === "authed");
+  // Same token re-auth works, but once revoked it is rejected.
+  c2.socket.write(`${JSON.stringify({ type: "auth", token: "tokA", client: "mcp" })}\n`);
+  await waitFor(c2.lines, (m, i) => m.type === "authed" && c2.lines.indexOf(m) >= 1);
+  revoked = true;
+  c2.socket.write(`${JSON.stringify({ type: "auth", token: "tokA", client: "mcp" })}\n`);
+  const revokedFatal = await waitFor(c2.lines, (m) => m.type === "fatal");
+  assert.match(revokedFatal.message, /invalid or revoked token/);
+  c2.socket.destroy();
+});

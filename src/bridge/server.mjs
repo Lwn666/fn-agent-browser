@@ -185,15 +185,20 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         if (msg.type === "auth" && mode === "remote") {
           // M4: re-validate the token on an already-trusted pooled connection
           // (the MCP server sends this before serving each HTTP request).
+          // A connection may not switch identity mid-stream: the token must be
+          // the exact one this connection authenticated with, and must still
+          // map to the same token id.
+          if (typeof msg.token !== "string" || !peerToken || msg.token !== peerToken) {
+            writeJsonLine(socket, { type: "fatal", message: "connection token mismatch" });
+            socket.end();
+            return;
+          }
           const identity = remote && remote.verifyToken ? remote.verifyToken(msg.token) : null;
-          if (!identity) {
+          if (!identity || (caller.tokenId && identity.id !== caller.tokenId)) {
             writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
             socket.end();
             return;
           }
-          peerToken = msg.token;
-          caller.tokenId = identity.id;
-          caller.tokenName = identity.name;
           caller.profileId = identity.profileId || "default";
           if (typeof msg.client === "string" && /^[a-z0-9_-]{1,20}$/i.test(msg.client)) caller.client = msg.client.toLowerCase();
           writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
