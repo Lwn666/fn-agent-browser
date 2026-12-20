@@ -1,12 +1,12 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-20 22:20（+08:00）
+更新时间：2026-12-20 23:20（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.11**，包 `dist/fn-agent-browser-1.2.11.fpk`（已构建并提交；**待安装**：本会话运行在 lwn0609 用户下没有 sudo，需管理员执行 `appcenter-cli` 安装后 NAS 上才是 1.2.11，当前运行的是 1.2.10）。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.11，含 QA 清单第 6 节）
-- 1.2.11：处理 1914 报告附带观察（跨宿主迟到 CDP 回答串线 + 放弃请求内存回收 + client-disconnect 补记 round.end）；1914 报告复验 1.2.10 的 Z16–Z18 通过、无新发现。
+- 当前版本 **1.2.12**，包 `dist/fn-agent-browser-1.2.12.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.12，含 QA 清单第 6 节）
+- 1.2.12：补安装引导 wizard/install 与卸载向导 wizard/uninstall（保留/删除数据），uninstall_init 停服务、uninstall_callback 按选择清理数据；1.2.11 处理了 1914 报告附带观察（跨宿主迟到回答串线等），已安装。
 - 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
@@ -15,9 +15,11 @@
 
 ```bash
 node scripts/build-fpk.mjs
-sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.11.fpk
+sudo -n /usr/trim/bin/appcenter-cli stop fn-agent-browser
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.12.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
+# 注意：1.2.12 起有 wizard/uninstall，`appcenter-cli uninstall` 会提示从 Web UI 卸载
+# （Web/App 应用中心卸载时可选择保留数据或删除全部数据）
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
 
@@ -286,14 +288,23 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
   - Z17：安装版 31 秒 `page.cdp("Runtime.evaluate", awaitPromise, timeout 45000)` → `Z17=31|ms=31011`
   - Z18：安装版 `FNAB_CLI_TIMEOUT_MS=400` 三行 `--repl --json` → 仅 1 个 `FNAB_CLI_TIMEOUT` 文档、无错位输出、rc=1
 
-## 1.2.11 已构建并验证（1914 报告附带观察；待安装）
+## 1.2.11 已安装（1914 报告附带观察）
 
 - 跨宿主迟到 CDP 回答串线（1.2.8 与 1.2.10 存在、1.2.9 因 30 秒清理不复现）：`CdpConnection.dropSdkPending(callerKey)` 删除该调用方在 `#sdkPending` 里的记账；`cdp-hub` / `profile-pool` 透传；`server.mjs` 在宿主 `onExit`、轮次超时杀宿主、客户端断开、以及 `done`（一轮结束）时调用 `onCallerIdle(key)`（`main.mjs` 接到 `cdp.dropSdkPending`）。旧宿主迟到的响应被丢弃，不再落到新宿主编号相同的请求上；被放弃请求占用的桥接内存也随轮次/宿主回收
 - 客户端中途断开时补写 `round.end`（`reason: "client-disconnect"`），审计不再缺结束事件
 - 1914 报告复验：1.2.10 的 Z16/Z17/Z18 全部通过、无新发现
 - 测试 148/148（新增 `test/stale-sdk.test.mjs` 2 项；另修了 3 个测试自身在并发下的竞态：`test/helpers.mjs` stopBridge 清理加重试、`bridge-peer-auth` 拒绝用例容忍代理提前关闭）
 - 私有实例 1.2.11 实测（仓库源码 + 仓库 CLI）：宿主 1 发 8 秒 `page.cdp` 请求，3.5 秒杀客户端；新宿主同样前缀的 6 秒请求 → `NEW-RESPONSE=222|ms=6007`，审计有 `round.end reason=client-disconnect`；对照安装版 1.2.10 源码同一脚本 → `NEW-RESPONSE=111|ms=5103`（迟到回答串线）且无 client-disconnect 记录
-- **待安装**：`sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser` → `install-fpk dist/fn-agent-browser-1.2.11.fpk` → `start fn-agent-browser`；装完后需在安装版上复测跨宿主串线、`round.end` 审计与基本回归
+- 安装：`dist/fn-agent-browser-1.2.11.fpk` 已由管理员于 23:11 安装并运行（version.txt=1.2.11）；1.2.12 在此基础上补安装/卸载向导并安装
+
+## 1.2.12 已安装（安装引导 + 卸载数据选择）
+
+- 安装引导：`fpk/wizard/install`（stepTitle「安装 Agent 浏览器」，tips：应用用途 / 首次使用三步 / 默认安全设置与数据位置与卸载默认保留）；`cmd/install_callback` 写入安装日志提示
+- 卸载向导：`fpk/wizard/uninstall`（stepTitle「卸载 Agent 浏览器」，radio `wizard_data_action` 默认 `keep`，可选 `delete`；提示保留项与共享目录不受影响）
+- 卸载脚本：`cmd/uninstall_init` 先 `main stop` 停桥接/Chrome/看门狗；`cmd/uninstall_callback` 默认保留 `@appdata/fn-agent-browser`，仅 `wizard_data_action=delete` 且路径确认为 `*/@appdata/fn-agent-browser` 时清空（隐藏文件一并清理）
+- 测试 151/151（新增 `test/wizard.test.mjs` 3 项：wizard JSON 结构、keep/delete/路径防护、uninstall_init 调用 stop）
+- 安装版 1.2.12 实测：`dist/fn-agent-browser-1.2.12.fpk` 含 `wizard/install`、`wizard/uninstall`；安装后 `/var/apps/fn-agent-browser/wizard/{install,uninstall}` 存在且为最新内容；`fn-agent-browser --version`/bridgeInfo 均为 1.2.12、运行正常；appcenter-cli uninstall 现在提示「Failed to uninstall ..., please uninstall it from Web UI.」（说明卸载向导已生效，需在 Web/App 应用中心里选保留/删除数据）；用假数据目录直接跑安装版 `uninstall_callback`：keep 保留全部文件（含隐藏文件）、delete 清空目录
+- 注意：因为有了 `wizard/uninstall`，`appcenter-cli uninstall` 不能再非交互卸载；开发侧换包可用 Web UI 卸载（可选保留/删除数据）后 `install-fpk`，或直接 `install-fpk` 覆盖升级
 
 ## 已知未完成（按报告优先级）
 

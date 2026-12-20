@@ -60,7 +60,9 @@ function main() {
   cpSync(path.join(root, "fpk/manifest"), path.join(stage, "manifest"));
   for (const name of readdirSync(path.join(root, "fpk"))) {
     if (name === "manifest" || name === "cmd" || name === "config" || name === "bin" || name === "app") continue;
-    cpSync(path.join(root, "fpk", name), path.join(stage, name));
+    const src = path.join(root, "fpk", name);
+    if (statSync(src).isDirectory()) cpSync(src, path.join(stage, name), { recursive: true });
+    else cpSync(src, path.join(stage, name));
   }
   cpSync(path.join(root, "fpk/config"), path.join(stage, "config"), { recursive: true });
   cpSync(path.join(root, "fpk/cmd"), path.join(stage, "cmd"), { recursive: true });

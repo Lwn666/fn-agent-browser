@@ -1,5 +1,7 @@
 #!/bin/bash
-
-### This script is called after the user uninstalls the application.
-
+# 卸载前：先停掉桥接、Chrome 与看门狗，避免删除程序文件时进程仍在运行。
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
+if [ -x "$SCRIPT_DIR/main" ]; then
+    "$SCRIPT_DIR/main" stop >/dev/null 2>&1 || true
+fi
 exit 0

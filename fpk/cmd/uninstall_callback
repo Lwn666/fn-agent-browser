@@ -1,5 +1,29 @@
 #!/bin/bash
+# 卸载完成：按卸载向导的选择决定是否清理应用数据（默认保留）。
+# 保留（wizard_data_action=keep，默认）：state.json（授权用户/令牌）、审计日志、
+#   Chrome Profile（登录态与 Cookie）等留在 TRIM_PKGVAR，重新安装后可继续使用。
+# 删除（wizard_data_action=delete）：清空应用数据目录；共享目录 @appshare 不动。
+set -u
 
-### This script is called after the user uninstalls the application.
+if [ "${wizard_data_action:-keep}" != "delete" ]; then
+    echo "Agent 浏览器已卸载；应用数据保留在 ${TRIM_PKGVAR:-@appdata/fn-agent-browser}"
+    exit 0
+fi
 
+if [ -z "${TRIM_PKGVAR:-}" ] || [ "${TRIM_PKGVAR}" = "/" ] || [ "${TRIM_PKGVAR}" = "/vol1/@appdata" ]; then
+    echo "未找到有效的应用数据目录，跳过数据删除"
+    exit 0
+fi
+case "$TRIM_PKGVAR" in
+    */@appdata/fn-agent-browser) ;;
+    *)
+        echo "数据目录路径异常（${TRIM_PKGVAR}），为安全起见跳过删除"
+        exit 0
+        ;;
+esac
+
+echo "正在删除应用数据目录：${TRIM_PKGVAR}"
+rm -rf "${TRIM_PKGVAR:?}/"* 2>/dev/null || true
+rm -rf "${TRIM_PKGVAR:?}/".[!.]* 2>/dev/null || true
+echo "应用数据已删除"
 exit 0

@@ -1,0 +1,38 @@
+[
+  {
+    "stepTitle": "卸载 Agent 浏览器",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "程序文件会被移除。应用数据目录 @appdata/fn-agent-browser 里的授权用户、远程令牌、操作日志、任务截图以及浏览器 Profile（登录态与 Cookie）默认保留，重新安装后可以继续使用。"
+      },
+      {
+        "type": "tips",
+        "helpText": "「应用文件/fn-agent-browser」（@appshare/fn-agent-browser）共享目录里的下载文件不受影响；如需清理请到文件管理里手动删除。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_data_action",
+        "label": "数据处理",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留数据（推荐）—— 重新安装后可继续使用授权、令牌与浏览器登录态",
+            "value": "keep"
+          },
+          {
+            "label": "删除全部数据 —— 永久删除应用数据目录（授权、令牌、登录态、日志、截图）",
+            "value": "delete"
+          }
+        ],
+        "rules": [
+          {
+            "required": true,
+            "message": "请选择数据处理方式"
+          }
+        ],
+        "helpText": "选择「删除全部数据」后无法恢复；共享目录里的文件不会被删除。"
+      }
+    ]
+  }
+]

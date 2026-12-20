@@ -1,5 +1,4 @@
 #!/bin/bash
-
-### This script is called after the user installs the application.
-
+# 安装完成后的简短指引（安装向导里也会显示，这里同时写入安装日志）。
+echo "Agent 浏览器已安装。打开应用 →「授权」勾选本机用户；远程接入请在「远程令牌」里为每个 Agent 创建独立令牌。"
 exit 0
