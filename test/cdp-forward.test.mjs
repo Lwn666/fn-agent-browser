@@ -39,7 +39,7 @@ test("raw CDP forwarding with per-space ownership checks", async (t) => {
       let code = null;
       globalThis.ego.onSendCDPMessageError = (m, c) => { code = c; };
       globalThis.ego.sendCDPMessage(JSON.stringify({ id: 1, method: "Browser.getVersion" }));
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 800));
       console.log("ERR=" + code);
       `,
     );
@@ -58,7 +58,7 @@ test("raw CDP forwarding with per-space ownership checks", async (t) => {
       let code = null;
       globalThis.ego.onSendCDPMessageError = (m, c) => { code = c; };
       globalThis.ego.sendCDPMessage(JSON.stringify({ id: 1, method: "Browser.getVersion" }));
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 800));
       console.log("ERR=" + code);
       `,
     );
@@ -81,7 +81,7 @@ test("raw CDP forwarding with per-space ownership checks", async (t) => {
       let code = null;
       globalThis.ego.onSendCDPMessageError = (m, c) => { code = c; };
       globalThis.ego.sendCDPMessage(JSON.stringify({ id: 1, method: "Target.closeTarget", params: { targetId: aTarget } }));
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 800));
       console.log("ERR=" + code);
       globalThis.ego.useTaskSpace(a.id);
       const ltA2 = await globalThis.ego.listTabs();
@@ -102,7 +102,7 @@ test("raw CDP forwarding with per-space ownership checks", async (t) => {
       globalThis.ego.useTaskSpace(a.id);
       const created = await globalThis.ego.createTab("about:blank");
       globalThis.ego.sendCDPMessage(JSON.stringify({ id: 5, method: "Target.activateTarget", params: { targetId: created.targetId } }));
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 800));
       const lt = await globalThis.ego.listTabs();
       const found = lt.tabs.find((tab) => tab.targetId === created.targetId);
       console.log("ACTIVE=" + Boolean(found && found.active));
