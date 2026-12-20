@@ -1,12 +1,12 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-19 20:35（+08:00）
+更新时间：2026-12-20 18:10（+08:00）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.9**，包 `dist/fn-agent-browser-1.2.9.fpk`，已安装运行于 NAS。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.9，含 QA 清单第 6 节）
-- 1.2.9：修复代码复核 D1/D2/D5（全链路超时、chain 毒性、手机接管 userHold）。
+- 当前版本 **1.2.10**，包 `dist/fn-agent-browser-1.2.10.fpk`，已安装运行于 NAS。
+- 内测文档：`docs/BETA.md`（内测说明 1.2.10，含 QA 清单第 6 节）
+- 1.2.10：修复 1728 报告 Z16–Z18（接管期间路由冻结、SDK 长 CDP 调用不再被 30s 记账掐断、--repl 超时错位）；1.2.9 的 D1/D2/D5 复验通过。
 - 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定（测试轮询用）：`dist/` 里有当前版本的 fpk、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
@@ -16,7 +16,7 @@
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli uninstall fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.9.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/fn-agent-browser-1.2.10.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
@@ -273,6 +273,18 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
   - D1 桥接 CDP 超时：页面 `while(true)` 冻结渲染进程后 `snapshot()` → `SNAP=EGO_OPERATION_FAILED|CDP command Page.getFrameTree timed out after 300ms|ms=1205`（不再挂死）
   - D2 链恢复：`spawn` 同步抛错时两轮均收到 `done code=1`（doneCount=2，调用方队列未被毒化）
   - D5 手机接管：`POST hand-off` 后 `takeOverTaskSpace`/`claimTaskSpace` 均返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；`hand-back` 后 `takeOverTaskSpace` 恢复 ok；Agent 自己 `handOffTaskSpace()` → `takeOverTaskSpace()` 仍 ok
+
+## 1.2.10 已完成并安装（1728 报告 Z16–Z18）
+
+- Z16（中）接管期间路由冻结：`GATED_METHODS` 加入 `setRoute` / `clearRoutes` / `handOffTaskSpace`（control=user 时返回 `EGO_TASK_SPACE_USER_IN_CONTROL`）；`wireFetch` 与 `spaceHasRoutes` 在 `space.control === "user"` 时跳过路由规则，接管前装好的 page.route 在用户持有期间暂停、手机刷新走真实服务器，交还后恢复；网关 hand-off/hand-back 触发 `refreshNetworkPolicy()`
+- Z17（中，1.2.9 引入）移除 `forwardSdkMessage` 对 `#sdkPending` 的 30 秒清理定时器：转发给 SDK 的 CDP 请求由 SDK 自己的 `timeout` 计时，超过 30 秒的 `page.cdp` / `page.goto` 不再被桥接提前丢弃响应；桥接自身 `send()` 的 30 秒超时保留（只影响桥接侧 CDP，如冻结页面的 snapshot/画面抓取）
+- Z18（低，1.2.9 引入）CLI `--repl` 在 `FNAB_CLI_TIMEOUT` 时销毁连接、关闭 readline 并以 rc=1 退出，迟到的 `done` 不再算到下一行；与 remote-client 行为一致
+- 文档：`skill/SKILL.md` 补充超时说明（10 分钟轮次上限、FNAB_ROUND_TIMEOUT_MS/FNAB_CDP_TIMEOUT_MS/FNAB_EGO_CALL_TIMEOUT_MS/FNAB_CLI_TIMEOUT_MS、page.cdp/page.goto 自带 timeout 不受 30s 限制）与接管规则（setRoute/clearRoutes 被拒、既有路由暂停）；README/BETA/QA 同步
+- 测试 146/146（新增 `test/z16-z18.test.mjs` 3 项）
+- 安装版 1.2.10 实测：
+  - Z16：安装版源码私有实例（网关 dev + 夹具服务器）——接管前 route fulfill `ROUTED`（/only 命中 0）；hand-off 后 `SET=CLEAR=HANDOFF=EGO_TASK_SPACE_USER_IN_CONTROL`；手机 reload 命中真实服务器（hits=1）；hand-back 后页面显示 `SERVER`，再 goto /only 恢复 `ROUTED`
+  - Z17：安装版 31 秒 `page.cdp("Runtime.evaluate", awaitPromise, timeout 45000)` → `Z17=31|ms=31011`
+  - Z18：安装版 `FNAB_CLI_TIMEOUT_MS=400` 三行 `--repl --json` → 仅 1 个 `FNAB_CLI_TIMEOUT` 文档、无错位输出、rc=1
 
 ## 已知未完成（按报告优先级）
 

@@ -437,7 +437,11 @@ async function main() {
         downloadDir: downloadDirPath,
         trimApi: createTrimApi(),
         mcp,
-        onControlChange: (space, control, reason) => bridge.notifyControl(space, control, reason),
+        onControlChange: (space, control, reason) => {
+          bridge.notifyControl(space, control, reason);
+          // Z16: suspend/resume page.route interception as control changes.
+          try { bindings.refreshNetworkPolicy(); } catch { /* ignore */ }
+        },
         onRemoteLanChange: async (allow) => {
           if (!remotePort) return null;
           const host = process.env.FNAB_REMOTE_HOST || (allow ? "0.0.0.0" : "127.0.0.1");

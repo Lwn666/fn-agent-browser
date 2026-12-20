@@ -34,6 +34,7 @@ JS
 - 脚本 API 与 ego-lite 的 ego-browser 一致：`createTaskSpace/useTaskSpace`、`page.goto/click/fill/snapshot`、弹窗、对话框、iframe 等。运行 `fn-agent-browser skill` 查看 fnOS 使用指南，`fn-agent-browser skill --sdk` 查看完整 SDK 参考。
 - 一个脚本一轮；跨轮状态靠空间名（`useTaskSpace("名字")`）保持。
 - 机器可读输出：`fn-agent-browser nodejs --json` 输出单个 JSON 文档（含错误码）；`--repl` 单连接逐行执行脚本。`await bridgeInfo()` 可查询版本、Chrome 版本、调用方身份与空间数。
+- 超时：一轮脚本默认最长 10 分钟（超时返回 `FNAB_ROUND_TIMEOUT`）；`page.cdp`/`page.goto` 按你传入的 `timeout` 等待，不受 30 秒限制；桥接自身抓帧/冻结页 snapshot 等 CDP 调用默认 30 秒超时；CLI / remote-client 等待一轮默认 11 分钟（`FNAB_CLI_TIMEOUT`）。管理员可用环境变量 `FNAB_ROUND_TIMEOUT_MS`、`FNAB_CDP_TIMEOUT_MS`、`FNAB_EGO_CALL_TIMEOUT_MS`、`FNAB_CLI_TIMEOUT_MS` 调整（0 关闭）。
 
 ### 远程（另一台机器）
 
@@ -68,7 +69,7 @@ JS
 - 「选字」：在页面上拖动框选文字，弹出复制面板。
 - 「后退」「回顶」「全屏」：全屏失败时进入沉浸模式，右上角退出。
 - 外观跟随系统/飞牛 App 深浅色；横屏时上下栏自动隐藏，顶部「工具栏」按钮可调出/收起。
-- 观察模式下只能看；点「接管」后才能操作，此时 Agent 的调用会被暂停，交还后继续。
+- 观察模式下只能看；点「接管」后才能操作，此时 Agent 的调用会被暂停（包括改/清 `page.route` 与抢回控制权；接管前装的网络路由也会暂停生效，页面刷新看到真实内容），交还后继续。
 
 ## 打包
 

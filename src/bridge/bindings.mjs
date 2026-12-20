@@ -14,6 +14,10 @@ const GATED_METHODS = new Set([
   "setAgentTaskState",
   "animationHighlightMouseToPosition",
   "sendCDPMessage",
+  // Z16: a manual takeover must also freeze route changes and re-handoff.
+  "setRoute",
+  "clearRoutes",
+  "handOffTaskSpace",
 ]);
 
 const TASK_SCOPED = new Set([
@@ -249,8 +253,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         } else {
           // Route rules run after the loopback policy so they can never
           // bypass it. The first matching rule of the owning space wins.
+          // Z16: while a human holds the space, routes are suspended so the
+          // user reloads see the real server, not agent-forged responses.
           const space = spaceForSession(msg.sessionId);
-          const route = space ? matchRoute(space.id, url) : null;
+          const route = space && space.control !== "user" ? matchRoute(space.id, url) : null;
           if (route && route.type === "abort") {
             cdp.send("Fetch.failRequest", { requestId: id, errorReason: "Aborted" }, msg.sessionId).catch(() => {});
             if ((msg.params && msg.params.resourceType) === "Document") {
@@ -291,7 +297,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
   function spaceHasRoutes(sessionId) {
     const space = spaceForSession(sessionId);
-    return !!(space && (routesBySpace.get(space.id) || []).length > 0);
+    return !!(space && space.control !== "user" && (routesBySpace.get(space.id) || []).length > 0);
   }
 
   function applyNetworkPolicy(sessionId) {

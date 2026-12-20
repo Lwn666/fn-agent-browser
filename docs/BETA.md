@@ -1,6 +1,6 @@
 # 小范围内测说明
 
-版本：1.2.9（未签名本地包，手动安装）
+版本：1.2.10（未签名本地包，手动安装）
 定位：给 AI Agent 用的真实浏览器（跑在飞牛 NAS 上），人在飞牛 App 里观察与接管。
 
 ## 1. 内测范围与前提
@@ -8,7 +8,7 @@
 - **网络**：远程端口默认只监听本机 `127.0.0.1`。需要从局域网其他机器用令牌接入时，在应用「设置 → 安全」打开「允许局域网其他设备访问远程端口（18770）」；它是明文 TCP，**不要**直接映射到公网；外网访问请走 SSH 隧道或 VPN（见 §5）。
 - **参与者**：3–5 个可信的人。每人一个远程令牌（各自绑定独立浏览器 Profile），或由管理员在「本机授权」勾选 NAS 系统用户。
 - **权限**：只有 fnOS 管理员能打开应用面板、创建/吊销令牌、改授权、管理 Profile。
-- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.9.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
+- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.10.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。
 - **Agent 技能说明（skill）获取方式**：① 应用「更多 → 帮助」点「复制 Agent 技能说明」直接复制；② NAS 上已授权用户运行 `fn-agent-browser skill`（完整 SDK 参考加 `--sdk`）；③ 应用目录 `/vol1/@appcenter/fn-agent-browser/skill/SKILL.md`。MCP 方式不需要 skill 文本（工具带说明）。
 - **验收**：逐项过 `docs/QA.md`（按 P0/P1/P2 分级，含步骤与预期结果），结果按 §9 表格反馈。
 
@@ -70,6 +70,9 @@ JS
 
 ## 5. 安全边界（D6 / S2 / S3）
 
+- **超时**：一轮脚本默认最长 10 分钟（`FNAB_ROUND_TIMEOUT`）；`page.cdp`/`page.goto` 按调用方传入的 `timeout` 等待；桥接抓帧/冻结页 snapshot 默认 30 秒超时；CLI/remote-client 默认等 11 分钟（`FNAB_CLI_TIMEOUT`）。可用 `FNAB_ROUND_TIMEOUT_MS`、`FNAB_CDP_TIMEOUT_MS`、`FNAB_EGO_CALL_TIMEOUT_MS`、`FNAB_CLI_TIMEOUT_MS` 调整（0 关闭）。
+- **接管期间**：Agent 的写操作（含 `setRoute`/`clearRoutes`/`claimTaskSpace`/`takeOverTaskSpace`）返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；接管前安装的 `page.route` 在接管期间暂停生效，手机刷新看到真实服务器内容，交还后恢复。
+
 - 远程端口（18770）默认只绑定 `127.0.0.1`；在「设置 → 安全」打开「允许局域网访问远程端口」后才会监听 `0.0.0.0`（明文 TCP、无 TLS，可随时关回）。**只在内网使用**；外网访问用 SSH 隧道（`ssh -L 18770:127.0.0.1:18770 nas`）或 Tailscale/WireGuard。
 - 持有远程令牌的 Agent 可以在 NAS 上运行 Node 脚本，但宿主进程运行在独立的用户+网络命名空间里（`unshare -rn`）并受 Node 权限模型限制：**不能直连网络**（访问网页只能通过策略受控的浏览器）、读不到应用私有数据（`state.json`/`audit.log`）、Chrome Profile 与 `/etc/passwd`、不能起子进程。仍只把令牌发给可信的 Agent，不用时及时吊销。
 - 每个远程令牌绑定独立的浏览器 Profile（独立 user-data-dir 与 Chrome 进程），看不到默认 Profile 的登录态；本机也可在「安全 → 浏览器 Profile」新建多个 Profile，用 `createTaskSpace(name, { profileId })` 指定。
@@ -83,10 +86,10 @@ JS
 
 | 编号 | 步骤 | 预期 |
 |---|---|---|
-| QA-001 | 应用中心 → 手动安装 `fn-agent-browser-1.2.9.fpk`，等待依赖 `nodejs_v22` 自动安装完成 | 安装成功；应用「关于」显示版本 1.2.9 |
+| QA-001 | 应用中心 → 手动安装 `fn-agent-browser-1.2.10.fpk`，等待依赖 `nodejs_v22` 自动安装完成 | 安装成功；应用「关于」显示版本 1.2.10 |
 | QA-002 | 点「启动」并打开应用（飞牛 App 或桌面网页） | 打开手机端观察页；空状态显示三步引导与「复制接入命令」 |
 | QA-003 | 看桌面/启动器图标 | 新图标：深色取景框 + 琥珀色指针（不是飞牛图标） |
-| QA-004 | `fn-agent-browser --version`（NAS 终端，已授权用户） | 输出 `1.2.9` |
+| QA-004 | `fn-agent-browser --version`（NAS 终端，已授权用户） | 输出 `1.2.10` |
 | QA-005 | 应用中心停止再启动应用 | 正常恢复；设置（令牌、开关、Profile）保留 |
 
 ### 1. 首次开通（P0）

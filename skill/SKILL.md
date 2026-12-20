@@ -206,11 +206,23 @@ off.
 - Login: reuse the persistent profile; do not try to handle credentials unless the site
   shows a login form and a human is expected to take over.
 - Takeover: the phone viewer can take control of a TaskSpace at any time. While a human
-  holds it, state-changing calls fail with `EGO_TASK_SPACE_USER_IN_CONTROL`; stop and
-  wait for the human to hand it back. A running remote script also receives an immediate
-  notice line on stderr (`[fn-agent-browser] "<name>" (id N): user took control ...`),
-  and `await waitForAgentControl(spaceName)` / `task.waitForControl()` block until the
+  holds it, state-changing calls fail with `EGO_TASK_SPACE_USER_IN_CONTROL` — including
+  `setRoute` / `clearRoutes` / `handOffTaskSpace` / `claimTaskSpace` / `takeOverTaskSpace`;
+  routes installed before the takeover are suspended until the human hands control back,
+  so the user's reloads hit the real server. Stop and wait for the human to hand it back.
+  A running remote script also receives an immediate notice line on stderr
+  (`[fn-agent-browser] "<name>" (id N): user took control ...`), and
+  `await waitForAgentControl(spaceName)` / `task.waitForControl()` block until the
   human hands control back.
+- Timeouts: one script round has a default 10-minute wall-clock limit; when it expires the
+  bridge kills the host and the caller gets `error_code` `FNAB_ROUND_TIMEOUT`. Keep long
+  waits inside a round short or split the work into rounds. `page.cdp()` and
+  `page.goto()` honor the `timeout` you pass (the bridge does not cut forwarded SDK
+  requests short). The bridge does cap its own browser-side CDP calls (frame capture,
+  snapshot on a frozen page) at 30 seconds (`FNAB_CDP_TIMEOUT_MS`), and CLI/remote-client
+  waiters stop after 11 minutes by default (`FNAB_CLI_TIMEOUT_MS`, `FNAB_CLI_TIMEOUT`).
+  The NAS admin can tune `FNAB_ROUND_TIMEOUT_MS` / `FNAB_CDP_TIMEOUT_MS` /
+  `FNAB_EGO_CALL_TIMEOUT_MS` / `FNAB_CLI_TIMEOUT_MS` (`0` disables).
 - Not supported in this version: downloads and uploads are off unless enabled in
   设置 → 安全; there is no high-level scroll helper (use `page.mouse.wheel`),
   no `emulateMedia` / `setUserAgent` / `setExtraHTTPHeaders` / `addInitScript`

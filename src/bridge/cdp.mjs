@@ -123,9 +123,6 @@ export class CdpConnection {
         this.#closed = true;
         for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
         this.#pending.clear();
-        for (const entry of this.#sdkPending.values()) {
-          if (entry && entry.timer) clearTimeout(entry.timer);
-        }
         this.#sdkPending.clear();
         for (const fn of this.#closeListeners) {
           try {
@@ -156,7 +153,6 @@ export class CdpConnection {
       const pendingEntry = this.#sdkPending.get(msg.id);
       if (pendingEntry !== undefined) {
         this.#sdkPending.delete(msg.id);
-        if (pendingEntry.timer) clearTimeout(pendingEntry.timer);
         const sdkId = pendingEntry.sdkId;
         msg.id = sdkId;
         for (const fn of this.#sdkResponseListeners) fn(pendingEntry.meta, msg);
@@ -261,22 +257,15 @@ export class CdpConnection {
       return;
     }
     const browserId = this.#nextSdkId++;
-    const pendingEntry = {
+    // Z17: forwarded SDK requests are timed by the SDK itself (its own
+    // per-request timeout, including long page.cdp / page.goto waits), so the
+    // bridge must not drop the bookkeeping entry on a 30s timer — that would
+    // swallow the late response and fail the call early.
+    this.#sdkPending.set(browserId, {
       sdkId: msg.id,
       callerKey: context && context.callerKey ? context.callerKey : null,
       meta: { method: msg.method, params: msg.params || {}, context },
-      timer: null,
-    };
-    const limit = cdpTimeoutMs();
-    if (limit > 0) {
-      // The SDK has its own 15s response timeout; drop stale bridge-side
-      // bookkeeping if the response never arrives.
-      pendingEntry.timer = setTimeout(() => {
-        if (this.#sdkPending.get(browserId) === pendingEntry) this.#sdkPending.delete(browserId);
-      }, limit);
-      pendingEntry.timer.unref?.();
-    }
-    this.#sdkPending.set(browserId, pendingEntry);
+    });
     this.#transport.send(JSON.stringify({ ...msg, id: browserId }));
   }
 

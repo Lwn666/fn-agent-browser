@@ -322,6 +322,8 @@ async function runRepl(socket, sdkPath, json, mode) {
   const readline = await import("node:readline");
   let round = null;
   let closed = false;
+  let exitCode = 0;
+  let rl = null;
   const settle = (code, failure) => {
     const r = round;
     round = null;
@@ -365,7 +367,7 @@ async function runRepl(socket, sdkPath, json, mode) {
     closed = true;
     settle(1, { message: "connection closed", errorCode: null });
   });
-  const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  rl = readline.createInterface({ input: process.stdin, terminal: false });
   for await (const rawLine of rl) {
     if (closed) break;
     const line = rawLine.trim();
@@ -381,6 +383,13 @@ async function runRepl(socket, sdkPath, json, mode) {
           if (json) round.err += `${message}\n`;
           else process.stderr.write(`${message}\n`);
           settle(1, { message, errorCode: "FNAB_CLI_TIMEOUT" });
+          // Z18: the bridge still owes us a late `done` for this round; keeping
+          // the connection would attribute it to the next input line. Drop the
+          // connection and end the REPL with a failure code.
+          exitCode = 1;
+          closed = true;
+          try { socket.destroy(); } catch { /* ignore */ }
+          try { rl?.close(); } catch { /* ignore */ }
         }, limit);
         round.timer.unref?.();
       }
@@ -400,8 +409,8 @@ async function runRepl(socket, sdkPath, json, mode) {
     }
   }
   rl.close();
-  socket.end();
-  return 0;
+  try { socket.end(); } catch { /* ignore */ }
+  return exitCode;
 }
 
 // ---- token management (G2) -------------------------------------------------
