@@ -598,10 +598,20 @@ export class BridgeClient {
   }
 
   async #reauth(timeoutMs) {
+    const wasConnected = !!(this.socket && this.connected);
     await this.#connect();
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
+    }
+    if (!wasConnected) {
+      // a fresh #connect() just authenticated with the bridge; no need to
+      // send a second auth message in the same round-trip.
+      if (this.socket && this.connected) {
+        this.idleTimer = setTimeout(() => this.close(), IDLE_CLOSE_MS);
+        this.idleTimer.unref?.();
+      }
+      return;
     }
     const socket = this.socket;
     return await new Promise((resolve, reject) => {
@@ -615,6 +625,9 @@ export class BridgeClient {
         else resolve();
       };
       const timer = setTimeout(() => {
+        // timeout must drop the socket: a late `authed` must not leak into
+        // the next request on this pooled connection.
+        this.close();
         finish(Object.assign(new Error("bridge re-auth timed out"), { code: "FNAB_MCP_TIMEOUT" }));
       }, timeoutMs);
       timer.unref?.();

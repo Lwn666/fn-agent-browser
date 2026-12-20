@@ -20,6 +20,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 
 
 def relay(src, dst):
@@ -63,9 +64,13 @@ def inject_http_header(conn, upstream, name, value):
     # (or only part of a request head). Time out the header phase only; the
     # relay that follows stays blocking as before.
     try:
-        conn.settimeout(HEADER_TIMEOUT_S)
+        deadline = time.monotonic() + HEADER_TIMEOUT_S
         try:
             while b"\r\n\r\n" not in buf and len(buf) < 65536:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError("timed out reading HTTP request head")
+                conn.settimeout(remaining)
                 try:
                     chunk = conn.recv(65536)
                 except socket.timeout:

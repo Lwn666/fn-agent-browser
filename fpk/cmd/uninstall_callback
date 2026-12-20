@@ -15,6 +15,13 @@ if [ -z "${TRIM_PKGVAR:-}" ] || [ "${TRIM_PKGVAR}" = "/" ] || [ "${TRIM_PKGVAR}"
     exit 0
 fi
 case "$TRIM_PKGVAR" in
+    /*) ;;
+    *)
+        echo "数据目录路径异常（${TRIM_PKGVAR}），为安全起见跳过删除"
+        exit 0
+        ;;
+esac
+case "$TRIM_PKGVAR" in
     */@appdata/fn-agent-browser) ;;
     *)
         echo "数据目录路径异常（${TRIM_PKGVAR}），为安全起见跳过删除"

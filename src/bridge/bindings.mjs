@@ -106,6 +106,16 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const a = match[1], b = match[2];
       if (a.startsWith(b) || b.startsWith(a) || a.endsWith(b) || b.endsWith(a)) return true;
     }
+    // Unroll inner groups: a quantified group whose content already contains
+    // a quantifier is catastrophic even when wrapped in extra parentheses
+    // (e.g. ((a+))+): reduce (x) -> x until no more groups.
+    let unrolled = source;
+    for (let i = 0; i < 32; i++) {
+      const inner = /\(([^()]*)\)(\s*(?:[+*]|\{\d+,?\d*\}))?/.exec(unrolled);
+      if (!inner) break;
+      if (inner[2] && /[+*]|\{\d+,?\d*\}/.test(inner[1])) return true;
+      unrolled = `${unrolled.slice(0, inner.index)}${inner[1]}${unrolled.slice(inner.index + inner[0].length)}`;
+    }
     return false;
   }
 

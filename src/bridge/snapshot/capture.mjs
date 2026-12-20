@@ -4,14 +4,19 @@ import { INTERACTIVE_ROLES, isRefNode, renderAxTree } from "./tree.mjs";
 // that profile (resetSnapshotSessions(hubFor(profileId))) and other profiles'
 // snapshots keep their warm sessions.
 const sessionCaches = new WeakMap();
-const knownCdps = new Set();
+const knownCdps = new Set(); // WeakRef<cdp>, so tracking never keeps a hub alive
 
 function sessionCacheFor(cdp) {
   let cache = sessionCaches.get(cdp);
   if (!cache) {
     cache = new Map();
     sessionCaches.set(cdp, cache);
-    knownCdps.add(cdp);
+    for (const ref of knownCdps) {
+      const known = ref.deref();
+      if (!known) knownCdps.delete(ref);
+      else if (known === cdp) return cache;
+    }
+    knownCdps.add(new WeakRef(cdp));
   }
   return cache;
 }
@@ -20,9 +25,13 @@ function sessionCacheFor(cdp) {
 export function resetSnapshotSessions(cdp) {
   if (cdp) {
     sessionCaches.delete(cdp);
+    for (const ref of knownCdps) if (ref.deref() === cdp) knownCdps.delete(ref);
     return;
   }
-  for (const c of knownCdps) sessionCaches.delete(c);
+  for (const ref of knownCdps) {
+    const c = ref.deref();
+    if (c) sessionCaches.delete(c);
+  }
   knownCdps.clear();
 }
 
