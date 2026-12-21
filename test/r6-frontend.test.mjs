@@ -334,26 +334,269 @@ test("R6-3: index handleAuthResult rejects missing/mismatch/expired/malformed/bl
   }
 });
 
-test("R6: clampView allows vertical pan when the zoomed page is shorter than the stage", () => {
+function makeClampViewRuntime({ width, height, fitW, fitH, zoom, panX = 0, panY = 0 }) {
   const src = extractFunction(indexHtml, "clampView");
+  const stage = { left: 0, top: 0, right: width, bottom: height, width, height };
   const ctx = {
-    view: { fitW: 390, fitH: 200, zoom: 2.8, panX: 0, panY: 0 },
-    stage: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 390, bottom: 600, width: 390, height: 600 }) },
+    view: {
+      fitW, fitH, zoom, panX, panY,
+      baseX: (width - fitW) / 2,
+      baseY: (height - fitH) / 2,
+    },
+    stage: { getBoundingClientRect: () => stage },
   };
   vm.createContext(ctx);
   vm.runInContext(src, ctx);
-  ctx.view.panY = 50;
-  ctx.clampView();
-  assert.ok(ctx.view.panY > 0, "vertical pan must not be pinned to 0 when the page is shorter than the stage");
-  ctx.view.panY = 9999;
-  ctx.clampView();
-  assert.equal(ctx.view.panY, 20);
-  // When the zoomed page is taller than the stage, the usual edge clamp applies.
-  ctx.view.zoom = 4; // 200*4 = 800 > 600
-  ctx.view.panY = 9999;
-  ctx.clampView();
-  assert.equal(ctx.view.panY, 100);
-  ctx.view.panX = 9999;
-  ctx.clampView();
-  assert.equal(ctx.view.panX, Math.abs(390 * 4 - 390) / 2);
+  const box = () => ({
+    left: ctx.view.baseX + ctx.view.panX,
+    top: ctx.view.baseY + ctx.view.panY,
+    right: ctx.view.baseX + ctx.view.panX + fitW * ctx.view.zoom,
+    bottom: ctx.view.baseY + ctx.view.panY + fitH * ctx.view.zoom,
+  });
+  return { ctx, stage, box };
+}
+
+test("R6: clampView uses the real transform-origin: 0 0 edges (vertical pan unlocked, no blank gaps)", () => {
+  // Portrait 390×592: the 1280×657 page fits as a 390×200 strip centred at y=196.
+  const p = makeClampViewRuntime({ width: 390, height: 592, fitW: 390, fitH: 200, zoom: 2.6 });
+  // A pinch centred on the stage asks for panX=-312, panY=-160; it must stick
+  // (the old ±(sh-r.height)/2 clamp pinned panY to 0).
+  p.ctx.view.panX = -312; p.ctx.view.panY = -160;
+  p.ctx.clampView();
+  assert.equal(p.ctx.view.panX, -312);
+  assert.equal(p.ctx.view.panY, -160);
+  let b = p.box();
+  assert.ok(b.left <= 0 && b.right >= 390, `zoomed width must cover the stage: ${JSON.stringify(b)}`);
+  assert.ok(b.top >= 0 && b.bottom <= 592, `shorter-than-stage height must stay inside the stage: ${JSON.stringify(b)}`);
+
+  // Horizontal bounds with origin 0 0: image covers [0,390] => left ∈ [-624, 0].
+  p.ctx.view.panX = 9999; p.ctx.clampView();
+  assert.equal(p.ctx.view.panX, 0);
+  b = p.box(); assert.equal(b.left, 0); assert.ok(b.right >= 390);
+  p.ctx.view.panX = -9999; p.ctx.clampView();
+  assert.equal(p.ctx.view.panX, -624);
+  b = p.box(); assert.equal(b.right, 390); assert.ok(b.left <= 0);
+
+  // Vertical bounds while shorter than the stage: top stays inside [0,72].
+  p.ctx.view.panY = 9999; p.ctx.clampView();
+  assert.equal(p.ctx.view.panY, -124);
+  b = p.box(); assert.equal(b.top, 72); assert.equal(b.bottom, 592);
+  p.ctx.view.panY = -9999; p.ctx.clampView();
+  assert.equal(p.ctx.view.panY, -196);
+  b = p.box(); assert.equal(b.top, 0); assert.equal(b.bottom, 520);
+
+  // Taller than the stage (zoom 4): top covers the stage => top ∈ [-208, 0].
+  p.ctx.view.zoom = 4;
+  p.ctx.view.panY = 9999; p.ctx.clampView();
+  assert.equal(p.ctx.view.panY, -196);
+  b = p.box(); assert.equal(b.top, 0); assert.ok(b.bottom >= 592);
+  p.ctx.view.panY = -9999; p.ctx.clampView();
+  assert.equal(p.ctx.view.panY, -404);
+  b = p.box(); assert.equal(b.bottom, 592); assert.ok(b.top <= 0);
+
+  // Unzoomed portrait: vertical only allowed inside the stage (baseY ± 196), no horizontal pan.
+  const u = makeClampViewRuntime({ width: 390, height: 592, fitW: 390, fitH: 200, zoom: 1 });
+  u.ctx.view.panY = 9999; u.ctx.clampView();
+  assert.equal(u.ctx.view.panY, 196);
+  u.ctx.view.panY = -9999; u.ctx.clampView();
+  assert.equal(u.ctx.view.panY, -196);
+  u.ctx.view.panX = 9999; u.ctx.clampView();
+  assert.equal(u.ctx.view.panX, 0);
+
+  // Landscape 844×390: fit 760×390 at baseX=42. At zoom 1.5 (1140×585) the
+  // zoomed image must cover the stage on both axes: left ∈ [-296, 0], top ∈ [-195, 0].
+  const l = makeClampViewRuntime({ width: 844, height: 390, fitW: 760, fitH: 390, zoom: 1.5 });
+  l.ctx.view.panX = 9999; l.ctx.clampView();
+  assert.equal(l.ctx.view.panX, -42);
+  b = l.box(); assert.equal(b.left, 0); assert.ok(b.right >= 844);
+  l.ctx.view.panX = -9999; l.ctx.clampView();
+  assert.equal(l.ctx.view.panX, -338);
+  b = l.box(); assert.equal(b.right, 844); assert.ok(b.left <= 0);
+  l.ctx.view.panY = 9999; l.ctx.clampView();
+  assert.equal(l.ctx.view.panY, 0);
+  b = l.box(); assert.equal(b.top, 0); assert.ok(b.bottom >= 390);
+  l.ctx.view.panY = -9999; l.ctx.clampView();
+  assert.equal(l.ctx.view.panY, -195);
+  b = l.box(); assert.equal(b.bottom, 390); assert.ok(b.top <= 0);
+});
+
+test("R6: two-finger touchpad scroll flushes its tail and the leftover finger never jumps the cursor", () => {
+  const rt = makeGestureRuntime({ scale: 3 });
+  rt.mouseMode = true;
+  const placed = [];
+  rt.placeCursor = (x, y) => placed.push([x, y]);
+  rt.centerCursor = () => {};
+  rt.clampCursor = (x, y) => ({ x, y });
+  rt.gestureStart(1, 100, 100, true);
+  rt.gestureStart(2, 200, 100, true);
+  rt.sent.length = 0;
+  rt.gestureMove(1, 100, 80); // mid y = 90, first throttled wheel
+  rt.gestureMove(2, 200, 60); // mid y = 70, throttled (same tick)
+  const during = rt.sent.filter((e) => e.type === "wheel");
+  assert.equal(during.length, 1);
+  assert.equal(during[0].dy, 30); // 10px * scale 3
+  rt.advance(100);
+  rt.gestureEnd(2, 200, 60); // lift one finger; flush remaining 20px
+  const flushed = rt.sent.filter((e) => e.type === "wheel");
+  assert.equal(flushed.length, 2, "two-finger scroll must flush the last throttled delta");
+  assert.equal(Math.abs(flushed[1].dx), 0);
+  assert.equal(flushed[1].dy, 60);
+  assert.equal(rt.pointers.size, 1);
+  assert.ok(rt.drag && rt.drag.mouse === false, "remaining finger must not act as touchpad cursor");
+  assert.equal(placed.length, 0, "two-finger scroll must not move the cursor");
+  // Remaining finger drag keeps scrolling the page instead of moving the cursor.
+  rt.advance(100);
+  rt.sent.length = 0;
+  rt.gestureMove(1, 100, 50);
+  const after = rt.sent.filter((e) => e.type === "wheel");
+  assert.equal(after.length, 1, "remaining finger continues vertical wheel scroll");
+  assert.equal(after[0].dy, 90);
+  assert.equal(placed.length, 0);
+});
+
+test("R6: a stale touchpad cursor position is clamped before applying a drag delta", () => {
+  const rt = makeGestureRuntime({ scale: 1 });
+  rt.mouseMode = true;
+  rt.cursorPos = { x: 999, y: 999 }; // e.g. left over from the previous orientation
+  const placed = [];
+  rt.placeCursor = (x, y) => placed.push([x, y]);
+  rt.clampCursor = (x, y) => ({ x: Math.max(2, Math.min(388, x)), y: 50 });
+  rt.gestureStart(1, 100, 100, true);
+  rt.gestureMove(1, 90, 100); // 10px left
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0][0], 378, "delta must start from the clamped in-frame anchor, not the stale 999");
+  assert.equal(placed[0][1], 50);
+});
+
+test("R6: clickAtCursor clamps a stale cursor point into the live frame before clicking", () => {
+  const src = extractFunction(indexHtml, "clickAtCursor");
+  const sent = [];
+  const ctx = {
+    cursorPos: { x: 999, y: 999 },
+    clampCursor: () => ({ x: 388, y: 200 }),
+    remotePoint: (x, y) => ({ x: x / 390, y: y / 243.75, inside: x <= 390 && y <= 243.75 }),
+    sendInput: (e) => sent.push(e),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.clickAtCursor();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, "click");
+  assert.ok(Math.abs(sent[0].x - 388 / 390) < 1e-9);
+  assert.equal(ctx.cursorPos.x, 388);
+});
+
+test("R6: PointerEvent path blocks native vertical scroll with a non-passive touchmove on the stage", () => {
+  // iOS WKWebView can rubber-band the WebView vertically and cancel the
+  // pointer stream; the touchmove blocker keeps vertical drags (zoomed and
+  // unzoomed) flowing to gestureMove.
+  assert.match(indexHtml, /html, body \{[^}]*overscroll-behavior: none/);
+  const pointerBlockStart = indexHtml.indexOf("if (window.PointerEvent) {");
+  const blockerSnippet = 'stage.addEventListener("touchmove", function (ev) {\n      if (ev.cancelable) ev.preventDefault();\n    }, { passive: false });';
+  assert.ok(pointerBlockStart > 0 && indexHtml.includes(blockerSnippet), "touchmove blocker must exist in the PointerEvent path");
+  const moveHandler = indexHtml.indexOf('stage.addEventListener("pointermove"', pointerBlockStart);
+  assert.match(indexHtml.slice(moveHandler, moveHandler + 180), /ev\.preventDefault\(\)/);
+});
+
+test("R6: orientation change releases stale pointers and re-centres the touchpad cursor after relayout", () => {
+  const src = extractFunction(indexHtml, "relayoutSoon");
+  const calls = [];
+  const timers = [];
+  const ctx = {
+    lastOrientationLandscape: false,
+    orientationEpoch: 0,
+    mouseMode: true,
+    isLandscape: () => true,
+    releaseAllPointers: () => calls.push("release"),
+    centerCursor: () => calls.push("center"),
+    applyOrientationChrome: () => calls.push("chrome"),
+    updateViewportBox: () => calls.push("viewport"),
+    requestAnimationFrame: (fn) => { calls.push("raf"); return 1; },
+    setTimeout: (fn, ms) => { timers.push([fn, ms]); return timers.length; },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.relayoutSoon(); // portrait -> landscape
+  assert.deepEqual(calls.slice(0, 5), ["release", "chrome", "viewport", "center", "raf"]);
+  assert.equal(ctx.orientationEpoch, 1);
+  // The deferred 400ms pass runs after iOS settles and re-centres again.
+  calls.length = 0;
+  const late = timers.find(([, ms]) => ms === 400);
+  assert.ok(late, "orientation change should schedule a post-relayout pass");
+  late[0]();
+  assert.deepEqual(calls, ["viewport", "center"]);
+
+  // A follow-up resize with the same orientation must not keep resetting.
+  calls.length = 0;
+  ctx.relayoutSoon();
+  assert.ok(!calls.includes("release"), "no pointer reset for same-orientation resizes");
+  assert.ok(!calls.includes("center"));
+  assert.deepEqual(calls.slice(0, 2), ["chrome", "raf"]);
+
+  // The initial orientation must be seeded from the real viewport state, not
+  // null: the first event after load must already be able to detect a change.
+  assert.match(indexHtml, /var lastOrientationLandscape = isLandscape\(\);/);
+  // A rotation that only arrives as a visualViewport resize must still reset
+  // the gesture/cursor geometry (dsh D4).
+  assert.match(indexHtml, /visualViewport\.addEventListener\("resize", relayoutSoon\)/);
+});
+
+test("focus check waits for queued input before querying /focus (mouse click race)", async () => {
+  const src = extractFunction(indexHtml, "checkFocusAfterClick");
+  let releaseInput;
+  const inputDone = new Promise((resolve) => { releaseInput = resolve; });
+  let inputFinished = false;
+  let apiCalled = false;
+  let focusCalls = 0;
+  let focused = false;
+  const toasts = [];
+  const doc = { activeElement: { tagName: "BODY" } };
+  const ime = { focus() { focusCalls += 1; focused = true; doc.activeElement = ime; } };
+  const ctx = {
+    selectedSpace: () => ({ id: 7, control: "user" }),
+    inputChain: inputDone.then(() => { inputFinished = true; }),
+    api: (url, opts) => {
+      assert.equal(inputFinished, true, "/focus must not be queried before the click/move queue drains");
+      assert.equal(url, "space/7/focus");
+      assert.equal(opts && opts.method, "POST");
+      apiCalled = true;
+      return Promise.resolve({ editable: true });
+    },
+    ime,
+    document: doc,
+    toast: (m) => toasts.push(m),
+    setTimeout: (fn) => { fn(); return 0; },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.checkFocusAfterClick();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(apiCalled, false, "focus query must wait for inputChain");
+  assert.equal(focused, false);
+  releaseInput();
+  for (let i = 0; i < 20 && !focused; i++) { await new Promise((r) => setTimeout(r, 0)); }
+  assert.equal(apiCalled, true);
+  assert.equal(focusCalls, 1);
+  assert.equal(focused, true);
+  assert.equal(toasts.length, 0, "successful focus must not toast");
+
+  // If the WebView rejects the async focus, the user gets a clear hint
+  // instead of a silently ignored tap.
+  const blockedDoc = { activeElement: { tagName: "BODY" } };
+  const blockedToasts = [];
+  const blocked = {
+    selectedSpace: () => ({ id: 8, control: "user" }),
+    inputChain: Promise.resolve(),
+    api: () => Promise.resolve({ editable: true }),
+    ime: { focus() {} },
+    document: blockedDoc,
+    toast: (m) => blockedToasts.push(m),
+    setTimeout: (fn) => { fn(); return 0; },
+  };
+  vm.createContext(blocked);
+  vm.runInContext(src, blocked);
+  blocked.checkFocusAfterClick();
+  for (let i = 0; i < 20 && !blockedToasts.length; i++) { await new Promise((r) => setTimeout(r, 0)); }
+  assert.equal(blockedToasts.length, 1);
+  assert.match(blockedToasts[0], /键盘/);
 });

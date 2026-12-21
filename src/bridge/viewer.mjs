@@ -335,13 +335,18 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
               return false;
             }
             if (editable(document.activeElement)) return true;
-            var list = document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"]');
+            var list = document.querySelectorAll('input,textarea,[contenteditable]:not([contenteditable="false"])');
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
-              if (el.disabled || el.readOnly) continue;
+              if (el.disabled || el.readOnly || !editable(el)) continue;
               var r = el.getBoundingClientRect();
               if (r.width > 0 && r.height > 0) {
-                try { el.focus(); if (el.tagName === 'INPUT' && el.select) el.select(); } catch (e) {}
+                try {
+                  el.focus();
+                  if (el.tagName === 'INPUT' && el.setSelectionRange && typeof el.value === 'string') {
+                    el.setSelectionRange(el.value.length, el.value.length);
+                  }
+                } catch (e) {}
                 return editable(document.activeElement);
               }
             }

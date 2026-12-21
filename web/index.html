@@ -9,7 +9,7 @@
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html { color-scheme: dark light; }
-  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
   body {
     background: var(--ink); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -567,25 +567,41 @@
     }
     layoutFrame();
   }
-  var lastOrientationLandscape = null;
+  var lastOrientationLandscape = isLandscape();
+  var orientationEpoch = 0;
   function relayoutSoon() {
     var nowLandscape = isLandscape();
-    if (lastOrientationLandscape === null) lastOrientationLandscape = nowLandscape;
     if (nowLandscape !== lastOrientationLandscape) {
       // Rotation while a finger is down can swallow pointerup on iOS; drop
-      // any tracked pointers and re-centre the touchpad cursor (toggling the
-      // mouse button used to be the only way to recover from a stale cursor).
+      // any tracked pointers and re-centre the touchpad cursor after the new
+      // layout exists (the old code could compute the cursor from the
+      // pre-rotation frameRect). The final update runs once more after the
+      // viewport settles because iOS reports the new dimensions across
+      // several resize events.
       lastOrientationLandscape = nowLandscape;
+      orientationEpoch += 1;
+      var epoch = orientationEpoch;
       releaseAllPointers();
+      applyOrientationChrome();
+      updateViewportBox();
       if (mouseMode) centerCursor();
+      setTimeout(function () {
+        if (epoch !== orientationEpoch) return;
+        updateViewportBox();
+        if (mouseMode) centerCursor();
+      }, 400);
+    } else {
+      applyOrientationChrome();
     }
-    applyOrientationChrome();
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(updateViewportBox);
     setTimeout(updateViewportBox, 120);
     setTimeout(updateViewportBox, 350);
   }
   if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", updateViewportBox);
+    // Route viewport resizes through relayoutSoon so an orientation change
+    // that only surfaces as a visualViewport resize still clears stale
+    // pointers and recomputes the geometry/cursor.
+    window.visualViewport.addEventListener("resize", relayoutSoon);
     window.visualViewport.addEventListener("scroll", updateViewportBox);
   }
   window.addEventListener("resize", relayoutSoon);
@@ -622,15 +638,21 @@
     var r = stage.getBoundingClientRect();
     var sw = view.fitW * view.zoom;
     var sh = view.fitH * view.zoom;
-    // Pan is relative to the centred base position. When the zoomed picture is
-    // larger than the stage, clamp so no gap shows beyond its edge; when it is
-    // smaller on one axis (e.g. portrait phone: the 1280×657 page is shorter
-    // than the stage until zoom > ~3.2), still allow dragging it across the
-    // stage — otherwise vertical panning appears dead while horizontal works.
-    var maxX = Math.max(0, Math.abs(sw - r.width) / 2);
-    var maxY = Math.max(0, Math.abs(sh - r.height) / 2);
-    view.panX = Math.max(-maxX, Math.min(maxX, view.panX));
-    view.panY = Math.max(-maxY, Math.min(maxY, view.panY));
+    // #frame is scaled about transform-origin: 0 0, so its visible box starts
+    // at (baseX + panX, baseY + panY). Keep that box covering the stage when
+    // it is larger than the stage, and inside the stage when it is smaller
+    // (portrait: the 1280×657 page is ~200px tall until zoom > ~3):
+    //   left ∈ [min(0, r.width - sw), max(0, r.width - sw)]
+    //   top  ∈ [min(0, r.height - sh), max(0, r.height - sh)]
+    // The old symmetric ±(sw - r.width)/2 range was off-centre for origin 0 0:
+    // it hid half the zoomed image on one side and exposed blank space on the
+    // other (vertical panning was also pinned at maxY=0 while sh < stage).
+    var minLeft = Math.min(0, r.width - sw);
+    var maxLeft = Math.max(0, r.width - sw);
+    var minTop = Math.min(0, r.height - sh);
+    var maxTop = Math.max(0, r.height - sh);
+    view.panX = Math.max(minLeft - view.baseX, Math.min(maxLeft - view.baseX, view.panX));
+    view.panY = Math.max(minTop - view.baseY, Math.min(maxTop - view.baseY, view.panY));
   }
 
   function selectedSpace() {
@@ -920,11 +942,15 @@
   function centerCursor() {
     cursorFrac = { x: 0.5, y: 0.5 };
     paintCursor();
+    // A re-centre (mouse toggled on, orientation changed) is a deliberate
+    // fresh pointer position; do not let the move throttle suppress it.
+    lastMoveAt = 0;
     sendCursorMove();
   }
   function hideCursor() { cursorEl.classList.remove("on"); cursorPos = null; }
   function sendCursorMove() {
     if (!cursorPos) return;
+    cursorPos = clampCursor(cursorPos.x, cursorPos.y);
     var now = Date.now();
     if (now - lastMoveAt < 50) return;
     lastMoveAt = now;
@@ -933,11 +959,18 @@
   }
   function clickAtCursor() {
     if (!cursorPos) return;
+    // Clamp against the live frame/stage before mapping, so a tap right after
+    // a rotation can never miss because the cached cursor point is stale.
+    cursorPos = clampCursor(cursorPos.x, cursorPos.y);
     var pt = remotePoint(cursorPos.x, cursorPos.y);
     if (pt && pt.inside) sendInput({ type: "click", x: pt.x, y: pt.y });
   }
   $("mouseBtn").addEventListener("click", function () {
     flash(this);
+    // Toggling the touchpad must start from a clean gesture state; a pointer
+    // swallowed by an orientation change would otherwise turn the next
+    // one-finger drag into a phantom two-finger pinch/scroll.
+    releaseAllPointers();
     mouseMode = !mouseMode;
     this.classList.toggle("active", mouseMode);
     if (mouseMode) {
@@ -1054,6 +1087,10 @@
         drag.lastY = clientY;
         var f = frameRect();
         var base = cursorPos || { x: f.left + f.width / 2, y: f.top + f.height / 2 };
+        // A cursor position left over from before a rotation/layout change can
+        // lie outside the new frame; clamp the anchor before adding the delta
+        // or every small drag would stay pinned at the edge.
+        if (typeof clampCursor === "function") base = clampCursor(base.x, base.y);
         placeCursor(base.x + mvx * CURSOR_SPEED, base.y + mvy * CURSOR_SPEED, true);
       }
       return;
@@ -1109,6 +1146,28 @@
       clientY = Math.max(endRect.top, Math.min(endRect.bottom, clientY));
     }
     var wasSingle = pointers.size === 1;
+    // Two-finger touchpad scroll is throttled during the gesture; flush the
+    // last few pixels before the gesture ends so a two-finger flick does not
+    // drop its tail (and each finger's final move is included).
+    if (
+      gesture && gesture.scroll && pointers.size >= 2 && pointers.size - 1 < 2 &&
+      !cancelled && !releaseOutside && clientX !== undefined && clientY !== undefined && isUserControl()
+    ) {
+      var fpts = [];
+      pointers.forEach(function (p, pid) {
+        fpts.push(pid === id ? { cx: clientX, cy: clientY } : { cx: p.cx, cy: p.cy });
+      });
+      if (fpts.length >= 2) {
+        var fmx = (fpts[0].cx + fpts[1].cx) / 2, fmy = (fpts[0].cy + fpts[1].cy) / 2;
+        var fsdx = fmx - gesture.lastMx, fsdy = fmy - gesture.lastMy;
+        if (Math.abs(fsdx) > 0.5 || Math.abs(fsdy) > 0.5) {
+          var ff = frameRect();
+          var fsc = ff.width ? frameInfo.width / ff.width : 1;
+          lastWheelAt = Date.now();
+          sendInput({ type: "wheel", dx: -fsdx * fsc, dy: -fsdy * fsc });
+        }
+      }
+    }
     pointers.delete(id);
     if (pointers.size < 2) gesture = null;
     if (pointers.size === 0 && drag) {
@@ -1149,10 +1208,12 @@
       }
       if (!cancelled && d.inertia && !d.mouse && view.zoom <= 1.01 && !d.multi) startInertia(d.inertia);
     } else if (pointers.size === 1 && !gesture) {
-      // One finger lifted after a pinch: keep the remaining finger as a pan
-      // without producing a tap click.
+      // One finger lifted after a pinch/two-finger scroll: keep the remaining
+      // finger as a pan/scroll without producing a tap click. Never treat it
+      // as the touchpad cursor — that jump is what made a two-finger scroll
+      // and a rotated touchpad feel broken.
       var rest = Array.from(pointers.values())[0];
-      drag = { startX: rest.cx, startY: rest.cy, lastX: rest.cx, lastY: rest.cy, moved: true, multi: true, at: Date.now(), panX: view.panX, panY: view.panY, mouse: mouseMode, touch: true };
+      drag = { startX: rest.cx, startY: rest.cy, lastX: rest.cx, lastY: rest.cy, moved: true, multi: true, at: Date.now(), panX: view.panX, panY: view.panY, mouse: false, touch: true };
     }
     void wasSingle;
   }
@@ -1177,6 +1238,7 @@
       gestureStart(ev.pointerId, ev.clientX, ev.clientY, ev.pointerType === "touch");
     });
     stage.addEventListener("pointermove", function (ev) {
+      if (ev.cancelable) ev.preventDefault();
       gestureMove(ev.pointerId, ev.clientX, ev.clientY);
     }, { passive: false });
     stage.addEventListener("pointerup", function (ev) {
@@ -1220,6 +1282,16 @@
   // R6-1: OS/browser interrupts (lock screen, call, notification shade, tab
   // switch, backgrounding, blur) never send pointerup. Clear every tracked
   // pointer so the next touch starts clean instead of pinching/panning.
+  // Pointer events on iOS do not honor touch-action alone when the WebView
+  // can rubber-band vertically: a vertical drag then turns into a native pan
+  // and pointercancel (horizontal drags did not, which is why only up/down
+  // dragging was broken, zoomed and unzoomed). Keep a non-passive touchmove
+  // blocker on the stage whenever PointerEvent is the active path too.
+  if (window.PointerEvent) {
+    stage.addEventListener("touchmove", function (ev) {
+      if (ev.cancelable) ev.preventDefault();
+    }, { passive: false });
+  }
   function releaseAllPointers() {
     var ids = Array.from(pointers.keys());
     pointers.clear();
@@ -1289,6 +1361,10 @@
     }).then(function (data) {
       if (!data || !data.editable) return;
       if (document.activeElement !== ime) ime.focus();
+      // If the WebView refused the focus because this callback left the user
+      // gesture stack, tell the user how to raise the keyboard instead of
+      // leaving the tap looking ignored.
+      if (document.activeElement !== ime) toast("已选中输入框，请再点底部「键盘」输入");
     }).catch(function () {});
   }
   var selectMode = false;
@@ -1500,6 +1576,7 @@
       // first visible input if none) so typing lands in the input box by default.
       ime.focus();
       sendInput({ type: "focusEditable" });
+      if (document.activeElement !== ime) toast("请再点一次「键盘」按钮输入");
     }
   });
   $("fsBtn").addEventListener("click", function () {
