@@ -333,3 +333,27 @@ test("R6-3: index handleAuthResult rejects missing/mismatch/expired/malformed/bl
     globalThis.Date = originalDate;
   }
 });
+
+test("R6: clampView allows vertical pan when the zoomed page is shorter than the stage", () => {
+  const src = extractFunction(indexHtml, "clampView");
+  const ctx = {
+    view: { fitW: 390, fitH: 200, zoom: 2.8, panX: 0, panY: 0 },
+    stage: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 390, bottom: 600, width: 390, height: 600 }) },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.view.panY = 50;
+  ctx.clampView();
+  assert.ok(ctx.view.panY > 0, "vertical pan must not be pinned to 0 when the page is shorter than the stage");
+  ctx.view.panY = 9999;
+  ctx.clampView();
+  assert.equal(ctx.view.panY, 20);
+  // When the zoomed page is taller than the stage, the usual edge clamp applies.
+  ctx.view.zoom = 4; // 200*4 = 800 > 600
+  ctx.view.panY = 9999;
+  ctx.clampView();
+  assert.equal(ctx.view.panY, 100);
+  ctx.view.panX = 9999;
+  ctx.clampView();
+  assert.equal(ctx.view.panX, Math.abs(390 * 4 - 390) / 2);
+});

@@ -319,6 +319,37 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           );
           return { ok: true };
         }
+        case "focusEditable": {
+          // Keyboard button: if the page has no editable element focused, focus
+          // the first visible one so typing lands in an input box by default.
+          const expression = `(function(){
+            function editable(el) {
+              if (!el) return false;
+              if (el.isContentEditable) return true;
+              var t = el.tagName;
+              if (t === 'TEXTAREA') return true;
+              if (t === 'INPUT') {
+                var k = (el.type || 'text').toLowerCase();
+                return ['text','search','email','password','tel','url','number'].indexOf(k) >= 0;
+              }
+              return false;
+            }
+            if (editable(document.activeElement)) return true;
+            var list = document.querySelectorAll('input,textarea,[contenteditable=""],[contenteditable="true"]');
+            for (var i = 0; i < list.length; i++) {
+              var el = list[i];
+              if (el.disabled || el.readOnly) continue;
+              var r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0) {
+                try { el.focus(); if (el.tagName === 'INPUT' && el.select) el.select(); } catch (e) {}
+                return editable(document.activeElement);
+              }
+            }
+            return false;
+          })()`;
+          const result = await entry.hub.send("Runtime.evaluate", { expression, returnByValue: true }, sid);
+          return { ok: true, focused: !!(result && result.result && result.result.value) };
+        }
         default:
           return { error: `unsupported input type: ${event.type}`, status: 400 };
       }
