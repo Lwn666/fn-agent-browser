@@ -46,6 +46,23 @@ test("viewer focusEditable: asks the page to focus the first visible editable an
   assert.equal(noFocus.calls.filter((c) => c.method === "Input.dispatchMouseEvent").length, 0);
 });
 
+test("viewer hitEditable: hit-tests the remote element at the tap point for synchronous IME focus", async () => {
+  const { viewer, calls } = makeViewer({ focusValue: true });
+  const res = await viewer.input(1, { type: "hitEditable", x: 0.25, y: 0.5 });
+  assert.deepEqual(res, { ok: true, editable: true });
+  const evalCall = calls.find((c) => c.method === "Runtime.evaluate");
+  assert.ok(evalCall);
+  assert.equal(evalCall.params.returnByValue, true);
+  const expr = evalCall.params.expression;
+  assert.ok(expr.includes("document.elementFromPoint(320, 328.5)"), "must map normalized point to layout CSS px");
+  assert.ok(expr.includes("el.control"), "labels wrapping an editable input count as editable");
+  assert.ok(expr.includes("input,textarea,[contenteditable]"));
+  assert.ok(expr.includes("['text','search','email','password','tel','url','number']"));
+
+  const no = makeViewer({ focusValue: false });
+  assert.deepEqual(await no.viewer.input(1, { type: "hitEditable", x: 0.5, y: 0.5 }), { ok: true, editable: false });
+});
+
 test("viewer wheel: dispatches mouseWheel with dx/dy and layout-based coordinates", async () => {
   const { viewer, calls } = makeViewer();
   const res = await viewer.input(1, { type: "wheel", dx: 0, dy: 120 });

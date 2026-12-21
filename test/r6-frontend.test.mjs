@@ -541,17 +541,23 @@ test("R6: orientation change releases stale pointers and re-centres the touchpad
   assert.match(indexHtml, /visualViewport\.addEventListener\("resize", relayoutSoon\)/);
 });
 
-test("focus check waits for queued input before querying /focus (mouse click race)", async () => {
+test("focus check waits for queued input, never fakes async IME focus, and blurs on non-editable taps", async () => {
   const src = extractFunction(indexHtml, "checkFocusAfterClick");
+  const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
+
+  // 1) Synchronous tap focus already set activeElement=#ime: /focus confirms
+  //    editable -> keep it, no extra focus/toast/hint.
   let releaseInput;
   const inputDone = new Promise((resolve) => { releaseInput = resolve; });
   let inputFinished = false;
   let apiCalled = false;
   let focusCalls = 0;
-  let focused = false;
+  let blurCalls = 0;
+  let hintCalls = 0;
   const toasts = [];
-  const doc = { activeElement: { tagName: "BODY" } };
-  const ime = { focus() { focusCalls += 1; focused = true; doc.activeElement = ime; } };
+  const doc = { activeElement: null };
+  const ime = { focus() { focusCalls += 1; doc.activeElement = ime; }, blur() { blurCalls += 1; doc.activeElement = { tagName: "BODY" }; } };
+  doc.activeElement = ime;
   const ctx = {
     selectedSpace: () => ({ id: 7, control: "user" }),
     inputChain: inputDone.then(() => { inputFinished = true; }),
@@ -565,6 +571,7 @@ test("focus check waits for queued input before querying /focus (mouse click rac
     ime,
     document: doc,
     toast: (m) => toasts.push(m),
+    hintKeyboardButton: () => { hintCalls += 1; },
     setTimeout: (fn) => { fn(); return 0; },
   };
   vm.createContext(ctx);
@@ -572,31 +579,160 @@ test("focus check waits for queued input before querying /focus (mouse click rac
   ctx.checkFocusAfterClick();
   await Promise.resolve(); await Promise.resolve();
   assert.equal(apiCalled, false, "focus query must wait for inputChain");
-  assert.equal(focused, false);
   releaseInput();
-  for (let i = 0; i < 20 && !focused; i++) { await new Promise((r) => setTimeout(r, 0)); }
+  await flush();
   assert.equal(apiCalled, true);
-  assert.equal(focusCalls, 1);
-  assert.equal(focused, true);
-  assert.equal(toasts.length, 0, "successful focus must not toast");
+  assert.equal(focusCalls, 0, "must not call ime.focus() asynchronously");
+  assert.equal(blurCalls, 0);
+  assert.equal(hintCalls, 0);
+  assert.equal(toasts.length, 0);
+  assert.equal(doc.activeElement, ime);
 
-  // If the WebView rejects the async focus, the user gets a clear hint
-  // instead of a silently ignored tap.
-  const blockedDoc = { activeElement: { tagName: "BODY" } };
-  const blockedToasts = [];
-  const blocked = {
+  // 2) No synchronous focus happened: remote is editable -> do NOT fake focus
+  //    (that only lights #kbdBtn on iOS); highlight the button and toast.
+  const noFocusDoc = { activeElement: { tagName: "BODY" } };
+  const noFocusToasts = [];
+  let noFocusFocusCalls = 0;
+  let noFocusHint = 0;
+  const noFocus = {
     selectedSpace: () => ({ id: 8, control: "user" }),
     inputChain: Promise.resolve(),
     api: () => Promise.resolve({ editable: true }),
-    ime: { focus() {} },
-    document: blockedDoc,
-    toast: (m) => blockedToasts.push(m),
+    ime: { focus() { noFocusFocusCalls += 1; }, blur() {} },
+    document: noFocusDoc,
+    toast: (m) => noFocusToasts.push(m),
+    hintKeyboardButton: () => { noFocusHint += 1; },
     setTimeout: (fn) => { fn(); return 0; },
   };
-  vm.createContext(blocked);
-  vm.runInContext(src, blocked);
-  blocked.checkFocusAfterClick();
-  for (let i = 0; i < 20 && !blockedToasts.length; i++) { await new Promise((r) => setTimeout(r, 0)); }
-  assert.equal(blockedToasts.length, 1);
-  assert.match(blockedToasts[0], /键盘/);
+  vm.createContext(noFocus);
+  vm.runInContext(src, noFocus);
+  noFocus.checkFocusAfterClick();
+  await flush();
+  assert.equal(noFocusFocusCalls, 0, "async focus would light the button without raising the IME");
+  assert.equal(noFocusHint, 1);
+  assert.equal(noFocusToasts.length, 1);
+  assert.match(noFocusToasts[0], /键盘/);
+
+  // 3) Tap landed on a non-editable area: dismiss an open/optimistic keyboard.
+  const nonEditDoc = { activeElement: null };
+  let nonEditBlur = 0;
+  const nonEditIme = { focus() {}, blur() { nonEditBlur += 1; nonEditDoc.activeElement = { tagName: "BODY" }; } };
+  nonEditDoc.activeElement = nonEditIme;
+  const nonEdit = {
+    selectedSpace: () => ({ id: 9, control: "user" }),
+    inputChain: Promise.resolve(),
+    api: () => Promise.resolve({ editable: false }),
+    ime: nonEditIme,
+    document: nonEditDoc,
+    toast: () => {},
+    hintKeyboardButton: () => {},
+    setTimeout: (fn) => { fn(); return 0; },
+  };
+  vm.createContext(nonEdit);
+  vm.runInContext(src, nonEdit);
+  nonEdit.checkFocusAfterClick();
+  await flush();
+  assert.equal(nonEditBlur, 1);
+});
+
+test("tap hit-test prefetches editable target for synchronous IME focus on pointerup", async () => {
+  const src = extractFunction(indexHtml, "probeTapEditable");
+  let posted;
+  const ctx = {
+    selectedSpace: () => ({ id: 5, control: "user" }),
+    remotePoint: () => ({ x: 0.5, y: 0.25, inside: true }),
+    api: (url, opts) => {
+      assert.equal(url, "space/5/input");
+      posted = JSON.parse(opts.body);
+      return Promise.resolve({ ok: true, editable: true });
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  const drag = {};
+  ctx.probeTapEditable(drag, 100, 100);
+  assert.equal(drag.hit.known, false);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(posted.type, "hitEditable");
+  assert.equal(posted.x, 0.5);
+  assert.equal(posted.y, 0.25);
+  assert.equal(drag.hit.known, true);
+  assert.equal(drag.hit.editable, true);
+
+  // Out-of-frame taps do not send a probe; non-editable responses are false.
+  const noHit = { selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ inside: false }), api: () => { throw new Error("should not call"); } };
+  vm.createContext(noHit); vm.runInContext(src, noHit);
+  const d2 = {}; noHit.probeTapEditable(d2, 0, 0); assert.equal(d2.hit, undefined);
+
+  const notEdit = { selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ x: 0, y: 0, inside: true }), api: () => Promise.resolve({ ok: true, editable: false }) };
+  vm.createContext(notEdit); vm.runInContext(src, notEdit);
+  const d3 = {}; notEdit.probeTapEditable(d3, 1, 1);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(d3.hit.known, true); assert.equal(d3.hit.editable, false);
+});
+
+test("keyboard-open layout keeps the full stage size and folds the bars", () => {
+  const src = [
+    extractFunction(indexHtml, "keyboardHeight"),
+    extractFunction(indexHtml, "isKeyboardOpen"),
+    extractFunction(indexHtml, "updateViewportBox"),
+  ].join("\n");
+  const classes = new Set();
+  let layoutCalls = 0;
+  const ctx = {
+    fullViewportW: 0,
+    fullViewportH: 0,
+    app: { style: {} },
+    layoutFrame: () => { layoutCalls += 1; },
+    document: { body: { classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } } } },
+    window: { innerWidth: 390, innerHeight: 844, visualViewport: { width: 390, height: 844 } },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.updateViewportBox();
+  assert.equal(ctx.app.style.height, "844px");
+  assert.equal(classes.has("kb-open"), false);
+  assert.equal(layoutCalls, 1);
+
+  // Portrait + IME: visualViewport shrinks to 390×480; #app stays 390×844.
+  ctx.window.visualViewport.height = 480;
+  ctx.updateViewportBox();
+  assert.equal(ctx.isKeyboardOpen(), true);
+  assert.equal(ctx.app.style.width, "390px");
+  assert.equal(ctx.app.style.height, "844px", "keyboard must not miniaturise the remote picture");
+  assert.equal(classes.has("kb-open"), true);
+
+  // Landscape + IME: innerHeight also shrunk to 190; orientation flips the
+  // cached full size to 844×390 and the stage stays full-height.
+  ctx.window.innerWidth = 844;
+  ctx.window.innerHeight = 190;
+  ctx.window.visualViewport = { width: 844, height: 190 };
+  ctx.updateViewportBox();
+  assert.equal(ctx.isKeyboardOpen(), true);
+  assert.equal(ctx.app.style.width, "844px");
+  assert.equal(ctx.app.style.height, "390px");
+  assert.equal(classes.has("kb-open"), true);
+
+  // Keyboard closes: back to the real viewport and the bars return.
+  ctx.window.innerWidth = 844;
+  ctx.window.innerHeight = 390;
+  ctx.window.visualViewport = { width: 844, height: 390 };
+  ctx.updateViewportBox();
+  assert.equal(ctx.isKeyboardOpen(), false);
+  assert.equal(ctx.app.style.width, "844px");
+  assert.equal(ctx.app.style.height, "390px");
+  assert.equal(classes.has("kb-open"), false);
+
+  // Small differences (e.g. URL bar) must not count as an open keyboard.
+  ctx.window.innerWidth = 390;
+  ctx.window.innerHeight = 844;
+  ctx.window.visualViewport = { width: 390, height: 800 };
+  ctx.updateViewportBox();
+  assert.equal(ctx.isKeyboardOpen(), false);
+
+  // Static structure checks: #ime is outside footer and kb-open rules exist.
+  assert.ok(indexHtml.indexOf('<input id="ime"') > indexHtml.indexOf("</footer>"), "#ime must live outside footer");
+  assert.match(indexHtml, /body\.kb-open footer/);
+  assert.match(indexHtml, /body\.kb-open #topChrome/);
+  assert.match(indexHtml, /#ime \{[^}]*position: fixed[^}]*top: 0/);
 });

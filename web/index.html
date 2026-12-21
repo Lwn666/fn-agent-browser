@@ -156,7 +156,9 @@
   #keys button.active { color: var(--you-strong); background: var(--you-wash-2); box-shadow: inset 0 0 0 1px var(--you-edge-2); }
   #keys button:active { background: var(--raise); color: var(--text); }
   #keys button.pressed { background: var(--raise); color: var(--text); transform: scale(.93); }
-  #ime { position: absolute; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; border: 0; padding: 0; font-size: 16px; }
+  /* Kept outside the footer (fixed at the top) so folding the bars while the
+     IME is open never blurs it, and iOS never scrolls the page to reveal it. */
+  #ime { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: .01; border: 0; padding: 0; font-size: 16px; pointer-events: none; }
 
   /* ---- icons ---- */
   svg.ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -192,6 +194,11 @@
   #chromeToggle svg { width: 15px; height: 15px; }
   body.chrome-hidden #hint { display: none; }
   body.chrome-hidden #topChrome, body.chrome-hidden footer { display: none; }
+  /* IME open: fold non-essential bars so the remote picture keeps its size
+     instead of being squeezed into a thumbnail above the keyboard. */
+  body.kb-open #agentsBar, body.kb-open #takeoverBar, body.kb-open #tabs,
+  body.kb-open footer, body.kb-open #chromeToggle { display: none !important; }
+  #keys button.kb-hint { color: var(--you-strong); box-shadow: inset 0 0 0 2px var(--you); }
 
   /* ---- copy panel ---- */
   #copyPanel { position: fixed; left: 50%; bottom: calc(104px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(560px, 92vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 10px; display: none; z-index: 25; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
@@ -284,6 +291,7 @@
     #copyPanel { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
     #morePanel .grid button { height: 52px; }
     #sheetBox, #helpBox { width: min(720px, 100%); max-height: 94vh; max-height: 94dvh; }
+    body.kb-open #topChrome { display: none !important; }
   }
   /* Landscape with a short viewport: the guide becomes two columns so the
      command block and the steps fit without scrolling. */
@@ -371,9 +379,9 @@
       <button id="mouseBtn"><svg class="ico"><use href="#i-cursor"/></svg><span>鼠标</span></button>
       <button id="moreBtn"><svg class="ico"><use href="#i-more"/></svg><span>更多</span></button>
     </div>
-    <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
   </footer>
 </div>
+<input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
 <div id="chromeToggle"><button id="chromeToggleBtn" type="button" aria-label="显示或隐藏工具栏"><svg class="ico"><use href="#i-eye"/></svg>工具栏</button></div>
 <button id="fsExit">退出全屏</button>
 <div id="copyPanel">
@@ -441,6 +449,8 @@
   var frameTimer = 0;
   var lastJpeg = "";
   var imeFocused = false;
+  var fullViewportW = 0;
+  var fullViewportH = 0;
   var toastTimer = 0;
 
   // ---- immersive chrome: landscape auto-hides the bars; a small button brings them back ----
@@ -550,21 +560,47 @@
   }
 
   // ---- viewport sizing for iOS keyboard and orientation changes ----
+  function keyboardHeight() {
+    var vv = window.visualViewport;
+    if (!vv) return 0;
+    var layoutH = Math.max(window.innerHeight || 0, fullViewportH || 0);
+    return Math.max(0, layoutH - vv.height);
+  }
+  function isKeyboardOpen() {
+    // The IME is really up only when the visual viewport shrinks; a stale
+    // document.activeElement === ime (e.g. async focus) is not enough.
+    return keyboardHeight() > 100;
+  }
   function updateViewportBox() {
     var vv = window.visualViewport;
-    if (vv) {
-      app.style.left = vv.offsetLeft + "px";
-      app.style.top = vv.offsetTop + "px";
-      app.style.width = vv.width + "px";
-      app.style.height = vv.height + "px";
-      app.style.right = "auto";
-      app.style.bottom = "auto";
-    } else {
-      app.style.left = "0";
-      app.style.top = "0";
-      app.style.width = "100%";
-      app.style.height = "100%";
+    var w = window.innerWidth || (vv && vv.width) || 0;
+    var h = window.innerHeight || (vv && vv.height) || 0;
+    var kb = isKeyboardOpen();
+    if (!kb) {
+      fullViewportW = w;
+      fullViewportH = h;
+    } else if (fullViewportW && fullViewportH) {
+      // iOS reports the IME by shrinking visualViewport (some WebViews also
+      // shrink innerHeight). Keep #app at the pre-keyboard size so the remote
+      // picture is not squeezed into a thumbnail above the keyboard; the IME
+      // simply overlays the lower part, and CSS body.kb-open folds the bars.
+      var landscapeNow = w > h;
+      var landscapeFull = fullViewportW > fullViewportH;
+      if (landscapeNow !== landscapeFull) {
+        var swap = fullViewportW;
+        fullViewportW = fullViewportH;
+        fullViewportH = swap;
+      }
+      w = fullViewportW;
+      h = fullViewportH;
     }
+    document.body.classList.toggle("kb-open", kb);
+    app.style.left = "0px";
+    app.style.top = "0px";
+    app.style.width = w ? w + "px" : "100%";
+    app.style.height = h ? h + "px" : "100%";
+    app.style.right = "auto";
+    app.style.bottom = "auto";
     layoutFrame();
   }
   var lastOrientationLandscape = isLandscape();
@@ -875,6 +911,28 @@
   }
   var inputChain = Promise.resolve();
   var inputFailures = 0;
+  // Prefetch whether a tap lands on an editable element. iOS only raises the
+  // IME for focus() called inside the tap's user gesture, so we ask on
+  // pointerdown and use the answer to focus #ime synchronously on pointerup.
+  function probeTapEditable(drag, clientX, clientY) {
+    var space = selectedSpace();
+    if (!space || space.control !== "user") return;
+    var pt = remotePoint(clientX, clientY);
+    if (!pt || !pt.inside) return;
+    var hit = { known: false, editable: false };
+    drag.hit = hit;
+    api("space/" + space.id + "/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "hitEditable", x: pt.x, y: pt.y })
+    }).then(function (data) {
+      hit.known = true;
+      hit.editable = !!(data && data.editable);
+    }).catch(function () {
+      hit.known = true;
+      hit.editable = false;
+    });
+  }
   function sendInput(event) {
     var space = selectedSpace();
     if (!space || space.control !== "user") { toast("先点「接管」才能操作"); return Promise.resolve(); }
@@ -1008,6 +1066,13 @@
       };
       gesture = null;
       if (mouseMode && !cursorPos) centerCursor();
+      if (typeof probeTapEditable === "function") {
+        if (mouseMode) {
+          if (cursorPos) probeTapEditable(drag, cursorPos.x, cursorPos.y);
+        } else {
+          probeTapEditable(drag, clientX, clientY);
+        }
+      }
       if (!chromeHidden) noteChromeInteraction();
     } else if (pointers.size === 2) {
       var arr = Array.from(pointers.values());
@@ -1200,10 +1265,17 @@
       if (!cancelled && !d.moved && !d.multi && Date.now() - d.at < TAP_MAX_MS) {
         // Taps on the picture always belong to the remote page; only the
         // #chromeToggle button shows or hides the bars (user requirement).
+        // If the pointerdown hit-test already confirmed an editable element,
+        // focus the hidden input synchronously inside this gesture so iOS
+        // actually raises the IME (async focus only lights the button).
+        if (d.hit && d.hit.known && d.hit.editable && document.activeElement !== ime) {
+          try { ime.focus(); } catch (e) {}
+        }
         if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
         else {
           var pt = remotePoint(d.startX, d.startY);
           if (pt && pt.inside) { sendInput({ type: "click", x: pt.x, y: pt.y }); checkFocusAfterClick(); }
+          else if (document.activeElement === ime) ime.blur();
         }
       }
       if (!cancelled && d.inertia && !d.mouse && view.zoom <= 1.01 && !d.multi) startInertia(d.inertia);
@@ -1344,6 +1416,12 @@
     };
     setTimeout(step, 16);
   }
+  function hintKeyboardButton() {
+    var b = $("kbdBtn");
+    b.classList.add("kb-hint");
+    clearTimeout(b._kbHintTimer);
+    b._kbHintTimer = setTimeout(function () { b.classList.remove("kb-hint"); }, 2400);
+  }
   function checkFocusAfterClick() {
     var space = selectedSpace();
     if (!space || space.control !== "user") return;
@@ -1359,12 +1437,20 @@
       if (!s || s.id !== spaceId || s.control !== "user") return null;
       return api("space/" + spaceId + "/focus", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     }).then(function (data) {
-      if (!data || !data.editable) return;
-      if (document.activeElement !== ime) ime.focus();
-      // If the WebView refused the focus because this callback left the user
-      // gesture stack, tell the user how to raise the keyboard instead of
-      // leaving the tap looking ignored.
-      if (document.activeElement !== ime) toast("已选中输入框，请再点底部「键盘」输入");
+      if (!data || !data.editable) {
+        // Tapped something non-editable: dismiss a keyboard opened by the
+        // optimistic tap focus (or still open from before).
+        if (document.activeElement === ime) ime.blur();
+        return;
+      }
+      // Never call ime.focus() here: outside the tap's user gesture iOS can
+      // set activeElement (lighting #kbdBtn as if the keyboard opened) while
+      // refusing to raise the IME. The synchronous tap focus above handles
+      // the real keyboard; if it didn't happen, point at the button.
+      if (document.activeElement !== ime) {
+        hintKeyboardButton();
+        toast("已选中输入框，请点底部「键盘」输入");
+      }
     }).catch(function () {});
   }
   var selectMode = false;
@@ -1495,8 +1581,19 @@
   function sendCompose(text) {
     return sendInput({ type: "compose", text: text });
   }
-  ime.addEventListener("focus", function () { imeFocused = true; $("kbdBtn").classList.add("active"); clearTimeout(chromeIdleTimer); });
-  ime.addEventListener("blur", function () { imeFocused = false; $("kbdBtn").classList.remove("active"); $("composeBar").style.display = "none"; scheduleChromeIdleHide(); });
+  ime.addEventListener("focus", function () {
+    imeFocused = true;
+    $("kbdBtn").classList.add("active");
+    clearTimeout(chromeIdleTimer);
+    setTimeout(updateViewportBox, 60);
+  });
+  ime.addEventListener("blur", function () {
+    imeFocused = false;
+    $("kbdBtn").classList.remove("active");
+    $("composeBar").style.display = "none";
+    scheduleChromeIdleHide();
+    setTimeout(updateViewportBox, 60);
+  });
   ime.addEventListener("compositionstart", function () { composing = true; });
   ime.addEventListener("compositionupdate", function () {
     $("composeBar").textContent = "组合中：" + ime.value;
@@ -1569,11 +1666,14 @@
   $("kbdBtn").addEventListener("click", function () {
     flash(this);
     if (!isUserControl()) { toast("先点「接管」才能输入"); return; }
-    if (document.activeElement === ime) ime.blur();
-    else {
-      // Focus synchronously so iOS raises the keyboard inside the user gesture;
-      // also make sure the remote page has an editable element focused (the
-      // first visible input if none) so typing lands in the input box by default.
+    var kbOpen = isKeyboardOpen();
+    if (document.activeElement === ime && kbOpen) {
+      ime.blur();
+    } else {
+      // Focus synchronously so iOS raises the keyboard inside the user gesture.
+      // If activeElement is already #ime without the IME actually being open
+      // (a stale async focus), blur first so the fresh focus opens it.
+      if (document.activeElement === ime) ime.blur();
       ime.focus();
       sendInput({ type: "focusEditable" });
       if (document.activeElement !== ime) toast("请再点一次「键盘」按钮输入");

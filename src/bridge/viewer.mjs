@@ -355,6 +355,38 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           const result = await entry.hub.send("Runtime.evaluate", { expression, returnByValue: true }, sid);
           return { ok: true, focused: !!(result && result.result && result.result.value) };
         }
+        case "hitEditable": {
+          // Pointerdown preflight for the mobile UI: is the remote element at
+          // this viewport point editable? iOS only raises the IME for focus()
+          // inside the user gesture, so the phone uses this to decide whether
+          // to focus its hidden input synchronously on pointerup.
+          const x = px(event.x);
+          const y = py(event.y);
+          const expression = `(function(){
+            function editable(el) {
+              if (!el) return false;
+              if (el.isContentEditable) return true;
+              var t = el.tagName;
+              if (t === 'TEXTAREA') return true;
+              if (t === 'INPUT') {
+                var k = (el.type || 'text').toLowerCase();
+                return ['text','search','email','password','tel','url','number'].indexOf(k) >= 0;
+              }
+              return false;
+            }
+            var el = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
+            if (el && !editable(el)) {
+              if (el.tagName === 'LABEL' && el.control && editable(el.control)) return true;
+              if (el.closest) {
+                var c = el.closest('input,textarea,[contenteditable]:not([contenteditable="false"])');
+                if (c && editable(c)) return true;
+              }
+            }
+            return editable(el);
+          })()`;
+          const result = await entry.hub.send("Runtime.evaluate", { expression, returnByValue: true }, sid);
+          return { ok: true, editable: !!(result && result.result && result.result.value) };
+        }
         default:
           return { error: `unsupported input type: ${event.type}`, status: 400 };
       }
