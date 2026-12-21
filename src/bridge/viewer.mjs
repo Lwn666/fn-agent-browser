@@ -320,8 +320,12 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           return { ok: true };
         }
         case "focusEditable": {
-          // Keyboard button: if the page has no editable element focused, focus
-          // the first visible one so typing lands in an input box by default.
+          // Keyboard button / post-tap: if the page has no editable element
+          // focused, focus the first visible one so typing lands in an input
+          // box by default. Also bring the focused field to the top of the
+          // remote viewport: the phone's IME overlays the lower part of the
+          // picture, so a field near the bottom would otherwise be hidden
+          // behind the keyboard while typing.
           const expression = `(function(){
             function editable(el) {
               if (!el) return false;
@@ -334,7 +338,15 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
               }
               return false;
             }
-            if (editable(document.activeElement)) return true;
+            function reveal(el) {
+              try {
+                if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', inline: 'nearest' });
+              } catch (e) {}
+            }
+            if (editable(document.activeElement)) {
+              reveal(document.activeElement);
+              return true;
+            }
             var list = document.querySelectorAll('input,textarea,[contenteditable]:not([contenteditable="false"])');
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
@@ -346,6 +358,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
                   if (el.tagName === 'INPUT' && el.setSelectionRange && typeof el.value === 'string') {
                     el.setSelectionRange(el.value.length, el.value.length);
                   }
+                  reveal(el);
                 } catch (e) {}
                 return editable(document.activeElement);
               }

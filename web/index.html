@@ -145,7 +145,9 @@
 
   /* ---- bottom bar ---- */
   footer { flex: none; background: var(--panel); border-top: 1px solid var(--line); padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)); }
-  #composeBar { display: none; font-size: 13px; padding: 5px 10px; margin: 2px 6px 4px; background: var(--raise); border-radius: 8px; color: var(--agent); }
+  /* Pinyin composition preview: fixed at the top so it stays visible when the
+     IME is open and body.kb-open folds the footer. */
+  #composeBar { display: none; position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 30; max-width: 90vw; font-size: 13px; padding: 6px 12px; background: var(--raise); border: 1px solid var(--line-2); border-radius: 999px; color: var(--agent); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
   #keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; max-width: 640px; margin: 0 auto; }
   #keys button {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 52px;
@@ -371,7 +373,6 @@
     </div>
   </main>
   <footer>
-    <div id="composeBar"></div>
     <div id="keys">
       <button id="kbdBtn"><svg class="ico"><use href="#i-kbd"/></svg><span>键盘</span></button>
       <button data-key="Enter"><svg class="ico"><use href="#i-enter"/></svg><span>回车</span></button>
@@ -382,6 +383,7 @@
   </footer>
 </div>
 <input id="ime" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
+<div id="composeBar"></div>
 <div id="chromeToggle"><button id="chromeToggleBtn" type="button" aria-label="显示或隐藏工具栏"><svg class="ico"><use href="#i-eye"/></svg>工具栏</button></div>
 <button id="fsExit">退出全屏</button>
 <div id="copyPanel">
@@ -449,8 +451,10 @@
   var frameTimer = 0;
   var lastJpeg = "";
   var imeFocused = false;
-  var fullViewportW = 0;
-  var fullViewportH = 0;
+  // Full (pre-keyboard) viewport size cached per orientation. Keeping these
+  // separate avoids a portrait->landscape first frame being mistaken for a
+  // 454px-tall IME (844 - 390) before the new orientation is cached.
+  var fullViewport = { P: { w: 0, h: 0 }, L: { w: 0, h: 0 } };
   var toastTimer = 0;
 
   // ---- immersive chrome: landscape auto-hides the bars; a small button brings them back ----
@@ -560,10 +564,25 @@
   }
 
   // ---- viewport sizing for iOS keyboard and orientation changes ----
+  function fullForOrient(orient) {
+    var c = fullViewport[orient];
+    if (c && c.w) return c;
+    var other = fullViewport[orient === "L" ? "P" : "L"];
+    if (other && other.w) {
+      c = { w: other.h, h: other.w };
+      fullViewport[orient] = c;
+      return c;
+    }
+    return null;
+  }
   function keyboardHeight() {
     var vv = window.visualViewport;
     if (!vv) return 0;
-    var layoutH = Math.max(window.innerHeight || 0, fullViewportH || 0);
+    var w = window.innerWidth || 0;
+    var h = window.innerHeight || 0;
+    var orient = w > h ? "L" : "P";
+    var cached = fullForOrient(orient);
+    var layoutH = Math.max(h, (cached && cached.h) || 0);
     return Math.max(0, layoutH - vv.height);
   }
   function isKeyboardOpen() {
@@ -575,24 +594,20 @@
     var vv = window.visualViewport;
     var w = window.innerWidth || (vv && vv.width) || 0;
     var h = window.innerHeight || (vv && vv.height) || 0;
-    var kb = isKeyboardOpen();
+    var orient = w > h ? "L" : "P";
+    var kb = keyboardHeight() > 100;
     if (!kb) {
-      fullViewportW = w;
-      fullViewportH = h;
-    } else if (fullViewportW && fullViewportH) {
-      // iOS reports the IME by shrinking visualViewport (some WebViews also
-      // shrink innerHeight). Keep #app at the pre-keyboard size so the remote
-      // picture is not squeezed into a thumbnail above the keyboard; the IME
-      // simply overlays the lower part, and CSS body.kb-open folds the bars.
-      var landscapeNow = w > h;
-      var landscapeFull = fullViewportW > fullViewportH;
-      if (landscapeNow !== landscapeFull) {
-        var swap = fullViewportW;
-        fullViewportW = fullViewportH;
-        fullViewportH = swap;
+      fullViewport[orient] = { w: w, h: h };
+    } else {
+      var cached = fullForOrient(orient);
+      if (cached) {
+        // iOS reports the IME by shrinking visualViewport (some WebViews also
+        // shrink innerHeight). Keep #app at the pre-keyboard size so the remote
+        // picture is not squeezed into a thumbnail above the keyboard; the IME
+        // simply overlays the lower part, and CSS body.kb-open folds the bars.
+        w = cached.w;
+        h = cached.h;
       }
-      w = fullViewportW;
-      h = fullViewportH;
     }
     document.body.classList.toggle("kb-open", kb);
     app.style.left = "0px";
@@ -1451,6 +1466,9 @@
         hintKeyboardButton();
         toast("已选中输入框，请点底部「键盘」输入");
       }
+      // Bring the focused field to the top of the remote viewport so the IME
+      // (which overlays the lower part of the picture) cannot hide it.
+      sendInput({ type: "focusEditable" });
     }).catch(function () {});
   }
   var selectMode = false;

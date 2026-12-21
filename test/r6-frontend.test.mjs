@@ -572,6 +572,7 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
     document: doc,
     toast: (m) => toasts.push(m),
     hintKeyboardButton: () => { hintCalls += 1; },
+    sendInput: () => {},
     setTimeout: (fn) => { fn(); return 0; },
   };
   vm.createContext(ctx);
@@ -602,6 +603,7 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
     document: noFocusDoc,
     toast: (m) => noFocusToasts.push(m),
     hintKeyboardButton: () => { noFocusHint += 1; },
+    sendInput: () => {},
     setTimeout: (fn) => { fn(); return 0; },
   };
   vm.createContext(noFocus);
@@ -626,6 +628,7 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
     document: nonEditDoc,
     toast: () => {},
     hintKeyboardButton: () => {},
+    sendInput: () => {},
     setTimeout: (fn) => { fn(); return 0; },
   };
   vm.createContext(nonEdit);
@@ -671,8 +674,9 @@ test("tap hit-test prefetches editable target for synchronous IME focus on point
   assert.equal(d3.hit.known, true); assert.equal(d3.hit.editable, false);
 });
 
-test("keyboard-open layout keeps the full stage size and folds the bars", () => {
+test("keyboard-open layout keeps the full stage size, folds the bars, and does not misdetect rotation", () => {
   const src = [
+    extractFunction(indexHtml, "fullForOrient"),
     extractFunction(indexHtml, "keyboardHeight"),
     extractFunction(indexHtml, "isKeyboardOpen"),
     extractFunction(indexHtml, "updateViewportBox"),
@@ -680,8 +684,7 @@ test("keyboard-open layout keeps the full stage size and folds the bars", () => 
   const classes = new Set();
   let layoutCalls = 0;
   const ctx = {
-    fullViewportW: 0,
-    fullViewportH: 0,
+    fullViewport: { P: { w: 0, h: 0 }, L: { w: 0, h: 0 } },
     app: { style: {} },
     layoutFrame: () => { layoutCalls += 1; },
     document: { body: { classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } } } },
@@ -694,6 +697,26 @@ test("keyboard-open layout keeps the full stage size and folds the bars", () => 
   assert.equal(classes.has("kb-open"), false);
   assert.equal(layoutCalls, 1);
 
+  // Portrait -> landscape WITHOUT a keyboard: the very first frame must not
+  // mistake the 844->390 height change for a 454px IME and flash kb-open.
+  ctx.window.innerWidth = 844;
+  ctx.window.innerHeight = 390;
+  ctx.window.visualViewport = { width: 844, height: 390 };
+  assert.equal(ctx.isKeyboardOpen(), false, "plain rotation is not an open keyboard");
+  ctx.updateViewportBox();
+  assert.equal(classes.has("kb-open"), false);
+  assert.equal(ctx.app.style.width, "844px");
+  assert.equal(ctx.app.style.height, "390px");
+
+  // Back to portrait without keyboard: same rule holds.
+  ctx.window.innerWidth = 390;
+  ctx.window.innerHeight = 844;
+  ctx.window.visualViewport = { width: 390, height: 844 };
+  assert.equal(ctx.isKeyboardOpen(), false);
+  ctx.updateViewportBox();
+  assert.equal(classes.has("kb-open"), false);
+  assert.equal(ctx.app.style.height, "844px");
+
   // Portrait + IME: visualViewport shrinks to 390×480; #app stays 390×844.
   ctx.window.visualViewport.height = 480;
   ctx.updateViewportBox();
@@ -702,8 +725,8 @@ test("keyboard-open layout keeps the full stage size and folds the bars", () => 
   assert.equal(ctx.app.style.height, "844px", "keyboard must not miniaturise the remote picture");
   assert.equal(classes.has("kb-open"), true);
 
-  // Landscape + IME: innerHeight also shrunk to 190; orientation flips the
-  // cached full size to 844×390 and the stage stays full-height.
+  // Landscape + IME: innerHeight also shrunk to 190; cached landscape size
+  // 844×390 is used and the stage stays full-height.
   ctx.window.innerWidth = 844;
   ctx.window.innerHeight = 190;
   ctx.window.visualViewport = { width: 844, height: 190 };
@@ -730,9 +753,12 @@ test("keyboard-open layout keeps the full stage size and folds the bars", () => 
   ctx.updateViewportBox();
   assert.equal(ctx.isKeyboardOpen(), false);
 
-  // Static structure checks: #ime is outside footer and kb-open rules exist.
+  // Static structure checks: #ime and #composeBar are outside footer and
+  // kb-open rules exist so both stay visible while the IME is open.
   assert.ok(indexHtml.indexOf('<input id="ime"') > indexHtml.indexOf("</footer>"), "#ime must live outside footer");
+  assert.ok(indexHtml.indexOf('<div id="composeBar"') > indexHtml.indexOf("</footer>"), "#composeBar must live outside footer");
   assert.match(indexHtml, /body\.kb-open footer/);
   assert.match(indexHtml, /body\.kb-open #topChrome/);
   assert.match(indexHtml, /#ime \{[^}]*position: fixed[^}]*top: 0/);
+  assert.match(indexHtml, /#composeBar \{[^}]*position: fixed/);
 });

@@ -38,6 +38,7 @@ test("viewer focusEditable: asks the page to focus the first visible editable an
   assert.match(evalCall.params.expression, /document\.activeElement/);
   assert.match(evalCall.params.expression, /el\.focus\(\)/);
   assert.match(evalCall.params.expression, /setSelectionRange\(el\.value\.length, el\.value\.length\)/);
+  assert.match(evalCall.params.expression, /scrollIntoView\(\{ block: 'start', inline: 'nearest' \}\)/);
   assert.ok(evalCall.params.expression.includes("!editable(el)"), "non-text inputs (checkbox/hidden) must be skipped");
   assert.equal(evalCall.params.returnByValue, true);
 
