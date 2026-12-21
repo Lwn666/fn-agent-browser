@@ -674,6 +674,59 @@ test("tap hit-test prefetches editable target for synchronous IME focus on point
   assert.equal(d3.hit.known, true); assert.equal(d3.hit.editable, false);
 });
 
+test("landscape chrome: stale #ime focus no longer blocks idle hide; enabling touchpad collapses bars; cursor uses GPU transform without filter", () => {
+  // chromeBlocked must key off the real IME state, not document.activeElement.
+  const src = extractFunction(indexHtml, "chromeBlocked");
+  let kb = false;
+  const ctx = {
+    pointers: new Map(),
+    drag: null,
+    $: () => ({ classList: { contains: () => false } }),
+    document: { activeElement: { id: "ime" } },
+    isKeyboardOpen: () => kb,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  assert.equal(ctx.chromeBlocked(), false, "stale activeElement=ime must not pin landscape bars");
+  kb = true;
+  assert.equal(ctx.chromeBlocked(), true, "an actually open IME still blocks hiding");
+  kb = false;
+  ctx.pointers.set(1, {});
+  assert.equal(ctx.chromeBlocked(), true);
+  ctx.pointers.clear();
+  ctx.drag = {};
+  assert.equal(ctx.chromeBlocked(), true);
+  // Enabling mouse mode in landscape collapses the bars immediately.
+  assert.match(indexHtml, /if \(isLandscape\(\)\) setChromePinned\(false\);/);
+
+  // Cursor painting must use a compositor transform (no left/top, no filter).
+  const paintSrc = extractFunction(indexHtml, "paintCursor");
+  const style = {};
+  const added = [];
+  const pctx = {
+    cursorFrac: { x: 0.5, y: 0.5 },
+    cursorPos: null,
+    cursorEl: { style, classList: { add: (c) => added.push(c) } },
+    frameRect: () => ({ left: 10, top: 20, width: 200, height: 100 }),
+    stageRect: () => ({ left: 0, top: 0 }),
+    clampCursor: (x, y) => ({ x, y }),
+  };
+  vm.createContext(pctx);
+  vm.runInContext(paintSrc, pctx);
+  pctx.paintCursor();
+  assert.equal(style.transform, "translate3d(110px,70px,0)");
+  assert.equal(style.webkitTransform, "translate3d(110px,70px,0)");
+  assert.equal(style.left, undefined, "must not animate left");
+  assert.equal(style.top, undefined, "must not animate top");
+  assert.equal(added.includes("on"), true);
+  assert.equal((indexHtml.match(/id="cursor"/g) || []).length, 1, "exactly one cursor node");
+  const cursorCss = /#cursor \{([^}]*)\}/.exec(indexHtml);
+  assert.ok(cursorCss, "#cursor CSS present");
+  assert.ok(!/drop-shadow/.test(cursorCss[1]), "no CSS filter drop-shadow on the moving cursor");
+  assert.match(cursorCss[1], /will-change: transform/);
+  assert.match(cursorCss[1], /backface-visibility: hidden/);
+});
+
 test("keyboard-open layout keeps the full stage size, folds the bars, and does not misdetect rotation", () => {
   const src = [
     extractFunction(indexHtml, "fullForOrient"),
