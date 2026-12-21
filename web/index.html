@@ -1081,6 +1081,20 @@
     if (typeof id === "number") {
       try { stage.releasePointerCapture(id); } catch (err) {}
     }
+    // R6-1: pointerup can be reported far outside the stage after the finger
+    // slid off. gestureMove clamped its coordinates, so the release delta must
+    // be clamped the same way (and an out-of-bounds release must not flush a
+    // residual scroll at all) — otherwise releasing >40ms later emits a large
+    // spurious wheel (e.g. dy=+269 for an 82px vertical overshoot).
+    var releaseOutside = false;
+    if (clientX !== undefined && clientY !== undefined) {
+      var endRect = stage.getBoundingClientRect();
+      if (clientX < endRect.left || clientX > endRect.right || clientY < endRect.top || clientY > endRect.bottom) {
+        releaseOutside = true;
+      }
+      clientX = Math.max(endRect.left, Math.min(endRect.right, clientX));
+      clientY = Math.max(endRect.top, Math.min(endRect.bottom, clientY));
+    }
     var wasSingle = pointers.size === 1;
     pointers.delete(id);
     if (pointers.size < 2) gesture = null;
@@ -1094,7 +1108,7 @@
       var dxEnd = (clientX === undefined ? d.startX : clientX) - d.startX;
       var dyEnd = (clientY === undefined ? d.startY : clientY) - d.startY;
       var endDist = Math.hypot(dxEnd, dyEnd);
-      if (!cancelled && d.moved && !d.multi && !d.mouse && endDist > TOUCH_SLOP) {
+      if (!cancelled && !releaseOutside && d.moved && !d.multi && !d.mouse && endDist > TOUCH_SLOP) {
         // A short drag may have ended without a final pointermove: flush the
         // remaining scroll delta so the page does not feel stuck.
         if (isUserControl() && view.zoom <= 1.01) {
