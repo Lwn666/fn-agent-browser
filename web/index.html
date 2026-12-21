@@ -9,7 +9,7 @@
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html { color-scheme: dark light; }
-  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; }
   body {
     background: var(--ink); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -196,6 +196,11 @@
   #chromeToggle svg { width: 15px; height: 15px; }
   body.chrome-hidden #hint { display: none; }
   body.chrome-hidden #topChrome, body.chrome-hidden footer { display: none; }
+  /* Keep iOS WebKit from turning an accidental two-finger / double-tap gesture
+     on the bars into a page pinch-zoom (which leaves the remote picture
+     cropped out of view). The remote stage is zoomed by our own gesture code. */
+  header, #takeoverBar, footer, #chromeToggle, #toast { touch-action: none; }
+  #agentsBar, #tabs { touch-action: pan-x; }
   /* IME open: fold non-essential bars so the remote picture keeps its size
      instead of being squeezed into a thumbnail above the keyboard. */
   body.kb-open #agentsBar, body.kb-open #takeoverBar, body.kb-open #tabs,
@@ -579,6 +584,9 @@
   function keyboardHeight() {
     var vv = window.visualViewport;
     if (!vv) return 0;
+    // Browser page pinch-zoom also shrinks visualViewport.height; that is not
+    // an IME and must not trigger body.kb-open / hide the bars.
+    if (vv.scale && vv.scale > 1.05) return 0;
     var w = window.innerWidth || 0;
     var h = window.innerHeight || 0;
     var orient = w > h ? "L" : "P";
@@ -1409,6 +1417,12 @@
   ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
     document.addEventListener(type, function (ev) { ev.preventDefault(); }, { passive: false });
   });
+  // A two-finger pinch that starts partly on the bars/header must not turn
+  // into a WebKit page zoom (which leaves the remote picture cropped away);
+  // our own pinch zoom on the stage is handled via Pointer Events.
+  document.addEventListener("touchmove", function (ev) {
+    if (ev.touches && ev.touches.length > 1 && ev.cancelable) ev.preventDefault();
+  }, { passive: false });
   stage.addEventListener("wheel", function (ev) {
     if (!isUserControl()) return;
     ev.preventDefault();

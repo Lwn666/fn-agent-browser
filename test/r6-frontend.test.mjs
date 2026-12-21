@@ -770,8 +770,16 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   assert.equal(classes.has("kb-open"), false);
   assert.equal(ctx.app.style.height, "844px");
 
-  // Portrait + IME: visualViewport shrinks to 390×480; #app stays 390×844.
-  ctx.window.visualViewport.height = 480;
+  // A browser page pinch-zoom also shrinks visualViewport.height but sets
+  // scale > 1: that must NOT be mistaken for an open IME / kb-open.
+  ctx.window.visualViewport = { width: 390, height: 480, scale: 2 };
+  assert.equal(ctx.isKeyboardOpen(), false, "page zoom scale must not look like an IME");
+  ctx.updateViewportBox();
+  assert.equal(classes.has("kb-open"), false);
+  assert.equal(ctx.app.style.height, "844px");
+
+  // Portrait + IME: visualViewport shrinks to 390×480 (scale 1); #app stays 390×844.
+  ctx.window.visualViewport = { width: 390, height: 480, scale: 1 };
   ctx.updateViewportBox();
   assert.equal(ctx.isKeyboardOpen(), true);
   assert.equal(ctx.app.style.width, "390px");
@@ -814,4 +822,10 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   assert.match(indexHtml, /body\.kb-open #topChrome/);
   assert.match(indexHtml, /#ime \{[^}]*position: fixed[^}]*top: 0/);
   assert.match(indexHtml, /#composeBar \{[^}]*position: fixed/);
+  // WebKit page-level pinch / double-tap zoom must be blocked on the chrome
+  // and globally for multi-touch, so the remote picture cannot be cropped out.
+  assert.match(indexHtml, /html, body \{[^}]*touch-action: manipulation/);
+  assert.match(indexHtml, /header, #takeoverBar, footer, #chromeToggle, #toast \{ touch-action: none; \}/);
+  assert.match(indexHtml, /#agentsBar, #tabs \{ touch-action: pan-x; \}/);
+  assert.match(indexHtml, /document\.addEventListener\("touchmove", function \(ev\) \{\s*if \(ev\.touches && ev\.touches\.length > 1 && ev\.cancelable\) ev\.preventDefault\(\);/);
 });
