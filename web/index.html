@@ -71,9 +71,9 @@
   .picker select option { background: var(--panel); color: var(--text); font-size: 15px; }
   .picker .chev { position: absolute; right: 2px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--faint); pointer-events: none; }
   #controlBtn { flex: none; min-width: 76px; height: 38px; padding: 0 15px; border-radius: 10px; font-size: 14px; letter-spacing: .02em; }
-  .status { display: flex; align-items: center; height: 26px; padding-bottom: 6px; }
-  .badge { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }
-  .badge::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .status { display: flex; align-items: center; height: 26px; padding-bottom: 6px; min-width: 0; }
+  .badge { display: inline-block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+  .badge::before { content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--faint); }
   .badge.agent { color: var(--agent); }
   .badge.agent::before { background: var(--agent); animation: blink 2.2s ease-in-out infinite; }
   .badge.user { color: var(--you); }
@@ -82,10 +82,6 @@
   @media (prefers-reduced-motion: reduce) { .badge.agent::before { animation: none; } }
 
   /* ---- takeover banner ---- */
-  #takeoverBar { flex: none; display: none; align-items: center; gap: 10px; padding: 8px 14px; background: var(--you-wash); border-bottom: 1px solid var(--you-edge); color: var(--you-text); font-size: 13px; }
-  #takeoverBar.on { display: flex; }
-  #takeoverBar .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #takeoverBar button { flex: none; padding: 5px 12px; font-size: 12px; border-radius: 8px; background: var(--agent); border-color: var(--agent); color: var(--on-agent); font-weight: 600; }
 
   /* ---- space chips ---- */
   #agentsBar { flex: none; display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; background: var(--ink); border-bottom: 1px solid var(--line); scrollbar-width: none; }
@@ -199,12 +195,12 @@
   /* Keep iOS WebKit from turning an accidental two-finger / double-tap gesture
      on the bars into a page pinch-zoom (which leaves the remote picture
      cropped out of view). The remote stage is zoomed by our own gesture code. */
-  header, #takeoverBar, footer, #chromeToggle, #toast { touch-action: none; }
+  header, footer, #chromeToggle, #toast { touch-action: none; }
   #agentsBar, #tabs { touch-action: pan-x; }
   /* IME open: fold non-essential bars so the remote picture keeps its size
      instead of being squeezed into a thumbnail above the keyboard. */
-  body.kb-open #agentsBar, body.kb-open #takeoverBar, body.kb-open #tabs,
-  body.kb-open footer, body.kb-open #chromeToggle { display: none !important; }
+  body.kb-open #agentsBar, body.kb-open #tabs, body.kb-open footer,
+  body.kb-open #chromeToggle { display: none !important; }
   #keys button.kb-hint { color: var(--you-strong); box-shadow: inset 0 0 0 2px var(--you); }
 
   /* ---- copy panel ---- */
@@ -275,7 +271,7 @@
     header { display: flex; align-items: center; gap: 10px; height: calc(42px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px)); }
     .head { display: contents; }
     .picker { order: 1; }
-    .status { order: 2; height: auto; padding: 0; flex: none; }
+    .status { order: 2; height: auto; padding: 0; flex: 0 1 auto; min-width: 0; }
     #controlBtn { order: 3; }
     body.fnapp .head { padding-right: 0; }
     body.fnapp header { padding-right: 92px; }
@@ -286,7 +282,6 @@
     #agentsBar { padding: 5px 12px; gap: 5px; }
     .agent-chip { padding: 4px 11px 4px 10px; font-size: 12px; max-width: 190px; }
     .agent-chip .chipwho { font-size: 10px; }
-    #takeoverBar { padding: 5px 12px; font-size: 12px; }
     #tabs { padding: 4px 12px; }
     footer { padding: 3px 6px calc(3px + env(safe-area-inset-bottom, 0px)); }
     #keys button { height: 40px; flex-direction: row; gap: 7px; font-size: 12px; }
@@ -353,7 +348,6 @@
     </div>
   </header>
   <div id="agentsBar"></div>
-  <div id="takeoverBar"><span class="txt">你已接管：Agent 的调用已暂停</span><button id="barBackBtn">交还</button></div>
   <div id="tabs"></div>
   </div>
   <main id="stage">
@@ -756,6 +750,9 @@
   function renderAgentsBar() {
     var bar = $("agentsBar");
     bar.innerHTML = "";
+    // The space picker already shows the name when there is only one space;
+    // keep the chips bar only when it actually helps switch between spaces.
+    bar.style.display = (state.spaces || []).length > 1 ? "" : "none";
     (state.spaces || []).forEach(function (s) {
       var b = document.createElement("button");
       b.className = "agent-chip" + (s.id === selectedId ? " active" : "") + (s.control === "user" ? " user" : "");
@@ -815,27 +812,23 @@
       hint.style.display = "none";
       empty.style.display = "flex";
       frame.style.display = "none";
-      $("takeoverBar").classList.remove("on");
       document.body.dataset.control = "idle";
       return;
     }
     empty.style.display = "none";
     frame.style.display = "block";
     btn.disabled = false;
-    var bar = $("takeoverBar");
     var who = space.callerName || "Agent";
     if (space.control === "user") {
       document.body.dataset.control = "user";
-      badge.textContent = "你已接管";
+      badge.textContent = "你已接管 · 调用已暂停";
+      badge.title = "你已接管：" + who + " 的调用已暂停";
       badge.className = "badge user";
       btn.textContent = "交还";
       btn.className = "user";
       hint.style.display = "none";
-      bar.classList.add("on");
-      bar.querySelector(".txt").textContent = "你已接管：" + who + " 的调用已暂停";
     } else {
       document.body.dataset.control = "agent";
-      bar.classList.remove("on");
       badge.textContent = who + " 控制中";
       badge.className = "badge agent";
       btn.textContent = "接管";
@@ -1828,7 +1821,6 @@
   $("navReloadBtn").addEventListener("click", function () { navAction("reload"); closeMore(); });
   $("helpBtn").addEventListener("click", function () { openHelp(); });
   $("authBtn").addEventListener("click", function () { closeMore(); openSheet("auth"); });
-  $("barBackBtn").addEventListener("click", function () { $("controlBtn").click(); });
   function navAction(action) {
     var space = selectedSpace();
     if (!space) return;

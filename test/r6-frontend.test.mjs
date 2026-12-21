@@ -727,6 +727,25 @@ test("landscape chrome: stale #ime focus no longer blocks idle hide; enabling to
   assert.match(cursorCss[1], /backface-visibility: hidden/);
 });
 
+test("top chrome: single status/交还 in the header; duplicate takeover bar removed; single-space chip bar hidden", () => {
+  // The old separate takeover strip and its second 交还 button are gone from
+  // DOM, CSS and JS.
+  assert.ok(!/takeoverBar/.test(indexHtml), "no stale takeoverBar DOM/CSS/JS references");
+  assert.ok(!/barBackBtn/.test(indexHtml), "no stale barBackBtn listener/DOM");
+  assert.equal((indexHtml.match(/id="controlBtn"/g) || []).length, 1);
+  assert.equal((indexHtml.match(/>交还</g) || []).length, 0, "交还 text is set dynamically on #controlBtn only");
+  // The header badge carries the paused hint with ellipsis protection.
+  assert.match(indexHtml, /badge\.textContent = "你已接管 · 调用已暂停";/);
+  assert.match(indexHtml, /badge\.title = "你已接管：" \+ who \+ " 的调用已暂停";/);
+  const badgeCss = /\.badge \{([^}]*)\}/.exec(indexHtml);
+  assert.ok(badgeCss);
+  assert.match(badgeCss[1], /white-space: nowrap/);
+  assert.match(badgeCss[1], /text-overflow: ellipsis/);
+  assert.match(badgeCss[1], /overflow: hidden/);
+  // Single space: the picker shows the name, so the chip bar is hidden.
+  assert.match(indexHtml, /bar\.style\.display = \(state\.spaces \|\| \[\]\)\.length > 1 \? "" : "none";/);
+});
+
 test("keyboard-open layout keeps the full stage size, folds the bars, and does not misdetect rotation", () => {
   const src = [
     extractFunction(indexHtml, "fullForOrient"),
@@ -825,7 +844,7 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   // WebKit page-level pinch / double-tap zoom must be blocked on the chrome
   // and globally for multi-touch, so the remote picture cannot be cropped out.
   assert.match(indexHtml, /html, body \{[^}]*touch-action: manipulation/);
-  assert.match(indexHtml, /header, #takeoverBar, footer, #chromeToggle, #toast \{ touch-action: none; \}/);
+  assert.match(indexHtml, /header, footer, #chromeToggle, #toast \{ touch-action: none; \}/);
   assert.match(indexHtml, /#agentsBar, #tabs \{ touch-action: pan-x; \}/);
   assert.match(indexHtml, /document\.addEventListener\("touchmove", function \(ev\) \{\s*if \(ev\.touches && ev\.touches\.length > 1 && ev\.cancelable\) ev\.preventDefault\(\);/);
 });
