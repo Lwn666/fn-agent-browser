@@ -21,9 +21,47 @@ try {
 
 const controlWrite = process.stdout.write.bind(process.stdout);
 let activeRoundId = null;
+// C-9: output written after a round finished used to vanish silently. Keep a
+// bounded preview plus a dropped-byte count and report it at the next round.
+const LATE_OUTPUT_LIMIT = 64 * 1024;
+let lateOutput = "";
+let lateBytes = 0;
+let lateDropped = 0;
 
 function sendFrame(obj) {
-  controlWrite(`${JSON.stringify(obj)}\n`);
+  return controlWrite(`${JSON.stringify(obj)}\n`);
+}
+
+function captureLateOutput(text) {
+  lateBytes += Buffer.byteLength(text, "utf8");
+  if (lateOutput.length < LATE_OUTPUT_LIMIT) {
+    const room = LATE_OUTPUT_LIMIT - lateOutput.length;
+    const piece = text.length > room ? text.slice(0, room) : text;
+    lateOutput += piece;
+    if (piece.length < text.length) lateDropped += Buffer.byteLength(text.slice(piece.length), "utf8");
+  } else {
+    lateDropped += Buffer.byteLength(text, "utf8");
+  }
+}
+
+const MAX_ROUND_OUTPUT = 64 * 1024 * 1024;
+let roundOutputBytes = 0;
+let roundOutputWarned = false;
+function emitRoundOutput(id, stream, text) {
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (roundOutputBytes + bytes > MAX_ROUND_OUTPUT) {
+    if (!roundOutputWarned) {
+      roundOutputWarned = true;
+      sendFrame({ type: "out", id, stream: "stderr", chunk: "[fn-agent-browser] 单轮输出超过 64MB 上限，后续输出已丢弃\n" });
+    }
+    return false;
+  }
+  roundOutputBytes += bytes;
+  let ok = true;
+  for (let i = 0; i < text.length; i += OUT_CHUNK) {
+    ok = sendFrame({ type: "out", id, stream, chunk: text.slice(i, i + OUT_CHUNK) });
+  }
+  return ok;
 }
 
 function routeScriptWrite(stream, chunk, encoding, callback) {
@@ -31,14 +69,20 @@ function routeScriptWrite(stream, chunk, encoding, callback) {
   if (typeof chunk === "string") text = chunk;
   else if (Buffer.isBuffer(chunk)) text = chunk.toString(typeof encoding === "string" ? encoding : "utf8");
   else text = String(chunk);
-  if (activeRoundId !== null && text) {
-    for (let i = 0; i < text.length; i += OUT_CHUNK) {
-      sendFrame({ type: "out", id: activeRoundId, stream, chunk: text.slice(i, i + OUT_CHUNK) });
+  let ok = true;
+  if (text) {
+    if (activeRoundId !== null) {
+      ok = emitRoundOutput(activeRoundId, stream, text);
+    } else {
+      captureLateOutput(text);
+      // No active round to write to: report false rather than pretending the
+      // bytes entered the protocol stream.
+      ok = false;
     }
   }
   if (typeof encoding === "function") encoding();
   else if (typeof callback === "function") callback();
-  return true;
+  return ok;
 }
 
 const OUT_CHUNK = 64 * 1024;
@@ -61,7 +105,7 @@ function call(method, args, spaceId, opts = {}) {
   return new Promise((resolve) => {
     const callId = opts.fireAndForget ? null : ++nextCallId;
     if (callId === null) {
-      sendFrame({ type: "egoCall", callId, method, args, spaceId });
+      sendFrame({ type: "egoCall", round: activeRoundId, callId, method, args, spaceId });
       return;
     }
     let timer = null;
@@ -82,7 +126,7 @@ function call(method, args, spaceId, opts = {}) {
       }, limit);
       timer.unref?.();
     }
-    sendFrame({ type: "egoCall", callId, method, args, spaceId });
+    sendFrame({ type: "egoCall", round: activeRoundId, callId, method, args, spaceId });
   });
 }
 
@@ -125,12 +169,23 @@ async function runRound({ id, sdkPath, script, caller, files }) {
   globalThis.FNAB_ALLOW_DOWNLOADS = !!(files && files.allowDownloads);
   globalThis.FNAB_DOWNLOAD_DIR = files && typeof files.downloadDir === "string" ? files.downloadDir : null;
   activeRoundId = id;
+  roundOutputBytes = 0;
+  roundOutputWarned = false;
+  if (lateBytes > 0 || lateDropped > 0) {
+    sendFrame({
+      type: "out",
+      id,
+      stream: "stderr",
+      chunk: `[fn-agent-browser] 上一轮结束后收到迟到输出 ${lateBytes} 字节（最多保留 64KB${lateDropped > 0 ? `，已丢弃 ${lateDropped} 字节` : ""}）：\n${lateOutput}\n`,
+    });
+    lateOutput = "";
+    lateBytes = 0;
+    lateDropped = 0;
+  }
   const writer = (stream) => ({
     write(chunk) {
       const text = String(chunk);
-      for (let i = 0; i < text.length; i += OUT_CHUNK) {
-        sendFrame({ type: "out", id, stream, chunk: text.slice(i, i + OUT_CHUNK) });
-      }
+      return emitRoundOutput(id, stream, text) !== false;
     },
   });
   const stdout = writer("stdout");

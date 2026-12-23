@@ -123,7 +123,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -394,6 +394,9 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       const ok = state.deleteProfile(profileId);
       if (!ok) return sendJson(res, 404, { error: "profile not found or default" });
       if (audit) audit.record({ event: "admin.profile.delete", user: String(req.headers["x-trim-userid"] || ""), profileId });
+      if (typeof onProfileDeleted === "function") {
+        Promise.resolve(onProfileDeleted(profileId)).catch(() => {});
+      }
       return sendJson(res, 200, { ok: true, profiles: state.profiles() });
     }
 
@@ -486,9 +489,13 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     const tokenMatch = /^\/api\/tokens\/([^/]+)$/.exec(pathname);
     if (tokenMatch && req.method === "DELETE") {
       const tokenId = decodeURIComponent(tokenMatch[1]);
+      const revoked = state.tokens().find((t) => t.id === tokenId) || null;
       const ok = state.revokeToken(tokenId);
       if (!ok) return sendJson(res, 404, { error: "token not found" });
       if (audit) audit.record({ event: "admin.token.revoke", user: String(req.headers["x-trim-userid"] || ""), tokenId });
+      if (revoked && typeof onTokenRevoked === "function") {
+        Promise.resolve(onTokenRevoked(revoked)).catch(() => {});
+      }
       return sendJson(res, 200, { ok: true, tokens: state.tokens() });
     }
 

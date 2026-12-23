@@ -209,6 +209,13 @@
   #copyText { font-size: 13px; line-height: 1.55; max-height: 110px; overflow: auto; background: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; white-space: pre-wrap; word-break: break-all; margin-bottom: 8px; }
   #copyPanel .row-btns { display: flex; gap: 8px; justify-content: flex-end; }
 
+  /* ---- in-page confirm (do not rely on window.confirm in the fnOS webview) ---- */
+  #confirmMask { position: fixed; inset: 0; background: rgba(0, 0, 0, .58); display: none; z-index: 60; align-items: center; justify-content: center; }
+  #confirmMask.open { display: flex; }
+  #confirmPanel { width: min(430px, 90vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
+  #confirmText { font-size: 14px; line-height: 1.6; margin-bottom: 12px; white-space: pre-wrap; word-break: break-word; }
+  #confirmPanel .row-btns { display: flex; gap: 8px; justify-content: flex-end; }
+
   /* ---- more panel ---- */
   #morePanel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 28; background: var(--panel); border-top: 1px solid var(--line-2); border-radius: 18px 18px 0 0; padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px)); display: none; box-shadow: 0 -10px 30px rgba(0, 0, 0, .5); }
   #morePanel.open { display: block; }
@@ -412,7 +419,7 @@
   </div>
   <div class="close-row"><button class="ghost" id="moreClose">关闭</button></div>
 </div>
-<div id="sheet">
+<div id="sheet" role="dialog" aria-modal="true" aria-label="设置">
   <div id="sheetBox">
     <button class="sheet-close" id="sheetClose" aria-label="关闭">×</button>
     <div id="sheetTabs">
@@ -425,13 +432,22 @@
     <div id="sheetBody"></div>
   </div>
 </div>
-<div id="helpSheet">
+<div id="helpSheet" role="dialog" aria-modal="true" aria-label="帮助">
   <div id="helpBox">
     <button class="sheet-close" id="helpClose" aria-label="关闭">×</button>
     <div id="helpBody"></div>
   </div>
 </div>
-<div id="toast"></div>
+<div id="confirmMask" role="presentation">
+  <div id="confirmPanel" role="alertdialog" aria-modal="true" aria-label="请确认">
+    <div id="confirmText"></div>
+    <div class="row-btns">
+      <button class="ghost" id="confirmCancel">取消</button>
+      <button class="primary" id="confirmOk">确认</button>
+    </div>
+  </div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -553,6 +569,25 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.style.display = "none"; }, 2400);
   }
+
+  // In-page confirmation: fnOS webviews may swallow/always-deny window.confirm.
+  var confirmAction = null;
+  function showConfirm(text, onOk, okLabel) {
+    $("confirmText").textContent = text;
+    $("confirmOk").textContent = okLabel || "确认";
+    confirmAction = onOk;
+    $("confirmMask").classList.add("open");
+    setTimeout(function () { try { $("confirmCancel").focus(); } catch (e) { /* ignore */ } }, 0);
+  }
+  function closeConfirm(ok) {
+    $("confirmMask").classList.remove("open");
+    var fn = confirmAction;
+    confirmAction = null;
+    if (ok && typeof fn === "function") fn();
+  }
+  $("confirmOk").addEventListener("click", function () { closeConfirm(true); });
+  $("confirmCancel").addEventListener("click", function () { closeConfirm(false); });
+  $("confirmMask").addEventListener("click", function (e) { if (e.target === $("confirmMask")) closeConfirm(false); });
 
   function api(path, options) {
     return fetch("api/" + path, Object.assign({ cache: "no-store" }, options || {})).then(function (res) {
@@ -1900,7 +1935,7 @@
     closeMore();
     $("helpSheet").classList.add("open");
     var box = $("helpBody");
-    box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、打包、常见问题）见应用 README。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 远程令牌」创建后得到的令牌替换）。</p>" +
+    box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、常见问题）见应用目录 <code>docs/README.md</code>（随包自带）；隐私与数据处理见 <code>docs/PRIVACY.md</code>。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 远程令牌」创建后得到的令牌替换）。</p>" +
       '<pre id="helpCmd">加载中…</pre>' +
       '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
       "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：先到「设置 → 安全」打开「允许局域网其他设备访问远程端口」，再到「远程令牌」创建令牌，点「复制接入命令（含令牌）」一次复制即可。<br>Agent 技能说明：点「复制 Agent 技能说明」贴给 Agent；或在 NAS 上运行 <code>fn-agent-browser skill</code>（已授权用户）；应用目录里也有 <code>skill/SKILL.md</code>。</p>" +
@@ -1934,6 +1969,14 @@
   function closeHelp() { $("helpSheet").classList.remove("open"); }
   $("helpClose").addEventListener("click", closeHelp);
   $("helpSheet").addEventListener("click", function (e) { if (e.target === $("helpSheet")) closeHelp(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" && e.key !== "Esc") return;
+    if ($("confirmMask").classList.contains("open")) closeConfirm(false);
+    else if ($("copyPanel").classList.contains("open")) $("copyPanel").classList.remove("open");
+    else if ($("helpSheet").classList.contains("open")) closeHelp();
+    else if ($("sheet").classList.contains("open")) closeSheet();
+    else if ($("morePanel").classList.contains("open")) closeMore();
+  });
   $("sheetClose").addEventListener("click", closeSheet);
   $("sheet").addEventListener("click", function (e) { if (e.target === $("sheet")) closeSheet(); });
   Array.prototype.forEach.call(document.querySelectorAll("#sheetTabs button"), function (b) {
@@ -1971,7 +2014,7 @@
       var port = state.remotePort || 18770;
       var host = (location.host || "NAS").split(":")[0];
       box.innerHTML = "<h2>远程 Agent 令牌</h2><p>远程机器用令牌通过端口 " + port + " 驱动浏览器。令牌只在创建时显示一次，服务端只存哈希。</p>" +
-        '<p class="warn">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份运行；远程脚本在独立网络命名空间与 Node 权限模型下运行，不能直连网络、读不到应用私有数据与浏览器 Profile），请只发给可信的 Agent，不用时及时吊销。每个令牌绑定独立的浏览器 Profile，看不到本机默认 Profile 的登录态。</p>' +
+        '<p class="warn">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份运行；远程脚本在独立网络命名空间与 Node 权限模型下运行，不能直连网络、读不到应用私有数据与浏览器 Profile），请只发给可信的 Agent，不用时及时吊销。每个令牌绑定独立的浏览器 Profile，看不到本机默认 Profile 的登录态；吊销令牌会关闭对应 Chrome，但保留 Profile 目录与登录态，需要彻底删除请到「安全 → 浏览器 Profile」删除。</p>' +
         (list || '<p class="muted">还没有令牌</p>') +
         '<div class="btn-row"><input class="field grow" id="tokenName" placeholder="令牌名称，如 laptop-agent"><button class="primary" id="tokenCreate">创建</button></div>' +
         '<div id="tokenNew"></div>' +
@@ -2050,12 +2093,13 @@
     if (sheetTab === "about") {
       box.innerHTML = '<h2>关于</h2><div class="about-kv">' +
         "<div><span>应用</span>Agent 浏览器</div>" +
-        "<div><span>版本</span>" + escHtml(state.version || "1.0.x") + "</div>" +
+        "<div><span>版本</span>" + escHtml(state.version || "读取中（桥接未连接）") + "</div>" +
         "<div><span>远程端口</span>" + escHtml(String(state.remotePort || "未启用")) + "</div>" +
         "<div><span>授权用户</span>" + escHtml((state.authorizedUids || []).join(", ") || "无") + "</div>" +
         "<div><span>浏览器</span>Chrome for Testing 159（内嵌）</div>" +
         "<div><span>驱动</span>ego-lite（锁定提交，MIT）</div>" +
-        "</div><p>给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置，人在手机上观察与接管。</p>";
+        "<div><span>隐私说明</span>docs/PRIVACY.md（随包 docs/）</div>" +
+        "</div><p>给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置，人在手机上观察与接管。应用自身不收集、不上传数据；Cookie/登录态/日志/截图只存在 NAS 本机应用数据目录。</p>";
       return;
     }
   }
@@ -2105,9 +2149,13 @@
       .catch(function (e) { toast(e.message); });
   }
   function revokeToken(id) {
-    api("tokens/" + encodeURIComponent(id), { method: "DELETE" })
-      .then(function (d) { state.tokens = d.tokens; renderSheet(); toast("令牌已吊销"); })
-      .catch(function (e) { toast(e.message); });
+    var tok = (state.tokens || []).filter(function (t) { return t && t.id === id; })[0];
+    var label = tok && tok.name ? "「" + tok.name + "」" : id;
+    showConfirm("确定吊销令牌 " + label + "？使用它的 Agent 将立即失去访问，且无法恢复（需重新创建令牌）。", function () {
+      api("tokens/" + encodeURIComponent(id), { method: "DELETE" })
+        .then(function (d) { state.tokens = d.tokens; renderSheet(); toast("令牌已吊销"); })
+        .catch(function (e) { toast(e.message); });
+    }, "确认吊销");
   }
   function saveFiles(patch, checkbox, done) {
     api("files", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
@@ -2273,19 +2321,21 @@
     });
   }
   function removeSharedPath(path, btn) {
-    if (btn) btn.disabled = true;
-    api("shared-paths/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: path }) })
-      .then(function (d) {
-        state.sharedPaths = Array.isArray(d.paths) ? d.paths : [];
-        state.sharedPathsError = "";
-        if (state.downloadDir === path) {
-          saveFiles({ downloadDir: "" }, null, function () { toast("已移除授权，下载目录恢复默认"); });
-          return;
-        }
-        toast("已移除授权：" + path);
-        renderSheet();
-      })
-      .catch(function (e) { if (btn) btn.disabled = false; toast((e && e.message) || "移除授权失败"); });
+    showConfirm("确定移除文件夹授权「" + path + "」？应用将不再能访问该文件夹。", function () {
+      if (btn) btn.disabled = true;
+      api("shared-paths/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: path }) })
+        .then(function (d) {
+          state.sharedPaths = Array.isArray(d.paths) ? d.paths : [];
+          state.sharedPathsError = "";
+          if (state.downloadDir === path) {
+            saveFiles({ downloadDir: "" }, null, function () { toast("已移除授权，下载目录恢复默认"); });
+            return;
+          }
+          toast("已移除授权：" + path);
+          renderSheet();
+        })
+        .catch(function (e) { if (btn) btn.disabled = false; toast((e && e.message) || "移除授权失败"); });
+    }, "确认移除");
   }
   function handleAuthResult(result) {
     if (!result || typeof result !== "object") return;
@@ -2386,9 +2436,12 @@
       .catch(function (e) { toast(e.message); });
   }
   function deleteProfile(id) {
-    api("profiles/" + encodeURIComponent(id), { method: "DELETE" })
-      .then(function (d) { state.profiles = d.profiles || []; renderProfileList(); toast("已删除 Profile"); })
-      .catch(function (e) { toast(e.message); });
+    var prof = (state.profiles || []).filter(function (p) { return p && p.id === id; })[0];
+    showConfirm("确定删除浏览器 Profile「" + ((prof && prof.name) || id) + "」？其中的 Cookie、登录态与缓存会被删除，无法恢复。", function () {
+      api("profiles/" + encodeURIComponent(id), { method: "DELETE" })
+        .then(function (d) { state.profiles = d.profiles || []; renderProfileList(); toast("已删除 Profile"); })
+        .catch(function (e) { toast(e.message); });
+    }, "确认删除");
   }
   function saveMcp(patch, checkbox, done) {
     var prev = checkbox ? !checkbox.checked : null;

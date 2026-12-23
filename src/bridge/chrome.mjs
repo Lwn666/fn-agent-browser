@@ -73,7 +73,17 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     "--site-per-process",
     "--lang=zh-CN",
     "--accept-lang=zh-CN,zh,en-US,en",
-    "--disable-blink-features=AutomationControlled",
+    // C1: keep the embedded browser from making background network requests
+    // (component updates, sync, metrics, pings, domain reliability, default
+    // apps) so the "no data leaves the NAS" statement in RELEASE/PRIVACY is true.
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-default-apps",
+    "--no-pings",
+    "--metrics-recording-only",
+    "--disable-domain-reliability",
+    "--disable-features=OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions",
     ...extraArgs,
   ];
   const proc = spawn(binaryPath, args, {

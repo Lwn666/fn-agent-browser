@@ -56,7 +56,8 @@ JS
 ```
 
 - No `--sdk-path` is needed in remote mode: the script runs on the NAS with the
-  SDK bundled there. Only pass `--sdk-path` if the file exists on the NAS itself.
+  SDK bundled there. Remote callers cannot choose an SDK path (`--sdk-path` is
+  local-CLI only and is ignored for remote runs since 1.2.23).
 - Generate a token on the app page (`设置` → 远程令牌 → 创建). It is shown once; only
   a hash is stored. Revoke it any time from the same panel.
 - Or set `FNAB_REMOTE=host:port` and `FNAB_TOKEN=fnab_...` in the environment.
@@ -226,7 +227,9 @@ off.
 - Not supported in this version: downloads and uploads are off unless enabled in
   设置 → 安全; there is no high-level scroll helper (use `page.mouse.wheel`),
   no `emulateMedia` / `setUserAgent` / `setExtraHTTPHeaders` / `addInitScript`
-  (some of these are reachable with `page.cdp`), and `setViewport({ mobile:
+  high-level helpers (some are reachable with `page.cdp`; remote callers may not
+  call `Network.setExtraHTTPHeaders` or `Network.setCookie`, since those can
+  forge credentials), and `setViewport({ mobile:
   true })` does not change the user agent or enable touch events.
 - CLI: `fn-agent-browser --version` prints the version; `--help` lists the
   commands.

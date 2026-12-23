@@ -25,6 +25,30 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     ? DEFAULT_ROUND_TIMEOUT_MS
     : Math.max(0, Number(rawRoundTimeout) || 0);
 
+  // C-5: an idle per-caller host process is reaped after this long (the next
+  // round transparently spawns a fresh one). Set to 0 to disable.
+  const rawHostIdle = process.env.FNAB_HOST_IDLE_MS;
+  const hostIdleMs = rawHostIdle === undefined || rawHostIdle === "" ? 5 * 60 * 1000 : Math.max(0, Number(rawHostIdle) || 0);
+
+  function cancelHostIdle(entry) {
+    if (!entry.idleTimer) return;
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+
+  function scheduleHostIdle(entry) {
+    if (hostIdleMs <= 0 || !entry) return;
+    cancelHostIdle(entry);
+    entry.idleTimer = setTimeout(() => {
+      entry.idleTimer = null;
+      if (entry.pendingRounds.size || entry.conn) return;
+      try { entry.host.kill(); } catch { /* ignore */ }
+      if (entries.get(entry.key) === entry) entries.delete(entry.key);
+      dropPendingForCaller(entry.key);
+    }, hostIdleMs);
+    entry.idleTimer.unref?.();
+  }
+
   function dropPendingForCaller(key) {
     if (!onCallerIdle) return;
     try { onCallerIdle(key); } catch { /* ignore */ }
@@ -42,6 +66,8 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       pendingRounds: new Map(),
       host: null,
       pendingNotices: [],
+      idleTimer: null,
+      paused: false,
     };
     const wrapper = spawnForCaller ? spawnForCaller(key, caller) : null;
     const baseArgs = nodeArgsForCaller ? nodeArgsForCaller(key, caller) : [];
@@ -72,12 +98,21 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       },
       onMessage(msg) {
         if (msg.type === "egoCall") {
-          const ctx = { sendToHost: (m) => entry.host.send(m), caller: entry.currentCaller };
+          const hostPid = entry.host.pid;
+          const roundId = msg.round;
+          const sendResult = (payload) => {
+            // C-2: a result for a dead/replaced host or an already-finished
+            // round must be dropped, never used to respawn a host.
+            if (entry.host.pid !== hostPid) return;
+            if (roundId === undefined || !entry.pendingRounds.has(roundId)) return;
+            entry.host.send(payload);
+          };
+          const ctx = { sendToHost: (m) => { if (entry.host.pid === hostPid) entry.host.send(m); }, caller: entry.currentCaller };
           Promise.resolve()
             .then(() => handleEgoCall({ method: msg.method, args: msg.args, spaceId: msg.spaceId }, ctx))
             .then((result) => {
               if (msg.callId !== null && msg.callId !== undefined) {
-                entry.host.send({
+                sendResult({
                   type: "egoResult",
                   callId: msg.callId,
                   ...(result || { ok: false, message: "no result", code: "EGO_OPERATION_FAILED" }),
@@ -86,7 +121,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
             })
             .catch((error) => {
               if (msg.callId !== null && msg.callId !== undefined) {
-                entry.host.send({
+                sendResult({
                   type: "egoResult",
                   callId: msg.callId,
                   ok: false,
@@ -98,8 +133,22 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           return;
         }
         if (msg.type === "out") {
+          // C-1/C-9: only forward output that belongs to a round we are still
+          // waiting on; a stale id (timed-out round, old host) must not leak
+          // into the next round's connection.
+          if (msg.id === undefined || !entry.pendingRounds.has(msg.id)) return;
           if (entry.conn && !entry.conn.destroyed) {
-            writeJsonLine(entry.conn, { type: "out", stream: msg.stream, chunk: msg.chunk });
+            // C-3: if the client socket is full, pause the host's stdout until
+            // the socket drains instead of buffering unbounded output.
+            const ok = writeJsonLine(entry.conn, { type: "out", stream: msg.stream, chunk: msg.chunk });
+            if (ok === false && !entry.paused) {
+              entry.paused = true;
+              entry.host.pause();
+              entry.conn.once("drain", () => {
+                entry.paused = false;
+                try { entry.host.resume(); } catch { /* host gone */ }
+              });
+            }
           }
           return;
         }
@@ -265,6 +314,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     resolve();
                     return;
                   }
+                  cancelHostIdle(entry);
+                  entry.paused = false;
+                  try { entry.host.resume(); } catch { /* ignore */ }
                   entry.conn = socket;
                   entry.currentCaller = { ...caller };
                   const id = ++roundSeq;
@@ -278,6 +330,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     if (onClose) socket.removeListener("close", onClose);
                     if (entry.pendingRounds.get(id) === pending) entry.pendingRounds.delete(id);
                     if (entry.conn === socket) entry.conn = null;
+                    // C-3: a paused host must always be resumed when the round
+                    // ends, otherwise a reused hot host hangs forever.
+                    entry.paused = false;
+                    try { entry.host.resume(); } catch { /* ignore */ }
+                    if (entry.pendingRounds.size === 0) scheduleHostIdle(entry);
                     resolve();
                   };
                   pending.resolve = finish;

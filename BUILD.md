@@ -20,12 +20,12 @@ npm run fetch-chromium   # 下载 Chrome for Testing 159.0.8154.112 到 vendor/c
 npm run build-sdk        # 克隆 ego-lite 锁定提交 aa6659cf86bb3e0e16625baa1d5785bbad0e38f5，
                          # 依次应用 patches/ 下全部补丁并构建到 vendor/ego-sdk
 npm run build-fpk        # 打包为 dist/fn-agent-browser-<version>.fpk
-npm test                 # 132 项单元/集成测试（需要本机有 Chrome 二进制，已在 vendor/chromium）
+npm test                 # 196 项单元/集成测试（需要本机有 Chrome 二进制，已在 vendor/chromium）
 ```
 
 ## 可核对的构建输入
 
-- `patches/`：对 ego-lite SDK 的全部本地补丁（001–022，按文件名顺序应用，内容可逐行审查）
+- `patches/`：对 ego-lite SDK 的全部本地补丁（001–023，按文件名顺序应用，内容可逐行审查）
 - `scripts/fetch-chromium.mjs`：固定 Chrome for Testing `159.0.8154.112`（googleapis 官方源）
 - `scripts/build-sdk.mjs`：固定 ego-lite 提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`
 - `fpk/`：应用包结构（manifest、cmd、config、app/ui、图标）

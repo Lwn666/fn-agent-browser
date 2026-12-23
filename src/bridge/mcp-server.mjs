@@ -95,16 +95,27 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
       }
     });
     proc.on("exit", (code, signal) => {
-      if (child === proc) child = null;
-      if (!stopping) process.stderr.write(`[mcp] server exited (code=${code}, signal=${signal})\n`);
+      // C-8: only report an unexpected exit if this is still the current
+      // generation. A child from an earlier stop()/start() must not clear or
+      // log against the new process.
+      const wasCurrent = child === proc;
+      if (wasCurrent) child = null;
+      if (wasCurrent && !stopping) process.stderr.write(`[mcp] server exited (code=${code}, signal=${signal})\n`);
     });
     child = proc;
     current = { ...config };
     return proc;
   }
 
+  let startChain = Promise.resolve();
+  function serializedStart(config) {
+    const next = startChain.then(() => start(config));
+    startChain = next.catch(() => {});
+    return next;
+  }
+
   return {
-    start,
+    start: serializedStart,
     stop,
     get running() {
       return !!(child && child.exitCode === null);

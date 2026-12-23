@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -89,12 +89,65 @@ async function killStaleProxies(socketPaths) {
 function anotherBridgeAlive() {
   return new Promise((resolve) => {
     const socket = net.createConnection(socketPath());
-    socket.once("connect", () => {
+    let done = false;
+    const finish = (alive) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
+      resolve(alive);
+    };
+    // C-4: never hang startup forever on a socket that accepts but never
+    // completes a handshake.
+    const timer = setTimeout(() => finish(false), 1500);
+    timer.unref?.();
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
   });
+}
+
+// C-4: exactly one bridge may start at a time. mkdir is atomic on the local
+// filesystem, so the loser exits instead of deleting the winner's socket.
+function acquireBridgeLock() {
+  const lockDir = path.join(fnbHome(), "bridge.lock");
+  const pidPath = path.join(lockDir, "pid");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      writeFileSync(pidPath, `${process.pid}\n`, { mode: 0o600 });
+      return () => {
+        try { rmSync(lockDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      };
+    } catch (error) {
+      if (!error || error.code !== "EEXIST") throw error;
+      let pid = 0;
+      let havePid = false;
+      try {
+        pid = Number(readFileSync(pidPath, "utf8").trim());
+        havePid = Number.isInteger(pid) && pid > 0;
+      } catch { /* missing */ }
+      if (!havePid) {
+        // The winner creates the directory before writing its pid file; a
+        // brand-new lock without a pid must be treated as live, not stale.
+        try {
+          // abs(): a forward clock jump (NTP correcting mtime into the future)
+          // must not make a fresh lock look live forever.
+          if (Math.abs(Date.now() - statSync(lockDir).mtimeMs) < 10000) return null;
+        } catch { /* disappeared */ }
+      }
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, 0);
+          return null; // live lock holder — another bridge is starting/running
+        } catch (err) {
+          if (err && err.code === "EPERM") return null;
+        }
+      }
+      // Stale lock from a crashed bridge: remove and retry.
+      try { rmSync(lockDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+  return null;
 }
 
 async function readVersion() {
@@ -136,10 +189,12 @@ async function main() {
   let proxy = null;
   let gatewayProxy = null;
   let signalHandler = null;
+  let releaseLock = null;
   const earlyStop = () => {
     for (const p of [proxy, gatewayProxy]) {
       try { if (p) p.kill("SIGTERM"); } catch { /* ignore */ }
     }
+    try { if (releaseLock) releaseLock(); } catch { /* ignore */ }
     process.exit(0);
   };
   const onSignal = () => {
@@ -153,6 +208,11 @@ async function main() {
   if (await anotherBridgeAlive()) {
     process.exit(0);
   }
+  releaseLock = acquireBridgeLock();
+  if (!releaseLock) {
+    process.exit(0);
+  }
+  process.on("exit", () => { try { if (releaseLock) releaseLock(); } catch { /* ignore */ } });
 
   const egoStateBase = process.env.EGO_BROWSER_STATE_DIR || path.join(fnbHome(), "ego-state");
   process.env.EGO_BROWSER_STATE_DIR = egoStateBase;
@@ -306,7 +366,10 @@ async function main() {
       socketPath: socketPath(),
       hostScript,
       handleEgoCall: bindings.handleEgoCall,
-      onCallerIdle: (key) => cdp.dropSdkPending(key),
+      onCallerIdle: (key) => {
+        bindings.forgetSender(key);
+        cdp.dropSdkPending(key);
+      },
       authorizePeer,
       peerSecret,
       filePolicy: (caller) => {
@@ -445,6 +508,25 @@ async function main() {
         downloadDir: downloadDirPath,
         trimApi: createTrimApi(),
         mcp,
+        onProfileDeleted: async (profileId) => {
+          // C-6: close that profile's Chrome/hub before removing its data.
+          await cdp.remove(profileId);
+          const dir = path.join(fnbHome(), "profiles", safeProfile(profileId));
+          await rm(dir, { recursive: true, force: true }).catch(() => {});
+        },
+        onTokenRevoked: async (token) => {
+          // C-6: close the Chrome/hub for a token-only Profile once no other
+          // token uses it. Keep its directory so a new token can reuse it.
+          const profileId = token && token.profileId;
+          if (!profileId || profileId === "default") return;
+          if (state.tokens().some((t) => (t.profileId || "default") === profileId)) return;
+          // Do not interrupt a local caller that is still using this Profile in
+          // an existing task space (only the revoked token's own spaces are ignored).
+          const revokedKey = `token:${token.id}`;
+          const busy = state.spaces().some((s) => (s.profileId || "default") === profileId && s.caller !== revokedKey);
+          if (busy) return;
+          await cdp.remove(profileId).catch(() => {});
+        },
         networkIsolated: () => networkIsolationAvailable(),
         onControlChange: (space, control, reason) => {
           bridge.notifyControl(space, control, reason);

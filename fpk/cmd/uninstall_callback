@@ -5,6 +5,18 @@
 # 删除（wizard_data_action=delete）：清空应用数据目录；共享目录 @appshare 不动。
 set -u
 
+# C9: remove the CLI link created by usr-local-linker, but only when it still
+# points at this app's bin/fn-agent-browser (never remove an unrelated link).
+LINK=/usr/local/bin/fn-agent-browser
+if [ -L "$LINK" ]; then
+    raw="$(readlink "$LINK" 2>/dev/null || true)"
+    case "$raw" in
+        */fn-agent-browser/bin/fn-agent-browser)
+            rm -f "$LINK" 2>/dev/null || true
+            ;;
+    esac
+fi
+
 if [ "${wizard_data_action:-keep}" != "delete" ]; then
     echo "Agent 浏览器已卸载；应用数据保留在 ${TRIM_PKGVAR:-@appdata/fn-agent-browser}"
     exit 0

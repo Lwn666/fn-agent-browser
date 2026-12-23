@@ -37,5 +37,5 @@ export function createJsonLineReader(stream, onMessage, onInvalid) {
 }
 
 export function writeJsonLine(stream, obj) {
-  stream.write(`${JSON.stringify(obj)}\n`);
+  return stream.write(`${JSON.stringify(obj)}\n`);
 }

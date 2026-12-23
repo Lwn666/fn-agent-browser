@@ -177,6 +177,26 @@ export function createProfilePool({ launch, onRestart, onHubCreated }) {
         if (entry.hub) entry.hub.setEventOwnerResolver(ownerResolver);
       }
     },
+    async remove(profileId) {
+      if (typeof profileId !== "string" || !profileId || profileId === "default") return false;
+      const entry = entries.get(profileId);
+      if (!entry) return false;
+      entries.delete(profileId);
+      forgetHubSessions(entry.hub);
+      try {
+        entry.hub.close();
+      } catch {
+        // best effort
+      }
+      if (entry.chrome) {
+        try {
+          await entry.chrome.close();
+        } catch {
+          // best effort
+        }
+      }
+      return true;
+    },
     async close() {
       closing = true;
       sessionHub.clear();

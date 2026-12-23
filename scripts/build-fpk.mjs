@@ -53,6 +53,15 @@ function dirSize(dir) {
 function main() {
   const manifest = readFileSync(path.join(root, "fpk/manifest"), "utf8");
   const version = (manifest.match(/^version\s*=\s*(\S+)/m) || [])[1] || "0.0.0";
+  // C8: release hygiene — the changelog must start with this version and must
+  // not repeat a version number.
+  const changelog = (manifest.match(/^changelog\s*=\s*(.*)$/m) || [])[1] || "";
+  const versions = [...changelog.matchAll(/(?:^|\s)(\d+\.\d+\.\d+)：/g)].map((m) => m[1]);
+  if (!versions.length || versions[0] !== version) {
+    throw new Error(`manifest changelog must start with version ${version} (got ${versions[0] || "none"})`);
+  }
+  const dup = versions.find((v, i) => versions.indexOf(v) !== i);
+  if (dup) throw new Error(`manifest changelog repeats version ${dup}`);
 
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(stage, { recursive: true });
@@ -85,7 +94,39 @@ function main() {
   copyDir(path.join(root, "vendor/chromium"), path.join(app, "vendor/chromium"), { hardlink: true });
   trimChromium(path.join(app, "vendor/chromium"));
 
-  run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin")]);
+  // C3/C4/D15: ship the project license, third-party notices, README and the
+  // user-facing docs inside the package (the in-app help page references them).
+  const licensesDir = path.join(app, "licenses");
+  mkdirSync(licensesDir, { recursive: true });
+  cpSync(path.join(root, "LICENSE"), path.join(licensesDir, "LICENSE"));
+  if (existsSync(path.join(root, "vendor/ego-sdk/LICENSE"))) {
+    cpSync(path.join(root, "vendor/ego-sdk/LICENSE"), path.join(licensesDir, "ego-lite-LICENSE"));
+  }
+  if (existsSync(path.join(root, "vendor/chromium/ABOUT"))) {
+    cpSync(path.join(root, "vendor/chromium/ABOUT"), path.join(licensesDir, "CHROMIUM-ABOUT"));
+  }
+  writeFileSync(
+    path.join(licensesDir, "THIRD-PARTY.md"),
+    [
+      "# Third-party components",
+      "",
+      "- **ego-lite** — MIT, Copyright (c) 2026 CitroLabs; pinned commit `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`, local patches in `patches/`. License: `ego-lite-LICENSE`.",
+      "- **Chrome for Testing 159.0.8154.112** — Google Chrome for Testing build, governed by its bundled Chromium/Chrome licenses (see `CHROMIUM-ABOUT` in this package).",
+      "- **@trimjs/web-app** — fnOS official web-app bridge, vendored as `www/vendor/trim-web-app.js` (the minified file carries no version metadata; snapshot vendored 2025-12-19).",
+      "",
+      "The application's own code is MIT-licensed; see `LICENSE`.",
+      "",
+    ].join("\n"),
+  );
+  const docsDir = path.join(app, "docs");
+  mkdirSync(docsDir, { recursive: true });
+  cpSync(path.join(root, "README.md"), path.join(docsDir, "README.md"));
+  for (const name of ["BETA.md", "QA.md", "RELEASE.md", "6-mcp.md", "PRIVACY.md"]) {
+    const src = path.join(root, "docs", name);
+    if (existsSync(src)) cpSync(src, path.join(docsDir, name));
+  }
+
+  run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin"), path.join(app, "licenses"), path.join(app, "docs")]);
   run("chmod", ["+x", path.join(app, "bin/fn-agent-browser"), path.join(app, "src/fpk/peercred-proxy.py")]);
 
   run("fnpack", ["build", "-d", stage, "--nosign"], { cwd: root });

@@ -11,6 +11,10 @@
         "helpText": "「应用文件/fn-agent-browser」（@appshare/fn-agent-browser）共享目录里的下载文件不受影响；如需清理请到文件管理里手动删除。"
       },
       {
+        "type": "tips",
+        "helpText": "终端命令链接 /usr/local/bin/fn-agent-browser 会在卸载时自动移除；选择「保留数据」时应用数据目录会保留（其中内容清空与否以你的选择为准）。"
+      },
+      {
         "type": "radio",
         "field": "wizard_data_action",
         "label": "数据处理",

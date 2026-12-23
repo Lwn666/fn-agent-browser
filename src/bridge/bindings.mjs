@@ -238,11 +238,26 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   // errors must go back to the caller that produced or owns them.
   const hostSenders = new Map();
   let fallbackSender = null;
+  let fallbackSenderKey = null;
 
   function rememberSender(ctx) {
     if (!ctx || typeof ctx.sendToHost !== "function") return;
-    hostSenders.set(callerKey(ctx), ctx.sendToHost);
+    const key = callerKey(ctx);
+    hostSenders.set(key, ctx.sendToHost);
     fallbackSender = ctx.sendToHost;
+    fallbackSenderKey = key;
+  }
+
+  // C-2: a sender bound to a host that exited must be forgotten, otherwise a
+  // broadcast would call host.send() and silently spawn a brand-new host for a
+  // caller whose round was already killed/timed out.
+  function forgetSender(key) {
+    if (!key) return;
+    hostSenders.delete(key);
+    if (fallbackSenderKey === key) {
+      fallbackSender = null;
+      fallbackSenderKey = null;
+    }
   }
 
   function sendToCaller(key, payload, { broadcast = false } = {}) {
@@ -1232,5 +1247,5 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     }
   }
 
-  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions };
+  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions, forgetSender };
 }
