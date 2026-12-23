@@ -4,6 +4,7 @@ import { createSpace } from "./state.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot, resetSnapshotSessions } from "./snapshot/capture.mjs";
 import { localIso } from "../shared/time.mjs";
+import { DEFAULT_UA_PROFILE, isKnownUaProfile, uaOverrideParams, uaPresetList } from "../shared/ua.mjs";
 
 const GATED_METHODS = new Set([
   "listTabs",
@@ -96,7 +97,7 @@ const AUDITED_METHODS = new Set([
   "sendCDPMessage",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null, userAgentProfile = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // S-H5: single URL policy used by every target creation/navigation entry.
   async function checkTargetUrl(url) {
@@ -424,6 +425,31 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   }
   const automationSuppressed = new Set();
   const sessionToTarget = new Map();
+  const uaApplied = new Map();
+
+  function currentUaProfile() {
+    const value = typeof userAgentProfile === "function" ? userAgentProfile() : userAgentProfile;
+    return isKnownUaProfile(value) ? value : DEFAULT_UA_PROFILE;
+  }
+
+  async function applyUserAgent(sessionId) {
+    if (!sessionId) return;
+    const desired = currentUaProfile();
+    if (uaApplied.get(sessionId) === desired) return;
+    uaApplied.set(sessionId, desired);
+    try {
+      await cdp.send("Emulation.setUserAgentOverride", uaOverrideParams(desired), sessionId);
+    } catch {
+      if (uaApplied.get(sessionId) === desired) uaApplied.delete(sessionId);
+    }
+  }
+
+  async function applyUserAgentToAll() {
+    for (const sessionId of [...sessionToTarget.keys()]) {
+      uaApplied.delete(sessionId);
+      await applyUserAgent(sessionId);
+    }
+  }
 
   function wireSdk(ctx) {
     rememberSender(ctx);
@@ -448,6 +474,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             // targets fail closed.
             sessionToTarget.set(sid, parent || info.targetId);
             applyNetworkPolicy(sid);
+            void applyUserAgent(sid);
           }
         } else if (parsed.method === "Target.detachedFromTarget") {
           const sid = parsed.params && parsed.params.sessionId;
@@ -474,6 +501,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         if (typeof targetId === "string") {
           sessionToTarget.set(response.result.sessionId, targetId);
           applyNetworkPolicy(response.result.sessionId);
+          void applyUserAgent(response.result.sessionId);
         }
       } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
         sessionToTarget.delete(meta.params.sessionId);
@@ -823,6 +851,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       sendError(denied, "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
     }
+    if (msg.sessionId) await applyUserAgent(msg.sessionId);
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
     return { ok: true, value: null };
@@ -953,6 +982,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
               : { total: state.spaces().length, mine: mine.length },
             remote: remotePort ? { host: (typeof remoteHost === "function" ? remoteHost() : remoteHost), port: remotePort } : null,
             networkIsolated: typeof networkIsolated === "function" ? !!networkIsolated() : networkIsolated === null ? null : !!networkIsolated,
+            userAgent: { profile: currentUaProfile(), presets: uaPresetList() },
           },
         };
       }
@@ -1226,6 +1256,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     if (!profileId) {
       sessionToTarget.clear();
       policyApplied.clear();
+      uaApplied.clear();
       automationSuppressed.clear();
       routesBySpace.clear();
       return;
@@ -1239,6 +1270,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       if (!targets.has(targetId)) continue;
       sessionToTarget.delete(sessionId);
       policyApplied.delete(sessionId);
+      uaApplied.delete(sessionId);
       automationSuppressed.delete(sessionId);
     }
     for (const spaceId of [...routesBySpace.keys()]) {
@@ -1247,5 +1279,5 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     }
   }
 
-  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions, forgetSender };
+  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions, forgetSender, applyUserAgentToAll };
 }

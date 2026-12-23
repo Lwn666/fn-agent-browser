@@ -1,6 +1,6 @@
 # 小范围内测说明
 
-版本：1.2.24（未签名本地包，手动安装）
+版本：1.2.25（未签名本地包，手动安装）
 定位：给 AI Agent 用的真实浏览器（跑在飞牛 NAS 上），人在飞牛 App 里观察与接管。
 
 ## 1. 内测范围与前提
@@ -8,7 +8,7 @@
 - **网络**：远程端口默认只监听本机 `127.0.0.1`。需要从局域网其他机器用令牌接入时，在应用「设置 → 安全」打开「允许局域网其他设备访问远程端口（18770）」；它是明文 TCP，**不要**直接映射到公网；外网访问请走 SSH 隧道或 VPN（见 §5）。
 - **参与者**：3–5 个可信的人。每人一个远程令牌（各自绑定独立浏览器 Profile），或由管理员在「本机授权」勾选 NAS 系统用户。
 - **权限**：只有 fnOS 管理员能打开应用面板、创建/吊销令牌、改授权、管理 Profile。
-- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.24.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。安装时会显示「安装 Agent 浏览器」引导（用途、首次使用三步、默认安全设置、数据位置），点继续即可；卸载时会显示「卸载 Agent 浏览器」向导，可选择**保留数据（默认）**或**删除全部数据**（授权、令牌、登录态、日志、截图），共享目录 `应用文件/fn-agent-browser` 里的下载文件不受影响。
+- **安装**：应用中心 → 手动安装 → `dist/fn-agent-browser-1.2.25.fpk`（依赖 `nodejs_v22` 会自动安装；包体 158MB，内含 Chrome for Testing 159，不联网下载）。安装时会显示「安装 Agent 浏览器」引导（用途、首次使用三步、默认安全设置、数据位置），点继续即可；卸载时会显示「卸载 Agent 浏览器」向导，可选择**保留数据（默认）**或**删除全部数据**（授权、令牌、登录态、日志、截图），共享目录 `应用文件/fn-agent-browser` 里的下载文件不受影响。
 - **Agent 技能说明（skill）获取方式**：① 应用「更多 → 帮助」点「复制 Agent 技能说明」直接复制；② NAS 上已授权用户运行 `fn-agent-browser skill`（完整 SDK 参考加 `--sdk`）；③ 应用目录 `/vol1/@appcenter/fn-agent-browser/skill/SKILL.md`。MCP 方式不需要 skill 文本（工具带说明）。
 - **验收**：逐项过 `docs/QA.md`（按 P0/P1/P2 分级，含步骤与预期结果），结果按 §9 表格反馈。
 
@@ -49,7 +49,7 @@ JS
 # 或：node remote-client.mjs --remote <NAS-IP>:18770 --token fnab_... < script.js
 ```
 
-常用能力：`page.goto/click/fill/snapshot/screenshot/pdf/readableText`、`page.setViewport/resetViewport`、`page.cookies/storage`、`page.consoleLogs()`、`page.networkLog()`、`page.route()/unroute()`、`page.goBack()/goForward()`、`profiles()`、`createTaskSpace(name, { profileId })`、`bridgeInfo()`、`--json`、`--repl`。完整列表见 `skill/SKILL.md`。
+常用能力：`page.goto/click/fill/snapshot/screenshot/pdf/readableText`、`page.setViewport/resetViewport`、`page.setUserAgent/resetUserAgent`、`page.cookies/storage`、`page.consoleLogs()`、`page.networkLog()`、`page.route()/unroute()`、`page.goBack()/goForward()`、`profiles()`、`createTaskSpace(name, { profileId })`、`bridgeInfo()`、`--json`、`--repl`。完整列表见 `skill/SKILL.md`。
 
 ## 4. 真机验收清单（内测前由管理员在手机上过一遍）
 
@@ -58,7 +58,8 @@ JS
 - [ ] 触屏：单指拖动滚动（有惯性）、轻点点击、双指缩放 1×–4×、放大后拖动
 - [ ] 「鼠标」模式：小箭头随滑动移动，轻点点击，双指滚动
 - [ ] 「键盘」：点页面输入框弹出手机键盘，中文输入法组合输入有预览条（顶部居中），回车/退格/方向键转发；未聚焦时点「键盘」自动聚焦首个可见输入框；点非输入区域自动收起；假焦点再点一次可重试；旋转后光标重新居中；双指滚动末段补齐
-- [ ] 「选字」拖动框选后弹出复制面板；「更多」里后退/前进/回顶/刷新/全屏可用
+- [ ] 「选字」拖动框选后弹出复制面板；「更多」里后退/前进/回顶/刷新/全屏/UA 切换可用
+- [ ] 设置 → 安全 → User-Agent 切换：选「移动端 · iPhone Safari」应用后，Agent 打开 https://example.com 的 navigator.userAgent 含 iPhone；切回默认后恢复
 - [ ] 交还后 Agent 继续，接管期间 Agent 的调用被暂停并收到提示
 - [ ] 横屏：上下栏自动隐藏、画面占满；顶部「工具栏」按钮可调出/收起；闲置自动隐藏
 - [ ] 深浅色：跟随系统/飞牛 App 切换后界面自动变浅色/深色
@@ -75,7 +76,7 @@ JS
 
 - 远程端口（18770）默认只绑定 `127.0.0.1`；在「设置 → 安全」打开「允许局域网访问远程端口」后才会监听 `0.0.0.0`（明文 TCP、无 TLS，可随时关回）。**只在内网使用**；外网访问用 SSH 隧道（`ssh -L 18770:127.0.0.1:18770 nas`）或 Tailscale/WireGuard。
 - 持有远程令牌的 Agent 可以在 NAS 上运行 Node 脚本，但宿主进程运行在独立的用户+网络命名空间里（`unshare -rn`）并受 Node 权限模型限制：**不能直连网络**（访问网页只能通过策略受控的浏览器）、读不到应用私有数据（`state.json`/`audit.log`）、Chrome Profile 与 `/etc/passwd`、不能起子进程。仍只把令牌发给可信的 Agent，不用时及时吊销。
-- **已知边界（1.2.24）**：回环拦截在 Node 侧与 Chrome 侧各自解析 DNS，理论上仍受 DNS rebinding（同一域名先后解析到公网/127.0.0.1）影响；浏览器新 iframe/popup 在 `Fetch.enable` 生效前存在极短的初始请求竞态，字面量 `file://`/`127.*` 仍由 `Network.setBlockedURLs` 拦截。远程宿主的网络隔离依赖内核允许 `unshare -rn`；不可用时会在日志与 `bridgeInfo().networkIsolated` / 设置页给出降级提示。远程宿主运行在独立用户+网络命名空间与 Node 权限模型下，但不能读取宿主机文件系统、不能起子进程；文件型 Unix socket 不受 unshare/--permission 限制，因此 `TRIM_API_TOKEN` 等敏感环境变量已在 1.2.24 从宿主/Chrome/MCP 环境中剔除。
+- **已知边界（1.2.25）**：回环拦截在 Node 侧与 Chrome 侧各自解析 DNS，理论上仍受 DNS rebinding（同一域名先后解析到公网/127.0.0.1）影响；浏览器新 iframe/popup 在 `Fetch.enable` 生效前存在极短的初始请求竞态，字面量 `file://`/`127.*` 仍由 `Network.setBlockedURLs` 拦截。远程宿主的网络隔离依赖内核允许 `unshare -rn`；不可用时会在日志与 `bridgeInfo().networkIsolated` / 设置页给出降级提示。远程宿主运行在独立用户+网络命名空间与 Node 权限模型下，但不能读取宿主机文件系统、不能起子进程；文件型 Unix socket 不受 unshare/--permission 限制，因此 `TRIM_API_TOKEN` 等敏感环境变量已在 1.2.25 从宿主/Chrome/MCP 环境中剔除。
 - 每个远程令牌绑定独立的浏览器 Profile（独立 user-data-dir 与 Chrome 进程），看不到默认 Profile 的登录态；本机也可在「安全 → 浏览器 Profile」新建多个 Profile，用 `createTaskSpace(name, { profileId })` 指定。
 - 浏览器默认拦截回环地址、链路本地元数据地址与 `file://`/`chrome://`/`view-source:` 等本地协议；下载/上传默认拒绝，由管理员开关控制。
 - 截图/PDF 等文件：本机调用方写入 NAS 上 `shots/`；远程调用方默认返回 base64，显式 `path` 只能写自己的输出目录。
@@ -87,10 +88,10 @@ JS
 
 | 编号 | 步骤 | 预期 |
 |---|---|---|
-| QA-001 | 应用中心 → 手动安装 `fn-agent-browser-1.2.24.fpk`，等待依赖 `nodejs_v22` 自动安装完成 | 安装成功；应用「关于」显示版本 1.2.24 |
+| QA-001 | 应用中心 → 手动安装 `fn-agent-browser-1.2.25.fpk`，等待依赖 `nodejs_v22` 自动安装完成 | 安装成功；应用「关于」显示版本 1.2.25 |
 | QA-002 | 点「启动」并打开应用（飞牛 App 或桌面网页） | 打开手机端观察页；空状态显示三步引导与「复制接入命令」 |
 | QA-003 | 看桌面/启动器图标 | 新图标：深色取景框 + 琥珀色指针（不是飞牛图标） |
-| QA-004 | `fn-agent-browser --version`（NAS 终端，已授权用户） | 输出 `1.2.24` |
+| QA-004 | `fn-agent-browser --version`（NAS 终端，已授权用户） | 输出 `1.2.25` |
 | QA-005 | 应用中心停止再启动应用 | 正常恢复；设置（令牌、开关、Profile）保留 |
 
 ### 1. 首次开通（P0）

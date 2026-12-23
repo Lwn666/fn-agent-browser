@@ -2,6 +2,8 @@
 
 给跑在飞牛 NAS 上、或能连到 NAS 的 AI Agent 用的真实浏览器：带持久登录态、能访问只有 NAS 够得着的内网页面；你可以在飞牛 App 里看到 Agent 正在做什么，需要登录/验证码时随时接管。
 
+支持 **User-Agent 切换**（默认 / 桌面 Windows·macOS·Linux / 移动 Android·通用 Mobile / iPhone Safari / iPad Safari）：手机端在「设置 → 安全 → User-Agent 切换」选择，或 Agent 用 `page.setUserAgent("ios")`、`page.resetUserAgent()` 直接切换；移动端 UA 可配合 `page.setViewport({ width: 390, height: 844, mobile: true })` 使用。
+
 ## 安装
 
 1. 飞牛应用中心 → 手动安装 → 选择 `dist/fn-agent-browser-<版本>.fpk`（未签名本地包；上架版需开发者证书签名）。

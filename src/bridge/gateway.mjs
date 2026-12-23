@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { chmod, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import { isKnownUaProfile, uaPreset, uaPresetList } from "../shared/ua.mjs";
 
 const PREFIX = "/app/fn-agent-browser";
 const MAX_BODY = 1024 * 1024;
@@ -123,7 +124,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null, onUserAgentChange = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -234,6 +235,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         profiles: state.profiles(),
         version,
         networkIsolated: typeof networkIsolated === "function" ? !!networkIsolated() : networkIsolated === null ? null : !!networkIsolated,
+        userAgentProfile: typeof state.userAgentProfile === "function" ? state.userAgentProfile() : "auto",
+        userAgentPresets: uaPresetList(),
         audit: audit ? audit.recent(50).map(decorate) : [],
         auditTail: audit ? audit.recent(100).map(decorate) : [],
       });
@@ -273,6 +276,24 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         // best effort; new sessions pick up the policy on attach
       }
       return sendJson(res, 200, { allowLoopback: allow });
+    }
+
+    if (req.method === "POST" && pathname === "/api/user-agent") {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.message });
+      }
+      if (typeof body.profile !== "string" || !isKnownUaProfile(body.profile)) {
+        return sendJson(res, 400, { error: "unknown user-agent profile" });
+      }
+      const profile = state.setUserAgentProfile(body.profile);
+      if (audit) audit.record({ event: "admin.user_agent", user: String(req.headers["x-trim-userid"] || ""), profile });
+      if (typeof onUserAgentChange === "function") {
+        try { await onUserAgentChange(profile); } catch { /* new sessions will still pick it up */ }
+      }
+      return sendJson(res, 200, { userAgentProfile: profile, preset: uaPreset(profile), userAgentPresets: uaPresetList() });
     }
 
     if (req.method === "POST" && pathname === "/api/files") {

@@ -347,7 +347,7 @@ async function main() {
     const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
     // R3: bridgeInfo().remote.host must follow a live LAN switch rebind.
     const currentRemoteHost = () => (bridge && bridge.remoteAddress && bridge.remoteAddress() && bridge.remoteAddress().host) || remoteHost;
-    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
+    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable(), userAgentProfile: () => state.userAgentProfile() });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -528,6 +528,7 @@ async function main() {
           await cdp.remove(profileId).catch(() => {});
         },
         networkIsolated: () => networkIsolationAvailable(),
+        onUserAgentChange: async () => { try { await bindings.applyUserAgentToAll(); } catch { /* best effort */ } },
         onControlChange: (space, control, reason) => {
           bridge.notifyControl(space, control, reason);
           // Z16: suspend/resume page.route interception as control changes.

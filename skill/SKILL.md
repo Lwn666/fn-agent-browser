@@ -94,6 +94,14 @@ JS
   Pages of the old browser are gone, so create a new one with `task.newPage()`.
 - `await page.setViewport({ width, height, deviceScaleFactor?, mobile? })` and
   `await page.resetViewport()` emulate a device viewport on this Page.
+- `await page.setUserAgent(profileOrUserAgent, { acceptLanguage?, platform? })`
+  switches this Page's User-Agent. Presets: `desktop` (Windows Chrome),
+  `macos`, `linux`, `android` (Pixel Chrome), `mobile` (generic Android),
+  `ios` (iPhone Safari), `ipad`, `auto` (clear). A custom UA string is accepted
+  too. Pair with `page.setViewport({ width: 390, height: 844, mobile: true })`
+  for a mobile device profile. `await page.resetUserAgent()` clears the
+  per-Page override. The NAS admin can also set a browser-wide default in
+  设置 → 安全 → User-Agent 切换 (applies to all sessions/new Pages).
 - `await page.readableText({ maxLength? })` returns the page body's innerText
   with whitespace collapsed.
 - `await page.cookies()` / `page.setCookie(name, value, { path?, maxAge?,
@@ -226,11 +234,12 @@ off.
   `FNAB_EGO_CALL_TIMEOUT_MS` / `FNAB_CLI_TIMEOUT_MS` (`0` disables).
 - Not supported in this version: downloads and uploads are off unless enabled in
   设置 → 安全; there is no high-level scroll helper (use `page.mouse.wheel`),
-  no `emulateMedia` / `setUserAgent` / `setExtraHTTPHeaders` / `addInitScript`
+  no `emulateMedia` / `setExtraHTTPHeaders` / `addInitScript`
   high-level helpers (some are reachable with `page.cdp`; remote callers may not
   call `Network.setExtraHTTPHeaders` or `Network.setCookie`, since those can
   forge credentials), and `setViewport({ mobile:
-  true })` does not change the user agent or enable touch events.
+  true })` does not change the user agent or enable touch events (call
+  `page.setUserAgent(...)` separately for the UA).
 - CLI: `fn-agent-browser --version` prints the version; `--help` lists the
   commands.
 - Only one TaskSpace per task; name spaces so they are easy to recognize in the phone UI.
