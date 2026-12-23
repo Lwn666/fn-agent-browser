@@ -1996,6 +1996,12 @@
         '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
         "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
+        "<p class=\"field-label\">远程脚本隔离</p>" +
+        "<p>" + (state.networkIsolated === false
+          ? "⚠ unshare -rn 不可用：远程宿主未被隔离在网络命名空间（仍受 Node 权限模型与独立 Profile 限制），请勿把令牌发给不可信 Agent。"
+          : state.networkIsolated === true
+            ? "已启用：远程宿主运行在独立网络命名空间（unshare -rn）与 Node 权限模型下。"
+            : "状态未知（重启或 bridgeInfo 后查看）。") + "</p>" +
         '<label class="user-row"><input type="checkbox" role="switch" aria-checked="' + (state.allowRemoteLan ? "true" : "false") + '" id="allowRemoteLan"' + (state.allowRemoteLan ? " checked" : "") + "><span>允许局域网其他设备访问远程端口（" + (state.remotePort || 18770) + "，明文 TCP）</span></label>" +
         "<p>默认只监听本机 127.0.0.1。需要从局域网其他机器用令牌接入时再打开；外网访问请用 SSH 隧道或 VPN，不要直接映射端口。</p>" +
         '<p class="field-label">MCP 服务（Streamable HTTP）</p>' +

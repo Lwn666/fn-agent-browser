@@ -30,9 +30,22 @@ export function createProfilePool({ launch, onRestart, onHubCreated }) {
     }
   }
 
+  function forgetSession(msg, hub) {
+    if (!msg || typeof msg !== "object" || msg.method !== "Target.detachedFromTarget") return;
+    const sid = msg.params && msg.params.sessionId;
+    if (typeof sid === "string" && sessionHub.get(sid) === hub) sessionHub.delete(sid);
+  }
+
+  function forgetHubSessions(hub) {
+    for (const [sid, h] of [...sessionHub.entries()]) {
+      if (h === hub) sessionHub.delete(sid);
+    }
+  }
+
   function attachHub(profileId, hub) {
     hub.onEvent((msg) => {
       if (msg && typeof msg === "object" && msg.sessionId) sessionHub.set(msg.sessionId, hub);
+      forgetSession(msg, hub);
       for (const fn of listeners.event) fn(msg);
     });
     hub.onSdkMessage((message, owner) => {
@@ -43,11 +56,16 @@ export function createProfilePool({ launch, onRestart, onHubCreated }) {
           if (parsed.params && typeof parsed.params.sessionId === "string") {
             sessionHub.set(parsed.params.sessionId, hub);
           }
+          forgetSession(parsed, hub);
         }
       } catch {
         // not JSON; forward as-is
       }
       for (const fn of listeners.sdk) fn(message, owner);
+    });
+    hub.onClose?.(() => {
+      // S-L1: Chrome exit invalidates every session belonging to this hub.
+      forgetHubSessions(hub);
     });
     hub.onSdkSendError((message, code) => {
       for (const fn of listeners.sdkSendError) fn(message, code);
@@ -161,6 +179,7 @@ export function createProfilePool({ launch, onRestart, onHubCreated }) {
     },
     async close() {
       closing = true;
+      sessionHub.clear();
       const pending = [];
       for (const entry of entries.values()) {
         try {

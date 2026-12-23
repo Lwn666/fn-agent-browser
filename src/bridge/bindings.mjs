@@ -63,6 +63,28 @@ function fail(message, code) {
   return { ok: false, message, code };
 }
 
+const MAX_ROUTE_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_ROUTE_RULES = 100;
+
+// S-H2: strict target ownership classification. "in" is the only value that
+// authorizeSdkCdp accepts; unknown/out both fail closed (except explicit
+// browser-level commands which do not name a target).
+export function classifyTarget(space, targetId, infos) {
+  if (!space || !Array.isArray(space.tabs)) return "unknown";
+  if (space.tabs.includes(targetId)) return "in";
+  const byId = new Map((infos || []).map((t) => [t.targetId, t]));
+  let current = byId.get(targetId);
+  if (!current) return "unknown";
+  let steps = 0;
+  while (current && steps++ < 16) {
+    if (space.tabs.includes(current.targetId)) return "in";
+    const parent = current.parentFrameId;
+    if (!parent || space.tabs.includes(parent)) return parent ? "in" : "out";
+    current = byId.get(parent);
+  }
+  return "out";
+}
+
 const AUDITED_METHODS = new Set([
   "createTaskSpace",
   "claimTaskSpace",
@@ -74,8 +96,19 @@ const AUDITED_METHODS = new Set([
   "sendCDPMessage",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
+  // S-H5: single URL policy used by every target creation/navigation entry.
+  async function checkTargetUrl(url) {
+    if (typeof url !== "string" || !url) return null;
+    if (isBlockedScheme(url)) return `navigation to blocked scheme blocked by policy: ${url}`;
+    if (!loopbackAllowed()) {
+      let blocked = isBlockedUrl(url);
+      if (!blocked) blocked = await isBlockedUrlResolved(url).catch(() => true);
+      if (blocked) return `navigation to loopback/metadata address blocked by policy: ${url}`;
+    }
+    return null;
+  }
   // G10: cdp is a profile pool (one Chrome per browser profile). Older callers
   // (tests) may pass a single hub; fall back to it for every profile.
   const hubFor = (profileId) => (typeof cdp.forProfile === "function" ? cdp.forProfile(profileId || "default") : cdp);
@@ -174,6 +207,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       };
     }
     if (!normalized) return null;
+    if (normalized.type === "fulfill" && Buffer.byteLength(normalized.body, "utf8") > MAX_ROUTE_BODY_BYTES) {
+      return null;
+    }
     return { matcher, action: normalized };
   }
 
@@ -391,10 +427,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             // looks the session up in sessionToTarget, so calling it first
             // skipped Fetch.enable for every newly attached tab/iframe.
             const parent = parsed.sessionId ? sessionToTarget.get(parsed.sessionId) : undefined;
-            sessionToTarget.set(
-              sid,
-              info.type === "iframe" ? info.targetId : parent || info.targetId,
-            );
+            // S-H2: iframe/OOPIF sessions inherit the owning page target (the
+            // parent session's target), so strict target classification keeps
+            // legitimate nested frames inside the space while unknown/foreign
+            // targets fail closed.
+            sessionToTarget.set(sid, parent || info.targetId);
             applyNetworkPolicy(sid);
           }
         } else if (parsed.method === "Target.detachedFromTarget") {
@@ -425,6 +462,36 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         }
       } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
         sessionToTarget.delete(meta.params.sessionId);
+      } else if (meta.method === "Target.getTargets" && response && response.result && Array.isArray(response.result.targetInfos)) {
+        // S-M3: do not expose other callers' spaces in shared-profile
+        // Target.getTargets results (own tabs, iframes and unknown targets stay).
+        const callerKey = meta.context && meta.context.callerKey;
+        if (callerKey) {
+          const hidden = new Set();
+          for (const s of state.spaces()) {
+            if (s.caller && s.caller !== callerKey) {
+              for (const id of s.tabs) hidden.add(id);
+            }
+          }
+          if (hidden.size) {
+            let grew = true;
+            while (grew) {
+              grew = false;
+              for (const info of response.result.targetInfos) {
+                if (hidden.has(info.targetId)) continue;
+                if (
+                  (info.parentFrameId && hidden.has(info.parentFrameId)) ||
+                  (info.openerId && hidden.has(info.openerId)) ||
+                  (info.openerFrameId && hidden.has(info.openerFrameId))
+                ) {
+                  hidden.add(info.targetId);
+                  grew = true;
+                }
+              }
+            }
+            response.result.targetInfos = response.result.targetInfos.filter((info) => !hidden.has(info.targetId));
+          }
+        }
       } else if (meta.method === "Target.createTarget" && response.result && response.result.targetId) {
         const space = meta.context && meta.context.space;
         if (space && !space.tabs.includes(response.result.targetId)) {
@@ -482,22 +549,6 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     return all;
   }
 
-  async function classifyTarget(space, targetId, infos) {
-    if (space.tabs.includes(targetId)) return "in";
-    const byId = new Map(infos.map((t) => [t.targetId, t]));
-    let current = byId.get(targetId);
-    if (!current) return "unknown";
-    let steps = 0;
-    while (current && steps++ < 16) {
-      if (space.tabs.includes(current.targetId)) return "in";
-      const parent = current.parentFrameId;
-      if (!parent) return "out";
-      if (space.tabs.includes(parent)) return "in";
-      current = byId.get(parent);
-    }
-    return "out";
-  }
-
   // Browser-wide domains that are never valid on a page session, and methods
   // that would weaken the network policy or dump profile-wide state.
   const SESSION_DENIED_DOMAINS = ["Browser.", "Fetch."];
@@ -514,6 +565,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     "Network.getCookies",
     "Network.setCookie",
     "Network.setCookies",
+    "Network.setExtraHTTPHeaders",
     "Network.clearBrowserCookies",
     "Network.clearBrowserCache",
     "Storage.getCookies",
@@ -635,7 +687,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           return `Unable to verify CDP session ${msg.sessionId} ownership for task space ${space.id}: ${(error && error.message) || error}`;
         }
         infos = targets;
-        if ((await classifyTarget(space, targetId, targets)) === "out") {
+        if ((await classifyTarget(space, targetId, targets)) !== "in") {
           return `CDP session ${msg.sessionId} does not belong to task space ${space.id}`;
         }
       }
@@ -674,7 +726,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     if (TARGET_ADDRESSED.has(method)) {
       if (typeof params.targetId === "string" && !space.tabs.includes(params.targetId)) {
         const verdict = await classifyTarget(space, params.targetId, await loadInfos());
-        if (verdict === "out") {
+        if (verdict !== "in") {
           return `Target ${params.targetId} does not belong to task space ${space.id}`;
         }
       }
@@ -683,7 +735,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const targetId = sessionToTarget.get(params.sessionId);
       if (targetId) {
         const verdict = await classifyTarget(space, targetId, await loadInfos());
-        if (verdict === "out") {
+        if (verdict !== "in") {
           return `CDP session ${params.sessionId} does not belong to task space ${space.id}`;
         }
       }
@@ -738,18 +790,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     const params = msg.params || {};
     {
       const path = msg.method === "Page.navigate" ? params.url : msg.method === "Target.createTarget" ? params.url : undefined;
-      const blockedPath = path && !loopbackAllowed() && (isBlockedScheme(path) || isBlockedUrl(path) || (await isBlockedUrlResolved(path).catch(() => false)));
-      if (path && (isBlockedScheme(path) || blockedPath)) {
+      const blockedMessage = path ? await checkTargetUrl(path) : null;
+      if (blockedMessage) {
         const send = (ctx && ctx.sendToHost) || null;
-        if (send) {
-          send({
-            type: "cdpSendError",
-            message: isBlockedScheme(path)
-              ? `navigation to blocked scheme blocked by policy: ${path}`
-              : `navigation to loopback/metadata address blocked by policy: ${path}`,
-            code: "EGO_OPERATION_FAILED",
-          });
-        }
+        if (send) send({ type: "cdpSendError", message: blockedMessage, code: "EGO_OPERATION_FAILED" });
         return { ok: true, value: null };
       }
     }
@@ -829,6 +873,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const rule = compileRoute(pattern, action);
         if (!rule) return fail("page.route needs a pattern (string with * or RegExp) and an action: 'abort' | 'continue' | { status?, headers?, contentType?, body? }", "EGO_INVALID_ARGUMENT");
         const rules = routesBySpace.get(space.id) || [];
+        if (rules.length >= MAX_ROUTE_RULES) {
+          return fail(`page.route supports at most ${MAX_ROUTE_RULES} rules per task space`, "EGO_INVALID_ARGUMENT");
+        }
         rules.push(rule);
         routesBySpace.set(space.id, rules);
         refreshNetworkPolicy();
@@ -890,6 +937,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
               ? { total: mine.length, mine: mine.length }
               : { total: state.spaces().length, mine: mine.length },
             remote: remotePort ? { host: (typeof remoteHost === "function" ? remoteHost() : remoteHost), port: remotePort } : null,
+            networkIsolated: typeof networkIsolated === "function" ? !!networkIsolated() : networkIsolated === null ? null : !!networkIsolated,
           },
         };
       }
@@ -1090,6 +1138,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
       case "createTab": {
         const url = args[0] || "about:blank";
+        const blockedMessage = await checkTargetUrl(url);
+        if (blockedMessage) return fail(blockedMessage, "EGO_OPERATION_FAILED");
         const created = await hubFor(space.profileId).send("Target.createTarget", { url });
         space.tabs.push(created.targetId);
         if (!space.activeTargetId) space.activeTargetId = created.targetId;

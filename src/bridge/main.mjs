@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromeProfileDir, fnbHome, pidFile, socketPath, stateFile } from "../shared/paths.mjs";
 import { createBindings } from "./bindings.mjs";
-import { remoteSandboxArgs, remoteSandboxNetwork } from "./sandbox.mjs";
+import { remoteSandboxArgs, remoteSandboxNetwork, networkIsolationAvailable } from "./sandbox.mjs";
 import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
 import { createProfilePool } from "./profile-pool.mjs";
@@ -287,7 +287,7 @@ async function main() {
     const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
     // R3: bridgeInfo().remote.host must follow a live LAN switch rebind.
     const currentRemoteHost = () => (bridge && bridge.remoteAddress && bridge.remoteAddress() && bridge.remoteAddress().host) || remoteHost;
-    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor });
+    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -445,6 +445,7 @@ async function main() {
         downloadDir: downloadDirPath,
         trimApi: createTrimApi(),
         mcp,
+        networkIsolated: () => networkIsolationAvailable(),
         onControlChange: (space, control, reason) => {
           bridge.notifyControl(space, control, reason);
           // Z16: suspend/resume page.route interception as control changes.

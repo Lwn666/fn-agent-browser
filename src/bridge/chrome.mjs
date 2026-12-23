@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, readFile, readlink, rm } from "node:fs/promises";
 import path from "node:path";
+import { sanitizedEnv } from "../shared/env.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -79,8 +80,10 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"],
     // Z6: without a UTF-8 locale Chromium names every non-ASCII download
     // "download"; the app user's environment usually has no LANG at all.
+    // S-H1: never hand the fnOS open-platform token (or other credentials) to
+    // the browser process.
     env: {
-      ...process.env,
+      ...sanitizedEnv(),
       LANG: process.env.LANG || "C.UTF-8",
       LC_ALL: process.env.LC_ALL || "C.UTF-8",
     },

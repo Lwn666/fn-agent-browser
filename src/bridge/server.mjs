@@ -333,7 +333,16 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                       }
                     };
                     socket.once("close", onClose);
-                    entry.host.send({ type: "round", id, sdkPath: msg.sdkPath, script: msg.script, caller, files: filePolicy ? filePolicy(caller) : null });
+                    // S-H3: remote callers may never pick a host SDK path;
+                    // only the local CLI (trusted) can override it.
+                    entry.host.send({
+                      type: "round",
+                      id,
+                      sdkPath: caller.kind === "remote" ? null : typeof msg.sdkPath === "string" ? msg.sdkPath : null,
+                      script: msg.script,
+                      caller,
+                      files: filePolicy ? filePolicy(caller) : null,
+                    });
                   } catch (error) {
                     failRound(error);
                   }

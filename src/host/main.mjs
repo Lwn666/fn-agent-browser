@@ -91,9 +91,19 @@ const defaultSdkPath = path.resolve(
   "../../vendor/ego-sdk/index.js",
 );
 
+const SDK_CACHE_LIMIT = 8;
 function loadSdk(requested) {
   const sdkPath = requested || defaultSdkPath;
-  if (!sdkCache.has(sdkPath)) sdkCache.set(sdkPath, import(pathToFileURL(sdkPath).href));
+  if (!sdkCache.has(sdkPath)) {
+    // S-L2: bounded cache — a long-lived host / repl must not retain every
+    // import attempt forever.
+    if (sdkCache.size >= SDK_CACHE_LIMIT) {
+      sdkCache.delete(sdkCache.keys().next().value);
+    }
+    const loaded = import(pathToFileURL(sdkPath).href);
+    sdkCache.set(sdkPath, loaded);
+    loaded.catch(() => { if (sdkCache.get(sdkPath) === loaded) sdkCache.delete(sdkPath); });
+  }
   return sdkCache.get(sdkPath);
 }
 

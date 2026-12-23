@@ -46,6 +46,7 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
     if (closing || recovering) return recovering;
     recovering = (async () => {
       if (onLost) onLost();
+      const dead = conn;
       for (let attempt = 0; attempt <= maxRetries && !closing; attempt++) {
         try {
           const chrome = await launch();
@@ -62,6 +63,9 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
         }
       }
+      // S-M6: every launch attempt failed. Do not leave connected=true pointing
+      // at the dead connection: a later ensure()/send() must be able to retry.
+      if (conn === dead) conn = null;
     })().finally(() => {
       recovering = null;
     });

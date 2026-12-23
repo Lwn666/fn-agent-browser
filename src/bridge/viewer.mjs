@@ -20,6 +20,15 @@ const SCREENCAST_QUALITY = 62;
 const SCREENCAST_MAX_WIDTH = 1280;
 const SCREENCAST_MAX_HEIGHT = 800;
 
+function finiteNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 export function createViewer({ cdp, state, isLoopbackAllowed = () => false, downloadDir = () => "" }) {
   const hubFor = (profileId) => (typeof cdp.forProfile === "function" ? cdp.forProfile(profileId || "default") : cdp);
   const sessions = new Map();
@@ -157,8 +166,9 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   }
 
   async function layoutFor(targetId, entry) {
-    const cached = layouts.get(targetId);
-    if (cached) return cached;
+    // S-M7: always ask Chrome for the live viewport. A long-lived cache went
+    // stale after page.setViewport / resize / navigation, making phone taps
+    // land at the old coordinates.
     const metrics = await entry.hub.send("Page.getLayoutMetrics", {}, entry.sessionId).catch(() => null);
     const vp = metrics && metrics.cssLayoutViewport;
     const layout = {
@@ -244,12 +254,22 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
       const sid = entry.sessionId;
-      const px = (value) => Math.max(0, Math.min(layout.width, Number(value) * layout.width));
-      const py = (value) => Math.max(0, Math.min(layout.height, Number(value) * layout.height));
+      // S-M2: reject non-finite/missing coordinates instead of letting NaN
+      // reach CDP (hitEditable JSON.stringify(NaN) became null -> 0,0).
+      const px = (value) => {
+        const n = finiteNumber(value);
+        return n === null ? null : Math.max(0, Math.min(layout.width, n * layout.width));
+      };
+      const py = (value) => {
+        const n = finiteNumber(value);
+        return n === null ? null : Math.max(0, Math.min(layout.height, n * layout.height));
+      };
+      const badCoords = { error: "invalid coordinates", status: 400 };
       switch (event.type) {
         case "click": {
           const x = px(event.x);
           const y = py(event.y);
+          if (x === null || y === null) return badCoords;
           await entry.hub.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
           await entry.hub.send(
             "Input.dispatchMouseEvent",
@@ -266,12 +286,14 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         case "move": {
           const x = px(event.x);
           const y = py(event.y);
+          if (x === null || y === null) return badCoords;
           await entry.hub.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
           return { ok: true };
         }
         case "wheel": {
           const x = event.x === undefined ? layout.width / 2 : px(event.x);
           const y = event.y === undefined ? layout.height / 2 : py(event.y);
+          if (x === null || y === null) return badCoords;
           await entry.hub.send(
             "Input.dispatchMouseEvent",
             {
@@ -375,6 +397,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           // to focus its hidden input synchronously on pointerup.
           const x = px(event.x);
           const y = py(event.y);
+          if (x === null || y === null) return badCoords;
           const expression = `(function(){
             function editable(el) {
               if (!el) return false;
@@ -414,6 +437,9 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   async function focusState(spaceId) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
+    if (space.control !== "user") {
+      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
     try {
@@ -454,10 +480,13 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     try {
       const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
-      const x1 = Math.max(0, Math.min(layout.width - 1, Number(points.x1) * layout.width));
-      const y1 = Math.max(0, Math.min(layout.height - 1, Number(points.y1) * layout.height));
-      const x2 = Math.max(0, Math.min(layout.width - 1, Number(points.x2) * layout.width));
-      const y2 = Math.max(0, Math.min(layout.height - 1, Number(points.y2) * layout.height));
+      const c1 = finiteNumber(points && points.x1), c2 = finiteNumber(points && points.y1);
+      const c3 = finiteNumber(points && points.x2), c4 = finiteNumber(points && points.y2);
+      if (c1 === null || c2 === null || c3 === null || c4 === null) return { error: "invalid coordinates", status: 400 };
+      const x1 = Math.max(0, Math.min(layout.width - 1, c1 * layout.width));
+      const y1 = Math.max(0, Math.min(layout.height - 1, c2 * layout.height));
+      const x2 = Math.max(0, Math.min(layout.width - 1, c3 * layout.width));
+      const y2 = Math.max(0, Math.min(layout.height - 1, c4 * layout.height));
       const expression = `(function(x1,y1,x2,y2){
         function pos(x,y){
           if (document.caretPositionFromPoint) { var p = document.caretPositionFromPoint(x,y); if (p) return {n:p.offsetNode, o:p.offset}; }

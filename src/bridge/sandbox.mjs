@@ -52,6 +52,7 @@ export function remoteSandboxArgs(stateBase, shotsDir, callerKey, downloadsDir =
  * Returns a spawn wrapper, or null when unshare is unavailable.
  */
 let netnsProbe;
+let netnsWarned = false;
 export function remoteSandboxNetwork() {
   if (netnsProbe !== undefined) return netnsProbe;
   try {
@@ -60,5 +61,14 @@ export function remoteSandboxNetwork() {
   } catch {
     netnsProbe = null;
   }
+  if (!netnsProbe && !netnsWarned) {
+    netnsWarned = true;
+    process.stderr.write("[sandbox] WARNING: unshare -rn unavailable; remote host network isolation is disabled\n");
+  }
   return netnsProbe;
+}
+
+/** S-M1: report whether remote host processes get a private network namespace. */
+export function networkIsolationAvailable() {
+  return !!remoteSandboxNetwork();
 }

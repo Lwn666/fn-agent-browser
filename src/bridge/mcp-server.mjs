@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { sanitizedEnv } from "../shared/env.mjs";
 
 /**
  * Run the MCP server (fnab-mcp.mjs) as a managed child of the bridge.
@@ -62,9 +63,9 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
       "--remote", `127.0.0.1:${bridgePort}`,
     ];
     if (config.sensitive) args.push("--allow-sensitive");
-    // R4: do not hand the fnOS open-platform token to the MCP child.
-    const childEnv = { ...process.env, FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0", FNAB_MCP_PARENT_PID: String(process.pid) };
-    delete childEnv.TRIM_API_TOKEN;
+    // R4/S-H1: do not hand the fnOS open-platform token or any credential to
+    // the MCP child.
+    const childEnv = sanitizedEnv({ FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0", FNAB_MCP_PARENT_PID: String(process.pid) });
     const proc = spawn(process.execPath, args, {
       stdio: ["ignore", "ignore", "pipe"],
       env: childEnv,
