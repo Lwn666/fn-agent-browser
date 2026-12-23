@@ -169,6 +169,9 @@ export function buildUaConfig(input) {
   const raw = input && typeof input === "object" ? input : {};
   let id = typeof raw.preset === "string" ? raw.preset.trim().toLowerCase() : "";
   if (!id) id = typeof raw.userAgent === "string" && raw.userAgent ? "custom" : DEFAULT_UA_PROFILE;
+  if (id !== "custom" && typeof raw.userAgent === "string" && raw.userAgent.trim()) {
+    return { ok: false, message: "preset and custom userAgent cannot be combined" };
+  }
   if (id === "custom") {
     const checked = validateCustomUa(raw.userAgent);
     if (!checked.ok) return { ok: false, message: checked.message };
@@ -177,6 +180,7 @@ export function buildUaConfig(input) {
       return { ok: false, message: "platform must not contain control characters or newlines" };
     }
     const platform = rawPlatform.trim();
+    if (platform.length > 64) return { ok: false, message: "platform must be at most 64 characters" };
     const acceptLanguage = typeof raw.acceptLanguage === "string" && raw.acceptLanguage.trim()
       ? raw.acceptLanguage.trim().slice(0, 128)
       : "zh-CN,zh;q=0.9,en;q=0.8";
@@ -199,8 +203,8 @@ export function buildUaConfig(input) {
   if (raw.viewport && typeof raw.viewport === "object" && !Array.isArray(raw.viewport)) {
     const v = raw.viewport;
     const w = Number(v.width), h = Number(v.height), dsf = Number(v.deviceScaleFactor ?? viewport?.deviceScaleFactor ?? 1);
-    if (!Number.isInteger(w) || w <= 0 || !Number.isInteger(h) || h <= 0 || !Number.isFinite(dsf) || dsf <= 0) {
-      return { ok: false, message: "viewport needs positive integer width/height and positive deviceScaleFactor" };
+    if (!Number.isInteger(w) || w <= 0 || w > 8192 || !Number.isInteger(h) || h <= 0 || h > 8192 || !Number.isFinite(dsf) || dsf <= 0 || dsf > 8) {
+      return { ok: false, message: "viewport needs width/height 1..8192 and deviceScaleFactor 0..8" };
     }
     viewport = { width: w, height: h, deviceScaleFactor: dsf, mobile: v.mobile !== false, touch: v.mobile !== false };
   }

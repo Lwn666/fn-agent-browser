@@ -307,6 +307,9 @@ async function main() {
         userDataDir: profileDirFor(profileId),
       });
     },
+    onHubClose: (profileId) => {
+      try { bindingsRef?.resetSessions(profileId); } catch { /* best effort */ }
+    },
     onRestart: (profileId) => {
       // Tabs and sessions from the old browser are gone; let spaces of that
       // profile start fresh.

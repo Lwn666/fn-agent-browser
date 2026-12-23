@@ -50,6 +50,10 @@ test("UA validation rejects CR/LF/control chars, overlong UA and unknown presets
   assert.equal(buildUaConfig({ preset: "nope" }).ok, false);
   assert.equal(buildUaConfig({ preset: "custom", userAgent: "a\r\nb" }).ok, false);
   assert.equal(buildUaConfig({ preset: "custom", userAgent: "ok", platform: "bad\r\n" }).ok, false);
+  assert.equal(buildUaConfig({ preset: "custom", userAgent: "ok", platform: "p".repeat(65) }).ok, false);
+  assert.equal(buildUaConfig({ preset: "ios-safari", viewport: { width: 9000, height: 844 } }).ok, false);
+  assert.equal(buildUaConfig({ preset: "ios-safari", viewport: { width: 390, height: 844, deviceScaleFactor: 9 } }).ok, false);
+  assert.equal(buildUaConfig({ preset: "ios-safari", userAgent: "Mozilla/5.0 Other" }).ok, false, "preset and custom UA must not be combined");
   const custom = buildUaConfig({ preset: "custom", userAgent: "MyUA/1.0", platform: "X11", acceptLanguage: "en-US" });
   assert.equal(custom.ok, true);
   assert.equal(custom.config.userAgent, "MyUA/1.0");
@@ -144,6 +148,34 @@ test("per-space UA applies UA + viewport + touch, isolates other spaces, inherit
   assert.equal((await h.bindings.handleEgoCall({ method: "getUserAgent", args: [], spaceId: 1 }, h.ctx)).value.preset, "default");
 });
 
+test("default preset never clears a manually set viewport; applyViewport=false default only clears UA; touch=false uses enabled:false", async () => {
+  const h = uaHarness();
+  await h.bindings.handleEgoCall({ method: "bridgeInfo", args: [], spaceId: null }, h.ctx);
+  h.attach("T1", "S1");
+  await new Promise((r) => setTimeout(r, 0));
+  // Neutral space: attach/forward must not send clearDeviceMetricsOverride or touch calls.
+  assert.equal(h.sent.some((x) => x.sessionId === "S1" && (x.method === "Emulation.clearDeviceMetricsOverride" || x.method === "Emulation.setDeviceMetricsOverride" || x.method === "Emulation.setTouchEmulationEnabled")), false);
+  // Explicit default with applyViewport:false clears UA only, preserving viewport/touch.
+  h.bindings.setUserAgentForSpace(1, { preset: "ios-safari" });
+  await h.bindings.applyUserAgentToSpace(1, {});
+  assert.ok(h.sent.some((x) => x.sessionId === "S1" && x.method === "Emulation.setDeviceMetricsOverride"));
+  const before = h.sent.length;
+  h.bindings.setUserAgentForSpace(1, { preset: "default", applyViewport: false });
+  await h.bindings.applyUserAgentToSpace(1, {});
+  const delta = h.sent.slice(before).filter((x) => x.sessionId === "S1");
+  assert.ok(delta.some((x) => x.method === "Emulation.setUserAgentOverride" && x.params.userAgent === ""));
+  assert.equal(delta.some((x) => x.method === "Emulation.clearDeviceMetricsOverride"), false);
+  assert.equal(delta.some((x) => x.method === "Emulation.setTouchEmulationEnabled"), false);
+  // Desktop preset sends touch { enabled: false } without enabling it.
+  h.bindings.setUserAgentForSpace(1, { preset: "desktop-chrome" });
+  const b2 = h.sent.length;
+  await h.bindings.applyUserAgentToSpace(1, {});
+  const d2 = h.sent.slice(b2).filter((x) => x.sessionId === "S1" && x.method === "Emulation.setTouchEmulationEnabled");
+  assert.ok(d2.length >= 1);
+  assert.equal(d2.every((x) => x.params.enabled === false), true);
+  assert.equal(d2.some((x) => "maxTouchPoints" in x.params), false);
+});
+
 test("bundled SDK, MCP tools, docs and web UI expose UA switching", () => {
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
   const sdk = readFileSync(path.join(root, "vendor/ego-sdk/index.js"), "utf8");
@@ -156,6 +188,10 @@ test("bundled SDK, MCP tools, docs and web UI expose UA switching", () => {
     const re = new RegExp(`name: "${name}"[\\s\\S]{0,80}level: "(action|read)"`);
     assert.match(mcp, re, `${name} must be a normal (non-sensitive) tool`);
   }
+  const mcpBlock = mcp.slice(mcp.indexOf('name: "set_user_agent"'), mcp.indexOf('name: "get_user_agent"'));
+  assert.match(mcpBlock, /__a\.userAgent/);
+  assert.doesNotMatch(mcpBlock, /\+\s*__a\.userAgent|__a\.userAgent\s*\+/);
+  assert.match(mcpBlock, /preset and userAgent cannot be combined/);
   const web = readFileSync(path.join(root, "web/index.html"), "utf8");
   assert.match(web, /id="uaProfile"/);
   assert.match(web, /api\("space\/" \+ sp\.id \+ "\/user-agent"/);
@@ -194,6 +230,12 @@ test("gateway per-space /api/space/:id/user-agent switches only that space and p
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "bogus" }),
   });
   assert.equal(bad.status, 400);
+  for (const badBody of [[], "x", { preset: 7 }, { preset: "ios-safari", applyViewport: "yes" }, { preset: "ios-safari", reload: 1 }, { preset: "default", userAgent: "Mozilla" }]) {
+    const r = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(badBody),
+    });
+    assert.equal(r.status, 400, JSON.stringify(badBody));
+  }
   const switched = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "ios-safari" }),
   });

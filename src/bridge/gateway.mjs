@@ -293,6 +293,22 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         } catch (error) {
           return sendJson(res, 400, { error: error.message });
         }
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return sendJson(res, 400, { error: "body must be a JSON object" });
+        }
+        for (const key of ["preset", "userAgent", "platform", "acceptLanguage"]) {
+          if (body[key] !== undefined && typeof body[key] !== "string") {
+            return sendJson(res, 400, { error: `${key} must be a string` });
+          }
+        }
+        for (const key of ["applyViewport", "reload"]) {
+          if (body[key] !== undefined && typeof body[key] !== "boolean") {
+            return sendJson(res, 400, { error: `${key} must be a boolean` });
+          }
+        }
+        if (body.viewport !== undefined && (!body.viewport || typeof body.viewport !== "object" || Array.isArray(body.viewport))) {
+          return sendJson(res, 400, { error: "viewport must be an object" });
+        }
         const input = {
           preset: body.preset,
           userAgent: body.userAgent,

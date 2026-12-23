@@ -396,7 +396,7 @@ export const TOOLS = [
       applyViewport: { type: "boolean", description: "Apply the preset viewport + touch emulation (default true)." },
       reload: { type: "boolean", description: "Reload open pages after applying (default false)." },
     }),
-    build: () => "const __ua = __a.preset === \"custom\" ? __a.userAgent : (__a.preset || __a.userAgent);\nif (!__ua) throw Object.assign(new Error(\"preset or userAgent is required\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __r = await __page.setUserAgent(__ua, { applyViewport: __a.applyViewport, reload: __a.reload });",
+    build: () => "if (__a.preset && __a.preset !== \"custom\" && __a.userAgent) throw Object.assign(new Error(\"preset and userAgent cannot be combined\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __ua = __a.preset === \"custom\" ? __a.userAgent : (__a.preset || __a.userAgent);\nif (!__ua) throw Object.assign(new Error(\"preset or userAgent is required\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __r = await __page.setUserAgent(__ua, { applyViewport: __a.applyViewport, reload: __a.reload });",
     render: (result) => json(result),
   },
   {

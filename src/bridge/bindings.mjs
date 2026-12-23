@@ -462,7 +462,6 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     if (!sessionId) return;
     const sig = uaSignature(config);
     if (!force && uaApplied.get(sessionId) === sig) return;
-    uaApplied.set(sessionId, sig);
     try {
       await cdp.send("Emulation.setUserAgentOverride", uaOverrideParams(config), sessionId);
       if (config.applyViewport !== false) {
@@ -474,24 +473,29 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             deviceScaleFactor: vp.deviceScaleFactor ?? 1,
             mobile: !!vp.mobile,
           }, sessionId);
-          await cdp.send("Emulation.setTouchEmulationEnabled", {
-            enabled: !!vp.touch,
-            maxTouchPoints: vp.touch ? 5 : 1,
-          }, sessionId);
+          const touchParams = { enabled: !!vp.touch };
+          if (vp.touch) touchParams.maxTouchPoints = 5;
+          await cdp.send("Emulation.setTouchEmulationEnabled", touchParams, sessionId);
         } else {
           await cdp.send("Emulation.clearDeviceMetricsOverride", {}, sessionId);
           await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
         }
       }
+      uaApplied.set(sessionId, sig);
     } catch {
-      if (uaApplied.get(sessionId) === sig) uaApplied.delete(sessionId);
+      // Do not record the signature: a later call can retry the CDP sequence.
     }
   }
 
   async function applyUaForSession(sessionId) {
     if (!sessionId) return;
     const spaceId = spaceIdForSession(sessionId);
-    await applyUaToSession(sessionId, spaceUaConfig(spaceId));
+    if (spaceId === null || spaceId === undefined) return;
+    const config = uaBySpace.get(spaceId);
+    // A neutral space (no explicit device override) must never clear a
+    // viewport/touch state set manually by page.setViewport/setTouch.
+    if (!config || config.preset === DEFAULT_UA_PROFILE) return;
+    await applyUaToSession(sessionId, config);
   }
 
   async function applyUaToSpace(spaceId, { force = true, reload = false } = {}) {
@@ -511,8 +515,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   function setUserAgentForSpace(spaceId, input) {
     const built = buildUaConfig(input);
     if (!built.ok) return built;
-    if (built.config.preset === DEFAULT_UA_PROFILE) uaBySpace.delete(spaceId);
-    else uaBySpace.set(spaceId, built.config);
+    uaBySpace.set(spaceId, built.config);
     return { ok: true, config: built.config };
   }
 
@@ -543,7 +546,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           }
         } else if (parsed.method === "Target.detachedFromTarget") {
           const sid = parsed.params && parsed.params.sessionId;
-          if (sid) sessionToTarget.delete(sid);
+          if (sid) {
+            sessionToTarget.delete(sid);
+            uaApplied.delete(sid);
+          }
         }
         if (
           parsed.method === "Runtime.consoleAPICalled" &&
@@ -570,6 +576,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         }
       } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
         sessionToTarget.delete(meta.params.sessionId);
+        uaApplied.delete(meta.params.sessionId);
       } else if (meta.method === "Target.getTargets" && response && response.result && Array.isArray(response.result.targetInfos)) {
         // S-M3: do not expose other callers' spaces in shared-profile
         // Target.getTargets results (own tabs, iframes and unknown targets stay).
@@ -1192,6 +1199,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const id = space.id;
         state.removeSpace(id);
         routesBySpace.delete(id);
+        uaBySpace.delete(id);
         refreshNetworkPolicy();
         return { ok: true, value: `${id} task space closed.` };
       }
