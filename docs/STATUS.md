@@ -13,6 +13,8 @@
 
 ## 怎么装/重启（开发侧）
 
+> **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/current.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
+
 ```bash
 node scripts/build-fpk.mjs
 sudo -n /usr/trim/bin/appcenter-cli stop fn-agent-browser
