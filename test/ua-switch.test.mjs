@@ -144,8 +144,41 @@ test("per-space UA applies UA + viewport + touch, isolates other spaces, inherit
   const bad = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["bad\r\nUA"], spaceId: 1 }, h.ctx);
   assert.equal(bad.ok, false);
   assert.equal(bad.code, "EGO_INVALID_ARGUMENT");
+  const typo = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["ios-safri"], spaceId: 1 }, h.ctx);
+  assert.equal(typo.ok, false, "U-A: unknown preset must not become a custom UA");
+  assert.equal(typo.code, "EGO_INVALID_ARGUMENT");
+  const custom = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["custom", { userAgent: "MyUA/1.0" }], spaceId: 1 }, h.ctx);
+  assert.equal(custom.ok, true);
+  assert.equal(custom.value.preset, "custom");
+  assert.equal(custom.value.userAgent, "MyUA/1.0");
+  const shorthand = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["MyUA/2.0"], spaceId: 1 }, h.ctx);
+  assert.equal(shorthand.ok, false, "U-A: custom UA must be explicit");
+  const customViewport = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["ios-safari", { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true }], spaceId: 1 }, h.ctx);
+  assert.equal(customViewport.ok, true);
+  assert.deepEqual(customViewport.value.viewport, { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true });
   await h.bindings.handleEgoCall({ method: "resetUserAgent", args: [{}], spaceId: 1 }, h.ctx);
   assert.equal((await h.bindings.handleEgoCall({ method: "getUserAgent", args: [], spaceId: 1 }, h.ctx)).value.preset, "default");
+});
+
+test("U-B: resetUserAgent restores a manually set viewport instead of clearing it", async () => {
+  const h = uaHarness();
+  await h.bindings.handleEgoCall({ method: "bridgeInfo", args: [], spaceId: null }, h.ctx);
+  h.attach("T1", "S1");
+  await new Promise((r) => setTimeout(r, 0));
+  // Simulate page.setViewport({width:500,height:700}) arriving as a page CDP message.
+  await h.bindings.handleEgoCall({
+    method: "sendCDPMessage",
+    args: [JSON.stringify({ id: 1, method: "Emulation.setDeviceMetricsOverride", params: { width: 500, height: 700, deviceScaleFactor: 1, mobile: false }, sessionId: "S1" })],
+    spaceId: 1,
+  }, h.ctx);
+  await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["ios-safari"], spaceId: 1 }, h.ctx);
+  const before = h.sent.length;
+  const reset = await h.bindings.handleEgoCall({ method: "resetUserAgent", args: [{}], spaceId: 1 }, h.ctx);
+  assert.equal(reset.ok, true);
+  const after = h.sent.slice(before).filter((x) => x.sessionId === "S1");
+  assert.ok(after.some((x) => x.method === "Emulation.setUserAgentOverride" && x.params.userAgent === ""));
+  assert.ok(after.some((x) => x.method === "Emulation.setDeviceMetricsOverride" && x.params.width === 500 && x.params.height === 700), "U-B: manual 500x700 viewport restored");
+  assert.equal(after.some((x) => x.method === "Emulation.clearDeviceMetricsOverride"), false);
 });
 
 test("default preset never clears a manually set viewport; applyViewport=false default only clears UA; touch=false uses enabled:false", async () => {
@@ -236,6 +269,22 @@ test("gateway per-space /api/space/:id/user-agent switches only that space and p
     });
     assert.equal(r.status, 400, JSON.stringify(badBody));
   }
+  const doc = await fetch(`http://127.0.0.1:${port}/api/docs/PRIVACY.md`);
+  assert.equal(doc.status, 200);
+  assert.match((await doc.json()).text, /隐私/);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/state.json`)).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/%2e%2e%2fstate.json`)).status, 404);
+  const cust = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "custom", userAgent: "My UA/1.0", viewport: { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true } }),
+  });
+  assert.equal(cust.status, 200);
+  const custBody = await cust.json();
+  assert.equal(custBody.userAgent.preset, "custom");
+  assert.deepEqual(custBody.userAgent.viewport, { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true });
+  const unknownPreset = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "ios-safri" }),
+  });
+  assert.equal(unknownPreset.status, 400);
   const switched = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "ios-safari" }),
   });

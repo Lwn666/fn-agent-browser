@@ -196,6 +196,21 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 403, { error: "admin access required" });
     }
 
+    {
+      const docMatch = /^\/api\/docs\/([^/]+)$/.exec(pathname);
+      if (docMatch && req.method === "GET") {
+        const name = path.basename(decodeURIComponent(docMatch[1]));
+        const allowed = new Set(["README.md", "PRIVACY.md", "BETA.md", "QA.md", "RELEASE.md", "6-mcp.md"]);
+        if (!allowed.has(name)) return sendJson(res, 404, { error: "document not found" });
+        try {
+          const text = await readFile(path.join(wwwDir, "..", "docs", name), "utf8");
+          return sendJson(res, 200, { name, text });
+        } catch {
+          return sendJson(res, 404, { error: "document not found" });
+        }
+      }
+    }
+
     if (req.method === "GET" && pathname === "/api/state") {
       const rawSpaces = await bindings.describeSpaces();
       const users = await readSystemUsers();

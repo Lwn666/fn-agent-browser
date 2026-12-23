@@ -436,6 +436,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   // other callers are never touched when one space switches its UA.
   const uaBySpace = new Map();
   const uaApplied = new Map(); // sessionId -> config signature
+  // U-B: remember the last manually-set viewport per space (page.setViewport via
+  // CDP), so resetUserAgent can restore it instead of clearing to Chrome default.
+  const manualViewportBySpace = new Map();
 
   function defaultUaConfig() {
     return buildUaConfig({ preset: DEFAULT_UA_PROFILE }).config;
@@ -501,11 +504,23 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   async function applyUaToSpace(spaceId, { force = true, reload = false } = {}) {
     const space = state.getSpace(spaceId);
     if (!space) return;
-    const config = spaceUaConfig(spaceId);
+    let config = spaceUaConfig(spaceId);
+    let restoreViewport = null;
+    // U-B: returning to the default preset keeps a manually set viewport.
+    if (config.preset === DEFAULT_UA_PROFILE && manualViewportBySpace.has(spaceId)) {
+      config = { ...config, applyViewport: false };
+      restoreViewport = manualViewportBySpace.get(spaceId);
+    }
     const targets = new Set(Array.isArray(space.tabs) ? space.tabs : []);
     for (const [sessionId, targetId] of [...sessionToTarget.entries()]) {
       if (!targets.has(targetId)) continue;
       await applyUaToSession(sessionId, config, { force });
+      if (restoreViewport) {
+        try {
+          await cdp.send("Emulation.setDeviceMetricsOverride", restoreViewport, sessionId);
+          await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
+        } catch { /* best effort */ }
+      }
       if (reload) {
         try { await cdp.send("Page.reload", {}, sessionId); } catch { /* best effort */ }
       }
@@ -924,6 +939,18 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       return { ok: true, value: null };
     }
     if (msg.sessionId) await applyUaForSession(msg.sessionId);
+    if (msg.sessionId && msg.method === "Emulation.setDeviceMetricsOverride") {
+      const sid = spaceIdForSession(msg.sessionId);
+      if (sid !== null && sid !== undefined) {
+        manualViewportBySpace.set(sid, {
+          width: params.width, height: params.height,
+          deviceScaleFactor: params.deviceScaleFactor ?? 1, mobile: params.mobile !== false,
+        });
+      }
+    } else if (msg.sessionId && msg.method === "Emulation.clearDeviceMetricsOverride") {
+      const sid = spaceIdForSession(msg.sessionId);
+      if (sid !== null && sid !== undefined) manualViewportBySpace.delete(sid);
+    }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
     return { ok: true, value: null };
@@ -977,13 +1004,15 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       case "setUserAgent": {
         const first = typeof args[0] === "string" ? args[0].trim() : "";
         const opts = args[1] && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
-        const input = { ...opts };
-        if (first && !isKnownUaProfile(first) && !isCustomUaProfile(first)) {
-          input.preset = "custom";
-          input.userAgent = first;
-        } else {
-          input.preset = first || opts.preset || "custom";
-          if (opts.userAgent !== undefined) input.userAgent = opts.userAgent;
+        // U-A: an unknown preset name must fail instead of silently becoming a
+        // custom UA; custom UAs require the explicit "custom" preset + userAgent.
+        if (!isKnownUaProfile(first) && !isCustomUaProfile(first)) {
+          return fail(`unknown user-agent preset: ${first || "(empty)"} (use preset name, or "custom" with { userAgent })`, "EGO_INVALID_ARGUMENT");
+        }
+        const input = { ...opts, preset: first };
+        if (opts.userAgent !== undefined) input.userAgent = opts.userAgent;
+        if (opts.width !== undefined || opts.height !== undefined) {
+          input.viewport = { width: opts.width, height: opts.height, deviceScaleFactor: opts.deviceScaleFactor, mobile: opts.mobile, touch: opts.touch };
         }
         const built = setUserAgentForSpace(space.id, input);
         if (!built.ok) return fail(built.message, "EGO_INVALID_ARGUMENT");
@@ -1200,6 +1229,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         state.removeSpace(id);
         routesBySpace.delete(id);
         uaBySpace.delete(id);
+        manualViewportBySpace.delete(id);
         refreshNetworkPolicy();
         return { ok: true, value: `${id} task space closed.` };
       }
@@ -1356,6 +1386,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       sessionToTarget.clear();
       policyApplied.clear();
       uaApplied.clear();
+      manualViewportBySpace.clear();
       automationSuppressed.clear();
       routesBySpace.clear();
       return;

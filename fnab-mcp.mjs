@@ -393,10 +393,17 @@ export const TOOLS = [
     inputSchema: pageSchema({
       preset: { type: "string", description: "Preset id, or \"custom\"." },
       userAgent: { type: "string", description: "Custom UA string when preset is \"custom\" or omitted." },
+      acceptLanguage: { type: "string", description: "Accept-Language header." },
+      platform: { type: "string", description: "navigator.platform override for custom UA." },
       applyViewport: { type: "boolean", description: "Apply the preset viewport + touch emulation (default true)." },
       reload: { type: "boolean", description: "Reload open pages after applying (default false)." },
+      width: { type: "integer", minimum: 1, maximum: 8192, description: "Custom viewport width." },
+      height: { type: "integer", minimum: 1, maximum: 8192, description: "Custom viewport height." },
+      deviceScaleFactor: { type: "number", description: "Custom viewport deviceScaleFactor (<=8)." },
+      mobile: { type: "boolean", description: "Custom viewport mobile flag." },
+      touch: { type: "boolean", description: "Custom viewport touch flag." },
     }),
-    build: () => "if (__a.preset && __a.preset !== \"custom\" && __a.userAgent) throw Object.assign(new Error(\"preset and userAgent cannot be combined\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __ua = __a.preset === \"custom\" ? __a.userAgent : (__a.preset || __a.userAgent);\nif (!__ua) throw Object.assign(new Error(\"preset or userAgent is required\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __r = await __page.setUserAgent(__ua, { applyViewport: __a.applyViewport, reload: __a.reload });",
+    build: () => "if (__a.preset && __a.preset !== \"custom\" && __a.userAgent) throw Object.assign(new Error(\"preset and userAgent cannot be combined\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __preset = __a.preset || (__a.userAgent ? \"custom\" : \"\");\nif (!__preset) throw Object.assign(new Error(\"preset or userAgent is required\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __r = await __page.setUserAgent(__preset, { userAgent: __a.userAgent, acceptLanguage: __a.acceptLanguage, platform: __a.platform, applyViewport: __a.applyViewport, reload: __a.reload, width: __a.width, height: __a.height, deviceScaleFactor: __a.deviceScaleFactor, mobile: __a.mobile, touch: __a.touch });",
     render: (result) => json(result),
   },
   {

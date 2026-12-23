@@ -184,6 +184,15 @@ export function buildUaConfig(input) {
     const acceptLanguage = typeof raw.acceptLanguage === "string" && raw.acceptLanguage.trim()
       ? raw.acceptLanguage.trim().slice(0, 128)
       : "zh-CN,zh;q=0.9,en;q=0.8";
+    let customViewport = null;
+    if (raw.viewport && typeof raw.viewport === "object" && !Array.isArray(raw.viewport)) {
+      const v = raw.viewport;
+      const w = Number(v.width), h = Number(v.height), dsf = Number(v.deviceScaleFactor ?? 1);
+      if (!Number.isInteger(w) || w <= 0 || w > 8192 || !Number.isInteger(h) || h <= 0 || h > 8192 || !Number.isFinite(dsf) || dsf <= 0 || dsf > 8) {
+        return { ok: false, message: "viewport needs width/height 1..8192 and deviceScaleFactor 0..8" };
+      }
+      customViewport = { width: w, height: h, deviceScaleFactor: dsf, mobile: v.mobile !== false, touch: v.touch !== false };
+    }
     return {
       ok: true,
       config: {
@@ -193,7 +202,7 @@ export function buildUaConfig(input) {
         platform: platform.slice(0, 128),
         acceptLanguage,
         applyViewport: raw.applyViewport !== false,
-        viewport: null,
+        viewport: customViewport,
       },
     };
   }

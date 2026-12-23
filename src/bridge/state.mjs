@@ -252,6 +252,7 @@ export function createState({ stateFile }) {
     revokeToken(id) {
       const before = remoteTokens.length;
       remoteTokens = remoteTokens.filter((t) => t.id !== id);
+      lastPersistAt.delete(id);
       if (remoteTokens.length !== before) persist();
       return remoteTokens.length !== before;
     },
@@ -266,8 +267,12 @@ export function createState({ stateFile }) {
       // single request (token auth + ping + run). Persist at most once a minute.
       const last = lastPersistAt.get(match.id) || 0;
       if (now - last >= 60_000) {
-        lastPersistAt.set(match.id, now);
-        persist();
+        try {
+          persist();
+          lastPersistAt.set(match.id, now);
+        } catch {
+          // keep the previous timestamp so a later request can retry the write
+        }
       }
       return { id: match.id, name: match.name, profileId: match.profileId || "default" };
     },

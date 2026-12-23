@@ -105,7 +105,12 @@ JS
   ≤512 chars). `applyViewport: false` skips the viewport/touch change;
   `reload: true` reloads open pages. The per-space setting is inherited by new
   tabs; `await page.getUserAgent()` shows the current config and
-  `await page.resetUserAgent({ reload? })` restores `default`. The phone UI has
+  `await page.resetUserAgent({ reload? })` restores `default` (keeps a manually set
+  viewport via `page.setViewport` when one was recorded). Unknown preset names throw
+  `EGO_INVALID_ARGUMENT`; custom UAs must use `page.setUserAgent("custom", { userAgent })`.
+  Optional custom viewport: `{ width, height, deviceScaleFactor, mobile, touch }`.
+  Note: phone takeover currently injects mouse events; sites that only react to real
+  touch events may not respond while touch emulation is on. The phone UI has
   the same control in 设置 → 安全 → User-Agent / 视口切换 (per selected space).
   MCP exposes normal-level (default-visible) tools `set_user_agent`,
   `get_user_agent`, `reset_user_agent` with the same presets/options.

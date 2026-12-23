@@ -13,6 +13,14 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
+  const pendingNoticesByCaller = new Map();
+  function stashNotice(key, text) {
+    if (!key || !text) return;
+    const list = pendingNoticesByCaller.get(key) || [];
+    list.push(text);
+    if (list.length > 20) list.shift();
+    pendingNoticesByCaller.set(key, list);
+  }
   let remoteServer = null;
   let remotePort = null;
   let remoteHost = null;
@@ -43,6 +51,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       entry.idleTimer = null;
       if (entry.pendingRounds.size || entry.conn) return;
       try { entry.host.kill(); } catch { /* ignore */ }
+      if (Array.isArray(entry.pendingNotices) && entry.pendingNotices.length) {
+        for (const notice of entry.pendingNotices.splice(0)) stashNotice(entry.key, notice);
+      }
       if (entries.get(entry.key) === entry) entries.delete(entry.key);
       dropPendingForCaller(entry.key);
     }, hostIdleMs);
@@ -107,6 +118,23 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
             if (roundId === undefined || !entry.pendingRounds.has(roundId)) return;
             entry.host.send(payload);
           };
+          // 1.2.26: refuse side effects from a stale/dead round before running
+          // handleEgoCall; the script gets an immediate EGO_ROUND_GONE result.
+          if (entry.host.pid !== hostPid || roundId === undefined || !entry.pendingRounds.has(roundId)) {
+            if (msg.callId !== null && msg.callId !== undefined && entry.host.pid === hostPid) {
+              entry.host.send({
+                type: "egoResult",
+                callId: msg.callId,
+                ok: false,
+                message: "round is no longer active",
+                code: "EGO_ROUND_GONE",
+              });
+            }
+            try {
+              if (audit) audit.record({ event: "egoCall.dropped", caller: entry.currentCaller, round: roundId, callId: msg.callId });
+            } catch { /* ignore */ }
+            return;
+          }
           const ctx = { sendToHost: (m) => { if (entry.host.pid === hostPid) entry.host.send(m); }, caller: entry.currentCaller };
           Promise.resolve()
             .then(() => handleEgoCall({ method: msg.method, args: msg.args, spaceId: msg.spaceId }, ctx))
@@ -356,6 +384,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     if (audit) audit.record({ event: "round.start", caller: entry.currentCaller, round: id });
                     // Flush takeover notices that arrived while this caller had no
                     // active round (e.g. between MCP tool calls).
+                    const stashed = pendingNoticesByCaller.get(entry.key);
+                    if (stashed && stashed.length) {
+                      entry.pendingNotices.push(...stashed.splice(0));
+                      pendingNoticesByCaller.delete(entry.key);
+                    }
                     if (entry.pendingNotices && entry.pendingNotices.length) {
                       for (const notice of entry.pendingNotices.splice(0)) {
                         if (!socket.destroyed) writeJsonLine(socket, { type: "out", stream: "stderr", chunk: notice });
@@ -523,7 +556,10 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           : `[fn-agent-browser] ${name}${id}: control handed back to the agent.\n`;
       let sent = 0;
       for (const entry of targets) {
-        if (!entry) continue;
+        if (!entry) {
+          if (space && space.caller) stashNotice(space.caller, text);
+          continue;
+        }
         if (entry.conn && !entry.conn.destroyed) {
           writeJsonLine(entry.conn, { type: "out", stream: "stderr", chunk: text });
           sent += 1;

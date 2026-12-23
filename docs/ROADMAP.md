@@ -98,14 +98,14 @@
 - [x] **G5 远程可观测性**：`bridgeInfo()` 返回版本/运行时长/Chrome 版本/调用方身份/空间数/远程端口（1.0.28）。
 - [x] **G3/U5 长驻客户端/REPL**：`remote-client.mjs` 支持一条连接多轮（`--repl` 或批量脚本），省去每轮 ~0.1s 启动开销。
 - [x] **G17 Chrome 崩溃自动拉起**：bridge 检测 CDP 断开后重启 Chrome 并恢复会话。
-- [x] **R2 视口一致性**：`--ozone-override-screen-size=1280,800`，screen/avail 与窗口一致（1.0.29）；UA/WebGL 在文档说明（不主动伪装）。
+- [x] **R2 视口一致性**：`--ozone-override-screen-size=1280,800`，screen/avail 与窗口一致（1.0.29）；1.2.25 起提供按空间 User-Agent/视口/触控兼容模拟（仅用于站点兼容，不用于绕过风控或反检测）；WebGL 不主动伪装。
 
 ### P2 — 浏览器高阶能力（G10–G16）
 - [x] **G10 多 Profile**（同时根治 N2）（1.1.0）
 - [x] **G11 Cookie/Storage 高层 API**：`page.cookies()/setCookie()/clearCookies()`、`page.storage()`（受调用方隔离约束）
 - [x] **G12 网络拦截/监听**：`page.networkLog()` 请求日志（1.0.28）；`page.route()`/`page.unroute()` 声明式拦截 abort/fulfill/continue（1.0.31，走既有 Fetch 策略）
 - [x] **G13 控制台日志转发**：页面 `console.*` 可订阅并回传调用方
-- [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`（无 `emulateDevice()`；mobile 不改 UA/触屏）
+- [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`；1.2.25 起 `page.setUserAgent(...)` 按空间预设联动视口与触控（default/desktop/chrome·safari/android·mobile/ios/ipad），MCP 提供 set_user_agent/get_user_agent/reset_user_agent。
 - [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
 - [x] **G16 可读文本抽取**：`page.readableText()` 基于快照/正文提取
 - [x] **G8 上传/下载（可选开关）**：设置 → 安全里有上传/下载两个开关（默认关）+ 下载目录白名单；开启后 setInputFiles/waitForFileChooser/waitForEvent("download") 可用（1.0.32）
@@ -123,4 +123,4 @@
 
 1. **G18/T1 真机验收 + T2/T3/T4 复测**：需用户手机/内测者（触屏、输入法、横屏、接管、目录选择器、多令牌隔离、重启持久、回环开关）；QA 清单 `docs/QA.md` §9 待内测者填右列。
 2. **G20 签名上架**：⏸ 需飞牛开发者中心证书；随后补上架素材（真机截图、审核说明、更新日志）。
-3. **可选优化**：MCP 二期（resources/prompts、方案 B 内嵌 bridge）、R1 UA/WebGL 兼容选项、G14 mobile 触屏模拟。
+3. **可选优化**：MCP 二期（resources/prompts、方案 B 内嵌 bridge）、G14 触屏注入（viewer Input.dispatchTouchEvent）、WebGL 兼容说明。

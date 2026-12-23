@@ -56,7 +56,10 @@ function main() {
   // C8: release hygiene — the changelog must start with this version and must
   // not repeat a version number.
   const changelog = (manifest.match(/^changelog\s*=\s*(.*)$/m) || [])[1] || "";
-  const versions = [...changelog.matchAll(/(?:^|\s)(\d+\.\d+\.\d+)：/g)].map((m) => m[1]);
+  const versions = changelog
+    .split(/(?=\d+\.\d+\.\d+：)/)
+    .map((part) => (part.match(/^(\d+\.\d+\.\d+)：/) || [])[1])
+    .filter(Boolean);
   if (!versions.length || versions[0] !== version) {
     throw new Error(`manifest changelog must start with version ${version} (got ${versions[0] || "none"})`);
   }

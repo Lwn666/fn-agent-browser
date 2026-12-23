@@ -36,6 +36,10 @@
 - 内嵌的 Chrome for Testing 159 用于加载 Agent 指定的网站；应用以 `--disable-background-networking`、`--disable-component-update`、`--disable-sync`、`--no-pings`、`--metrics-recording-only`、`--disable-domain-reliability` 等参数关闭 Chrome 自身的后台更新、同步与指标请求。访问具体网站时产生的常规请求由该网站按其自身隐私政策处理。
 - 飞牛开放平台授权（`trim.file.sharedAccess` / `trim.file.path`）只在你点击「选择文件夹授权」时调用，用于把下载目录限定到你显式选择的共享文件夹。
 
+## 5.1 User-Agent / 设备模拟说明
+
+应用提供按任务空间的 User-Agent 与视口/触控模拟（桌面、Android、iPhone、iPad 等预设），仅用于让网站在 NAS 浏览器上返回兼容的页面版本，不用于绕过网站风控、登录校验或反自动化检测。切换只改变浏览器向站点声明的 UA/视口/触控能力，不改变 IP 地址、Cookie/登录态或网络策略；每空间配置只存在内存中，重启后恢复默认。接管时手机端目前通过鼠标事件注入，某些只认真实触摸事件的控件可能不响应。
+
 ## 6. 远程 Agent 的可见范围
 
 - 本机已授权用户可驱动默认 Profile 与为其创建的任务空间。
