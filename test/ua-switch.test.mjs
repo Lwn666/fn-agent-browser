@@ -156,6 +156,9 @@ test("per-space UA applies UA + viewport + touch, isolates other spaces, inherit
   const unknownOpt = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["custom", { userAgent: "X/1", widdth: 500 }], spaceId: 1 }, h.ctx);
   assert.equal(unknownOpt.ok, false, "unknown ego option key is rejected");
   assert.equal(unknownOpt.code, "EGO_INVALID_ARGUMENT");
+  const vpObj = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["custom", { userAgent: "X/2", viewport: { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true } }], spaceId: 1 }, h.ctx);
+  assert.equal(vpObj.ok, true, "ego viewport object option is accepted");
+  assert.deepEqual(vpObj.value.viewport, { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true });
   const customViewport = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["ios-safari", { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true }], spaceId: 1 }, h.ctx);
   assert.equal(customViewport.ok, true);
   assert.deepEqual(customViewport.value.viewport, { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true });
@@ -277,6 +280,7 @@ test("gateway per-space /api/space/:id/user-agent switches only that space and p
   assert.match((await doc.json()).text, /隐私/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/state.json`)).status, 404);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/%2e%2e%2fstate.json`)).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/%E0%A4%A`)).status, 400);
   const cust = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "custom", userAgent: "My UA/1.0", viewport: { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true } }),
   });

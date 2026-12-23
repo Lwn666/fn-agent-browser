@@ -440,7 +440,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   // CDP), so resetUserAgent can restore it instead of clearing to Chrome default.
   const manualViewportBySpace = new Map();
   const manualTouchBySpace = new Map();
-  const UA_OPTION_KEYS = new Set(["userAgent", "acceptLanguage", "platform", "applyViewport", "reload", "width", "height", "deviceScaleFactor", "mobile", "touch"]);
+  const UA_OPTION_KEYS = new Set(["userAgent", "acceptLanguage", "platform", "applyViewport", "reload", "width", "height", "deviceScaleFactor", "mobile", "touch", "viewport", "preset"]);
 
   function defaultUaConfig() {
     return buildUaConfig({ preset: DEFAULT_UA_PROFILE }).config;
@@ -957,7 +957,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       const sid = spaceIdForSession(msg.sessionId);
       if (sid !== null && sid !== undefined) {
         const touch = { enabled: params.enabled === true };
-        if (params.enabled === true && params.maxTouchPoints !== undefined) touch.maxTouchPoints = params.maxTouchPoints;
+        if (touch.enabled && typeof params.maxTouchPoints === "number" && Number.isFinite(params.maxTouchPoints)) {
+          touch.maxTouchPoints = params.maxTouchPoints;
+        }
         manualTouchBySpace.set(sid, touch);
       }
     }

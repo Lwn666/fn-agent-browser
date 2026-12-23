@@ -543,6 +543,10 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
       const first = entries.values().next().value;
       return first ? first.host.send(msg) : false;
     },
+    forgetCaller(key) {
+      if (!key) return;
+      pendingNoticesByCaller.delete(key);
+    },
     notifyControl(space, control, reason) {
       // Push a takeover notice to the caller currently connected for this space
       // so a running remote script sees it immediately instead of only when its

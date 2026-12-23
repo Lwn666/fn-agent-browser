@@ -523,6 +523,7 @@ async function main() {
           const profileId = token && token.profileId;
           if (!profileId || profileId === "default") return;
           if (state.tokens().some((t) => (t.profileId || "default") === profileId)) return;
+          try { if (bridge && typeof bridge.forgetCaller === "function") bridge.forgetCaller(`token:${token.id}`); } catch { /* ignore */ }
           // Do not interrupt a local caller that is still using this Profile in
           // an existing task space (only the revoked token's own spaces are ignored).
           const revokedKey = `token:${token.id}`;
