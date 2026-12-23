@@ -1,4 +1,4 @@
-# MCP 接入说明（fn-agent-browser 1.2.26）
+# MCP 接入说明（fn-agent-browser 1.2.27）
 
 MCP 让 Claude Code、Codex、Cursor 等 MCP 客户端用**类型化工具**驱动 NAS 上的浏览器，
 而不是让远程 Agent 执行任意 JS 脚本。协议与 `fnab_` 令牌鉴权、调用方隔离、审计、沙箱
@@ -134,4 +134,4 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 - `get_user_agent`：`{ space }` 返回当前空间的 UA/视口配置。
 - `reset_user_agent`：`{ space, reload? }` 恢复默认 Chrome UA 并清除视口/触控模拟。
 
-补充（1.2.26）：`set_user_agent` 支持自定义视口参数 `width`/`height`/`deviceScaleFactor`/`mobile`/`touch`；未知预设会返回 `EGO_INVALID_ARGUMENT`（自定义 UA 必须 `preset:"custom"` 并给 `userAgent`）；`reset_user_agent` 会恢复默认 UA，并保留此前由 `page.setViewport` 手动设置的视口。
+补充（1.2.27）：`set_user_agent` 支持自定义视口参数 `width`/`height`/`deviceScaleFactor`/`mobile`/`touch`；未知预设会返回 `EGO_INVALID_ARGUMENT`（自定义 UA 必须 `preset:"custom"` 并给 `userAgent`）；`reset_user_agent` 会恢复默认 UA，并保留此前由 `page.setViewport` 手动设置的视口。

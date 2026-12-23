@@ -153,6 +153,9 @@ test("per-space UA applies UA + viewport + touch, isolates other spaces, inherit
   assert.equal(custom.value.userAgent, "MyUA/1.0");
   const shorthand = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["MyUA/2.0"], spaceId: 1 }, h.ctx);
   assert.equal(shorthand.ok, false, "U-A: custom UA must be explicit");
+  const unknownOpt = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["custom", { userAgent: "X/1", widdth: 500 }], spaceId: 1 }, h.ctx);
+  assert.equal(unknownOpt.ok, false, "unknown ego option key is rejected");
+  assert.equal(unknownOpt.code, "EGO_INVALID_ARGUMENT");
   const customViewport = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["ios-safari", { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true }], spaceId: 1 }, h.ctx);
   assert.equal(customViewport.ok, true);
   assert.deepEqual(customViewport.value.viewport, { width: 500, height: 700, deviceScaleFactor: 2, mobile: true, touch: true });

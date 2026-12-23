@@ -199,7 +199,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     {
       const docMatch = /^\/api\/docs\/([^/]+)$/.exec(pathname);
       if (docMatch && req.method === "GET") {
-        const name = path.basename(decodeURIComponent(docMatch[1]));
+        const name = path.basename(docMatch[1]);
         const allowed = new Set(["README.md", "PRIVACY.md", "BETA.md", "QA.md", "RELEASE.md", "6-mcp.md"]);
         if (!allowed.has(name)) return sendJson(res, 404, { error: "document not found" });
         try {
