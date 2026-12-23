@@ -2045,15 +2045,18 @@
         '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
         "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
-        '<p class="field-label">User-Agent 切换（浏览器标识）</p>' +
+        '<p class="field-label">User-Agent / 视口切换（按当前任务空间）</p>' +
         (function () {
           var presets = state.userAgentPresets || [];
-          var cur = state.userAgentProfile || "auto";
+          var sp = selectedSpace();
+          if (!sp) return "<p>当前没有任务空间；先让 Agent 创建空间后再切换该空间的 UA。</p>";
+          var cur = (sp.userAgent && sp.userAgent.preset) || "default";
           if (!presets.length) return "<p>UA 预设加载中…</p>";
-          return '<div class="btn-row"><select class="field grow" id="uaProfile">' +
+          return '<p>当前空间：<b>' + escHtml(sp.name) + '</b>（只影响这个空间，不会动其他 Agent 的空间）</p>' +
+            '<div class="btn-row"><select class="field grow" id="uaProfile">' +
             presets.map(function (p) { return '<option value="' + escHtml(p.id) + '"' + (p.id === cur ? " selected" : "") + '>' + escHtml(p.label) + '</option>'; }).join("") +
-            '</select><button class="primary" id="saveUa">应用 UA</button></div>' +
-            '<p>切换后对已打开页面与新页面生效（页面刷新后读取新 UA），不影响 Cookie/登录态；移动端 UA 可配合 Agent 的 page.setViewport({ width: 390, height: 844, mobile: true })。</p>';
+            '</select><button class="primary" id="saveUa">应用 UA / 视口</button></div>' +
+            '<p>默认联动切换视口与触控（Android 412×915、iPhone 390×844、iPad 820×1180；默认预设恢复 Chrome 默认并清除视口/触控模拟），切完可刷新页面；不影响 Cookie/登录态。Agent 也可用 page.setUserAgent(...) / page.resetUserAgent() 或 MCP 的 set_user_agent / reset_user_agent 操作同一空间。</p>';
         })() +
         "<p class=\"field-label\">远程脚本隔离</p>" +
         "<p>" + (state.networkIsolated === false
@@ -2083,17 +2086,25 @@
       var saveUaBtn = $("saveUa");
       if (saveUaBtn) saveUaBtn.addEventListener("click", function () {
         var sel = $("uaProfile");
-        if (!sel) return;
+        var sp = selectedSpace();
+        if (!sel || !sp) { toast("没有选中的任务空间"); return; }
         var profile = sel.value;
-        api("user-agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: profile }) })
+        saveUaBtn.disabled = true;
+        api("space/" + sp.id + "/user-agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: profile }) })
           .then(function (d) {
-            state.userAgentProfile = d.userAgentProfile;
+            sp.userAgent = d.userAgent;
             state.userAgentPresets = d.userAgentPresets || state.userAgentPresets;
-            var label = (d.preset && d.preset.label) || profile;
-            toast("UA 已切换：" + label);
+            var label = (d.userAgent && d.userAgent.label) || profile;
+            var vp = d.userAgent && d.userAgent.viewport;
+            toast("已应用：" + label + (vp ? "（" + vp.width + "×" + vp.height + "）" : ""));
             renderSheet();
+            resetView();
+            lastJpeg = "";
+            frameSeq = -1;
+            stopFramePoll();
+            scheduleFrame(0);
           })
-          .catch(function (e) { toast(e.message); });
+          .catch(function (e) { if (saveUaBtn) saveUaBtn.disabled = false; toast(e.message); });
       });
       $("profileCreate").addEventListener("click", createProfile);
       renderProfileList();
@@ -2130,7 +2141,7 @@
         "<div><span>浏览器</span>Chrome for Testing 159（内嵌）</div>" +
         "<div><span>驱动</span>ego-lite（锁定提交，MIT）</div>" +
         "<div><span>隐私说明</span>docs/PRIVACY.md（随包 docs/）</div>" +
-        (function () { var p = (state.userAgentPresets || []).filter(function (x) { return x.id === (state.userAgentProfile || "auto"); })[0]; return "<div><span>User-Agent</span>" + escHtml(p ? p.label : (state.userAgentProfile || "默认")) + "</div>"; })() +
+        (function () { var sp = selectedSpace(); var u = sp && sp.userAgent; return "<div><span>User-Agent</span>" + escHtml(u ? u.label : "默认") + "</div>"; })() +
         "</div><p>给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置，人在手机上观察与接管。应用自身不收集、不上传数据；Cookie/登录态/日志/截图只存在 NAS 本机应用数据目录。</p>";
       return;
     }

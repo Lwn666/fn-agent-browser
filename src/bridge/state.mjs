@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { localIso } from "../shared/time.mjs";
-import { DEFAULT_UA_PROFILE, isKnownUaProfile } from "../shared/ua.mjs";
 
 const DEFAULT_PROFILE = { id: "default", name: "Default", isDefault: true };
 
@@ -17,7 +16,6 @@ export function createState({ stateFile }) {
   let allowRemoteLan = false;
   let mcp = { enabled: false, port: 18771, lan: false, sensitive: false };
   let downloadDir = "";
-  let userAgentProfile = DEFAULT_UA_PROFILE;
   const lastPersistAt = new Map();
 
   if (stateFile && existsSync(stateFile)) {
@@ -42,7 +40,6 @@ export function createState({ stateFile }) {
         };
       }
       if (typeof data.downloadDir === "string") downloadDir = data.downloadDir;
-      if (isKnownUaProfile(data.userAgentProfile)) userAgentProfile = data.userAgentProfile;
       if (Array.isArray(data.profiles)) {
         customProfiles = data.profiles.filter(
           (p) => p && typeof p.id === "string" && p.id && p.id !== "default" && typeof p.name === "string",
@@ -89,7 +86,7 @@ export function createState({ stateFile }) {
   function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, userAgentProfile }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -211,15 +208,6 @@ export function createState({ stateFile }) {
     },
     downloadDir() {
       return downloadDir;
-    },
-    userAgentProfile() {
-      return userAgentProfile;
-    },
-    setUserAgentProfile(profile) {
-      if (!isKnownUaProfile(profile)) return null;
-      userAgentProfile = profile;
-      persist();
-      return userAgentProfile;
     },
     setDownloadDir(value) {
       downloadDir = typeof value === "string" ? value : "";

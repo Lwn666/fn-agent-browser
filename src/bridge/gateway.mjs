@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { chmod, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { isKnownUaProfile, uaPreset, uaPresetList } from "../shared/ua.mjs";
+import { uaPresetList } from "../shared/ua.mjs";
 
 const PREFIX = "/app/fn-agent-browser";
 const MAX_BODY = 1024 * 1024;
@@ -124,7 +124,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null, onUserAgentChange = null }) {
+export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -235,7 +235,6 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         profiles: state.profiles(),
         version,
         networkIsolated: typeof networkIsolated === "function" ? !!networkIsolated() : networkIsolated === null ? null : !!networkIsolated,
-        userAgentProfile: typeof state.userAgentProfile === "function" ? state.userAgentProfile() : "auto",
         userAgentPresets: uaPresetList(),
         audit: audit ? audit.recent(50).map(decorate) : [],
         auditTail: audit ? audit.recent(100).map(decorate) : [],
@@ -278,22 +277,46 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 200, { allowLoopback: allow });
     }
 
-    if (req.method === "POST" && pathname === "/api/user-agent") {
-      let body;
-      try {
-        body = await readBody(req);
-      } catch (error) {
-        return sendJson(res, 400, { error: error.message });
+    const spaceUaMatch = /^\/api\/space\/([^/]+)\/user-agent$/.exec(pathname);
+    if (spaceUaMatch) {
+      const spaceId = Number(spaceUaMatch[1]);
+      if (!Number.isInteger(spaceId) || !state.getSpace(spaceId)) {
+        return sendJson(res, 404, { error: "task space not found" });
       }
-      if (typeof body.profile !== "string" || !isKnownUaProfile(body.profile)) {
-        return sendJson(res, 400, { error: "unknown user-agent profile" });
+      if (req.method === "GET") {
+        return sendJson(res, 200, { spaceId, userAgent: bindings.getUserAgentForSpace(spaceId), userAgentPresets: uaPresetList() });
       }
-      const profile = state.setUserAgentProfile(body.profile);
-      if (audit) audit.record({ event: "admin.user_agent", user: String(req.headers["x-trim-userid"] || ""), profile });
-      if (typeof onUserAgentChange === "function") {
-        try { await onUserAgentChange(profile); } catch { /* new sessions will still pick it up */ }
+      if (req.method === "POST") {
+        let body;
+        try {
+          body = await readBody(req);
+        } catch (error) {
+          return sendJson(res, 400, { error: error.message });
+        }
+        const input = {
+          preset: body.preset,
+          userAgent: body.userAgent,
+          platform: body.platform,
+          acceptLanguage: body.acceptLanguage,
+          applyViewport: body.applyViewport,
+          viewport: body.viewport,
+        };
+        const saved = bindings.setUserAgentForSpace(spaceId, input);
+        if (!saved.ok) return sendJson(res, 400, { error: saved.message });
+        await bindings.applyUserAgentToSpace(spaceId, { reload: body.reload === true });
+        const summary = bindings.getUserAgentForSpace(spaceId);
+        if (audit) {
+          audit.record({
+            event: "admin.space.user_agent",
+            user: String(req.headers["x-trim-userid"] || ""),
+            spaceId,
+            preset: saved.config.preset,
+            custom: saved.config.preset === "custom",
+            applyViewport: saved.config.applyViewport !== false,
+          });
+        }
+        return sendJson(res, 200, { spaceId, userAgent: summary, userAgentPresets: uaPresetList() });
       }
-      return sendJson(res, 200, { userAgentProfile: profile, preset: uaPreset(profile), userAgentPresets: uaPresetList() });
     }
 
     if (req.method === "POST" && pathname === "/api/files") {

@@ -117,7 +117,7 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 
 1. `node --test test/mcp.test.mjs` 全绿（脚本注入、信封解析、JSON-RPC、stdio/HTTP、真 bridge 端到端）。
 2. 安装版打开「设置 → 安全 → MCP 服务」：开关 + 端口 + 局域网 + 敏感工具；
-   `curl -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` 返回 17 个工具（开敏感后 28 个）。
+   `curl -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` 返回 20 个工具（开敏感后 31 个）。
 3. Claude Code（stdio 或 HTTP）：`create_task_space → goto → snapshot → click → screenshot` 全链路。
 4. 接管中调用返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；`wait_for_agent_control` 交还后恢复。
 5. 吊销令牌后 HTTP 立即 401；关闭 MCP 开关后端口不再监听。
@@ -127,3 +127,9 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 - HTTP 传输为无状态 JSON 响应（不提供 SSE 流 / resources / prompts）。
 - 工具调用超时（默认 60s，`wait_for_agent_control` 按 timeoutSec+5s）会断开该次 bridge 连接并终止 NAS 侧这一轮。
 - 远程端口 18770 若关闭，MCP 服务无法连接 bridge（设置里保持远程端口开启即可）。
+
+## User-Agent / 设备模拟工具（普通级别）
+
+- `set_user_agent`：参数 `{ space, preset? | userAgent?, applyViewport?, reload? }`；预设 `default`、`desktop-chrome`、`desktop-safari`、`macos-chrome`、`linux-chrome`、`android-chrome`（412×915）、`mobile`、`ios-safari`（390×844）、`ipad-safari`（820×1180）。默认联动设置视口与触控；`applyViewport:false` 只改 UA；只影响该任务空间。
+- `get_user_agent`：`{ space }` 返回当前空间的 UA/视口配置。
+- `reset_user_agent`：`{ space, reload? }` 恢复默认 Chrome UA 并清除视口/触控模拟。

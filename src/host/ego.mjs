@@ -64,6 +64,23 @@ const VALIDATORS = {
       throw argError("animationHighlightMouseToPosition takes two numbers");
     }
   },
+  setUserAgent(args) {
+    if (args.length < 1 || args.length > 2 || typeof args[0] !== "string" || !args[0].trim()) {
+      throw argError("setUserAgent takes a preset/user-agent string and optional options");
+    }
+    if (args.length === 2 && (!args[1] || typeof args[1] !== "object" || Array.isArray(args[1]))) {
+      throw argError("setUserAgent options must be an object");
+    }
+  },
+  getUserAgent(args) {
+    if (args.length !== 0) throw argError("getUserAgent takes no arguments");
+  },
+  resetUserAgent(args) {
+    if (args.length > 1) throw argError("resetUserAgent takes at most one options object");
+    if (args.length === 1 && (!args[0] || typeof args[0] !== "object" || Array.isArray(args[0]))) {
+      throw argError("resetUserAgent options must be an object");
+    }
+  },
 };
 
 export function createEgo({ call }) {

@@ -77,7 +77,7 @@
 | QA-059 | 深浅色：切换系统/飞牛 App 深色/浅色 | 界面跟随切换；浅色下文字对比度足够 |
 | QA-060 | 多空间/多标签切换 | 顶部空间条与标签条可切换，画面随之切换 |
 | QA-061 | 设置面板各页：本机授权 / 远程令牌 / 安全 / 操作日志 / 关于 | 内容完整；操作日志显示本地时间、Agent 名与空间名 |
-| QA-062 | 设置 → 安全 → User-Agent 切换：选「移动端 · iPhone Safari」→ 应用 UA；Agent 打开页面读 navigator.userAgent；再切回「默认」 | 首次 agents 页 UA 含 iPhone；切回后恢复 Chrome/Linux 默认；持久化后重启仍在；Agent 可 `await page.setUserAgent("android")` / `page.resetUserAgent()` 单独切换 |
+| QA-062 | 当前空间 设置 → 安全 → User-Agent / 视口切换：选「移动端 · iPhone Safari（390×844）」→ 应用；Agent 打开页面读 navigator.userAgent 与 innerWidth/Height；再切回「默认」；另建第二个空间对比 | 该空间 UA 含 iPhone、视口 390×844、触控开启；切回恢复 Chrome/Linux 默认并清除视口；第二个空间 UA/视口保持默认；Agent 可 `page.setUserAgent("android-chrome")` / `getUserAgent()` / `resetUserAgent()`，MCP 可 `set_user_agent`（普通工具） |
 
 ## 6. 安全开关与文件（P1）
 
@@ -98,7 +98,7 @@
 |---|---|---|
 | QA-080 | 设置 → 安全 → MCP 服务：默认关闭、端口 18771、仅本机 | 默认状态正确；关闭时 18771 未监听 |
 | QA-081 | 打开「启用 MCP 服务」 | 18771 监听 127.0.0.1；`curl http://127.0.0.1:18771/health` 返回 `{"ok":true,...}` |
-| QA-082 | HTTP：`curl -X POST -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` | 返回 17 个工具（不含 evaluate/cdp/cookie/storage/route/pdf/viewport） |
+| QA-082 | HTTP：`curl -X POST -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` | 返回 20 个工具（不含 evaluate/cdp/cookie/storage/route/pdf/viewport） |
 | QA-083 | HTTP 无令牌 / 错误令牌 / 错误 Origin | 分别 401 / 401 / 403 |
 | QA-084 | 打开「允许敏感工具」后重新 `tools/list` | 工具数变为 28（出现 evaluate、cdp、set_cookie、pdf 等） |
 | QA-085 | Claude Code：按帮助页的 `claude mcp add --transport http ...` 添加后，在客户端里调用 `create_task_space → goto → snapshot → screenshot` | 全链路成功；screenshot 以图片显示；观察页同步显示画面 |
@@ -130,7 +130,7 @@
 | QA-030–035 | 通过（单测 + 安装版：默认仅 127.0.0.1、局域网开关、远程断网） | | |
 | QA-040–043 | 通过（单测：Profile Cookie 隔离、令牌绑定 Profile） | | |
 | QA-070–077 | 通过（单测 + 安装版：回环/file:///下载上传开关/目录授权） | | |
-| QA-080–089 | 通过（单测 + 安装版：MCP 17/28 工具、401/403、A1–A4、Z7） | | |
+| QA-080–089 | 通过（单测 + 安装版：MCP 20/31 工具、401/403、A1–A4、Z7） | | |
 | 其余（真机触屏/输入法/横屏/深浅色等） | 未覆盖（需真机） | | |
 
 反馈请附：版本号、设备与系统、编号、步骤、期望/实际结果、截图或 `--json` 输出。

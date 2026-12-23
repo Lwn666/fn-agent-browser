@@ -2,7 +2,7 @@
 
 给跑在飞牛 NAS 上、或能连到 NAS 的 AI Agent 用的真实浏览器：带持久登录态、能访问只有 NAS 够得着的内网页面；你可以在飞牛 App 里看到 Agent 正在做什么，需要登录/验证码时随时接管。
 
-支持 **User-Agent 切换**（默认 / 桌面 Windows·macOS·Linux / 移动 Android·通用 Mobile / iPhone Safari / iPad Safari）：手机端在「设置 → 安全 → User-Agent 切换」选择，或 Agent 用 `page.setUserAgent("ios")`、`page.resetUserAgent()` 直接切换；移动端 UA 可配合 `page.setViewport({ width: 390, height: 844, mobile: true })` 使用。
+支持**按任务空间切换 User-Agent 与视口/触控模拟**（默认 / 桌面 Chrome·Safari / Android·通用 Mobile / iPhone·iPad Safari，默认联动对应视口与触控）：手机端在「设置 → 安全 → User-Agent / 视口切换」选择当前空间预设，Agent 用 `page.setUserAgent("ios-safari")`、`page.getUserAgent()`、`page.resetUserAgent()`，MCP 用普通级别工具 `set_user_agent` / `get_user_agent` / `reset_user_agent`。不影响其他空间与 Cookie/登录态。
 
 ## 安装
 

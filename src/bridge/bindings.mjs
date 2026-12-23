@@ -4,7 +4,7 @@ import { createSpace } from "./state.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot, resetSnapshotSessions } from "./snapshot/capture.mjs";
 import { localIso } from "../shared/time.mjs";
-import { DEFAULT_UA_PROFILE, isKnownUaProfile, uaOverrideParams, uaPresetList } from "../shared/ua.mjs";
+import { buildUaConfig, DEFAULT_UA_PROFILE, isCustomUaProfile, isKnownUaProfile, uaConfigSummary, uaOverrideParams, uaPresetList } from "../shared/ua.mjs";
 
 const GATED_METHODS = new Set([
   "listTabs",
@@ -19,6 +19,8 @@ const GATED_METHODS = new Set([
   "setRoute",
   "clearRoutes",
   "handOffTaskSpace",
+  "setUserAgent",
+  "resetUserAgent",
 ]);
 
 const TASK_SCOPED = new Set([
@@ -34,6 +36,9 @@ const TASK_SCOPED = new Set([
   "setAgentTaskState",
   "animationHighlightMouseToPosition",
   "sendCDPMessage",
+  "setUserAgent",
+  "getUserAgent",
+  "resetUserAgent",
 ]);
 
 const BROWSER_LEVEL_ALLOWED = new Set([
@@ -95,9 +100,11 @@ const AUDITED_METHODS = new Set([
   "createTab",
   "snapshot",
   "sendCDPMessage",
+  "setUserAgent",
+  "resetUserAgent",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null, userAgentProfile = null }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // S-H5: single URL policy used by every target creation/navigation entry.
   async function checkTargetUrl(url) {
@@ -425,30 +432,88 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   }
   const automationSuppressed = new Set();
   const sessionToTarget = new Map();
-  const uaApplied = new Map();
+  // Per-space UA/device emulation: spaceId -> resolved config. Other spaces and
+  // other callers are never touched when one space switches its UA.
+  const uaBySpace = new Map();
+  const uaApplied = new Map(); // sessionId -> config signature
 
-  function currentUaProfile() {
-    const value = typeof userAgentProfile === "function" ? userAgentProfile() : userAgentProfile;
-    return isKnownUaProfile(value) ? value : DEFAULT_UA_PROFILE;
+  function defaultUaConfig() {
+    return buildUaConfig({ preset: DEFAULT_UA_PROFILE }).config;
   }
 
-  async function applyUserAgent(sessionId) {
+  function spaceUaConfig(spaceId) {
+    return (spaceId !== null && spaceId !== undefined && uaBySpace.get(spaceId)) || defaultUaConfig();
+  }
+
+  function uaSignature(config) {
+    return JSON.stringify([config.preset, config.userAgent, config.platform, config.acceptLanguage, config.applyViewport, config.viewport, config.metadata ? 1 : 0]);
+  }
+
+  function spaceIdForSession(sessionId) {
+    const targetId = sessionId ? sessionToTarget.get(sessionId) : undefined;
+    if (!targetId) return null;
+    for (const space of state.spaces()) {
+      if (Array.isArray(space.tabs) && space.tabs.includes(targetId)) return space.id;
+    }
+    return null;
+  }
+
+  async function applyUaToSession(sessionId, config, { force = false } = {}) {
     if (!sessionId) return;
-    const desired = currentUaProfile();
-    if (uaApplied.get(sessionId) === desired) return;
-    uaApplied.set(sessionId, desired);
+    const sig = uaSignature(config);
+    if (!force && uaApplied.get(sessionId) === sig) return;
+    uaApplied.set(sessionId, sig);
     try {
-      await cdp.send("Emulation.setUserAgentOverride", uaOverrideParams(desired), sessionId);
+      await cdp.send("Emulation.setUserAgentOverride", uaOverrideParams(config), sessionId);
+      if (config.applyViewport !== false) {
+        if (config.viewport) {
+          const vp = config.viewport;
+          await cdp.send("Emulation.setDeviceMetricsOverride", {
+            width: vp.width,
+            height: vp.height,
+            deviceScaleFactor: vp.deviceScaleFactor ?? 1,
+            mobile: !!vp.mobile,
+          }, sessionId);
+          await cdp.send("Emulation.setTouchEmulationEnabled", {
+            enabled: !!vp.touch,
+            maxTouchPoints: vp.touch ? 5 : 1,
+          }, sessionId);
+        } else {
+          await cdp.send("Emulation.clearDeviceMetricsOverride", {}, sessionId);
+          await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
+        }
+      }
     } catch {
-      if (uaApplied.get(sessionId) === desired) uaApplied.delete(sessionId);
+      if (uaApplied.get(sessionId) === sig) uaApplied.delete(sessionId);
     }
   }
 
-  async function applyUserAgentToAll() {
-    for (const sessionId of [...sessionToTarget.keys()]) {
-      uaApplied.delete(sessionId);
-      await applyUserAgent(sessionId);
+  async function applyUaForSession(sessionId) {
+    if (!sessionId) return;
+    const spaceId = spaceIdForSession(sessionId);
+    await applyUaToSession(sessionId, spaceUaConfig(spaceId));
+  }
+
+  async function applyUaToSpace(spaceId, { force = true, reload = false } = {}) {
+    const space = state.getSpace(spaceId);
+    if (!space) return;
+    const config = spaceUaConfig(spaceId);
+    const targets = new Set(Array.isArray(space.tabs) ? space.tabs : []);
+    for (const [sessionId, targetId] of [...sessionToTarget.entries()]) {
+      if (!targets.has(targetId)) continue;
+      await applyUaToSession(sessionId, config, { force });
+      if (reload) {
+        try { await cdp.send("Page.reload", {}, sessionId); } catch { /* best effort */ }
+      }
     }
+  }
+
+  function setUserAgentForSpace(spaceId, input) {
+    const built = buildUaConfig(input);
+    if (!built.ok) return built;
+    if (built.config.preset === DEFAULT_UA_PROFILE) uaBySpace.delete(spaceId);
+    else uaBySpace.set(spaceId, built.config);
+    return { ok: true, config: built.config };
   }
 
   function wireSdk(ctx) {
@@ -474,7 +539,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
             // targets fail closed.
             sessionToTarget.set(sid, parent || info.targetId);
             applyNetworkPolicy(sid);
-            void applyUserAgent(sid);
+            void applyUaForSession(sid);
           }
         } else if (parsed.method === "Target.detachedFromTarget") {
           const sid = parsed.params && parsed.params.sessionId;
@@ -501,7 +566,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         if (typeof targetId === "string") {
           sessionToTarget.set(response.result.sessionId, targetId);
           applyNetworkPolicy(response.result.sessionId);
-          void applyUserAgent(response.result.sessionId);
+          void applyUaForSession(response.result.sessionId);
         }
       } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
         sessionToTarget.delete(meta.params.sessionId);
@@ -851,7 +916,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       sendError(denied, "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
     }
-    if (msg.sessionId) await applyUserAgent(msg.sessionId);
+    if (msg.sessionId) await applyUaForSession(msg.sessionId);
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
     return { ok: true, value: null };
@@ -902,6 +967,31 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     }
 
     switch (method) {
+      case "setUserAgent": {
+        const first = typeof args[0] === "string" ? args[0].trim() : "";
+        const opts = args[1] && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
+        const input = { ...opts };
+        if (first && !isKnownUaProfile(first) && !isCustomUaProfile(first)) {
+          input.preset = "custom";
+          input.userAgent = first;
+        } else {
+          input.preset = first || opts.preset || "custom";
+          if (opts.userAgent !== undefined) input.userAgent = opts.userAgent;
+        }
+        const built = setUserAgentForSpace(space.id, input);
+        if (!built.ok) return fail(built.message, "EGO_INVALID_ARGUMENT");
+        const reload = opts.reload === true;
+        await applyUaToSpace(space.id, { force: true, reload });
+        return { ok: true, value: uaConfigSummary(built.config) };
+      }
+      case "getUserAgent":
+        return { ok: true, value: uaConfigSummary(spaceUaConfig(space.id)) };
+      case "resetUserAgent": {
+        const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
+        uaBySpace.delete(space.id);
+        await applyUaToSpace(space.id, { force: true, reload: opts.reload === true });
+        return { ok: true, value: uaConfigSummary(defaultUaConfig()) };
+      }
       case "listProfiles": {
         const caller = ctx && ctx.caller;
         if (caller && caller.tokenId) {
@@ -982,7 +1072,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
               : { total: state.spaces().length, mine: mine.length },
             remote: remotePort ? { host: (typeof remoteHost === "function" ? remoteHost() : remoteHost), port: remotePort } : null,
             networkIsolated: typeof networkIsolated === "function" ? !!networkIsolated() : networkIsolated === null ? null : !!networkIsolated,
-            userAgent: { profile: currentUaProfile(), presets: uaPresetList() },
+            userAgentPresets: uaPresetList(),
           },
         };
       }
@@ -1230,6 +1320,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         caller: space.caller || null,
         callerClient: space.callerClient || "",
         lastActiveAt: space.lastActiveAt || null,
+        userAgent: uaConfigSummary(spaceUaConfig(space.id)),
         activeTargetId: live.includes(space.activeTargetId) ? space.activeTargetId : live[0] || null,
         tabs: live.map((targetId) => {
           const info = byId.get(targetId);
@@ -1279,5 +1370,23 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     }
   }
 
-  return { handleEgoCall, describeSpaces, refreshNetworkPolicy, resolveEventOwner, resetSessions, forgetSender, applyUserAgentToAll };
+  return {
+    handleEgoCall,
+    describeSpaces,
+    refreshNetworkPolicy,
+    resolveEventOwner,
+    resetSessions,
+    forgetSender,
+    setUserAgentForSpace,
+    async resetUserAgentForSpace(spaceId, { reload = false } = {}) {
+      uaBySpace.delete(spaceId);
+      await applyUaToSpace(spaceId, { force: true, reload });
+      return { ok: true, config: defaultUaConfig() };
+    },
+    applyUserAgentToSpace: (spaceId, opts) => applyUaToSpace(spaceId, opts || {}),
+    getUserAgentForSpace(spaceId) {
+      if (!spaceId || !state.getSpace(spaceId)) return null;
+      return uaConfigSummary(spaceUaConfig(spaceId));
+    },
+  };
 }

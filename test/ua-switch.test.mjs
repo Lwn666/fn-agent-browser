@@ -1,53 +1,66 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { UA_PRESETS, uaOverrideParams, uaPresetList, isKnownUaProfile } from "../src/shared/ua.mjs";
-import { createState } from "../src/bridge/state.mjs";
+import { UA_PRESETS, uaPreset, uaOverrideParams, uaPresetList, isKnownUaProfile, buildUaConfig, validateCustomUa } from "../src/shared/ua.mjs";
 import { createBindings } from "../src/bridge/bindings.mjs";
 
-test("UA presets cover desktop, Android, iOS and auto with valid overrides", () => {
-  for (const id of ["auto", "desktop", "macos", "linux", "android", "mobile", "ios", "ipad"]) {
+test("UA presets: canonical list, aliases, Client Hints and default viewports", () => {
+  for (const id of ["default", "desktop-chrome", "desktop-safari", "macos-chrome", "linux-chrome", "android-chrome", "mobile", "ios-safari", "ipad-safari"]) {
     assert.equal(isKnownUaProfile(id), true, id);
   }
-  assert.ok(UA_PRESETS.length >= 7);
-  assert.equal(uaOverrideParams("auto").userAgent, "");
-  assert.match(uaOverrideParams("desktop").userAgent, /Windows NT 10\.0/);
-  assert.match(uaOverrideParams("android").userAgent, /Android 14/);
-  assert.match(uaOverrideParams("ios").userAgent, /iPhone; CPU iPhone OS 18_0/);
-  assert.equal(uaOverrideParams("ios").platform, "iPhone");
-  assert.equal(uaOverrideParams("auto").userAgentMetadata, undefined);
-  assert.ok(uaOverrideParams("desktop").userAgentMetadata);
-  assert.equal(uaPresetList().some((p) => p.id === "ios" && p.mobile), true);
-  assert.equal(isKnownUaProfile("nope"), false);
+  assert.equal(uaPreset("auto").id, "default");
+  assert.equal(uaPreset("ios").id, "ios-safari");
+  assert.equal(uaPreset("android").id, "android-chrome");
+  assert.ok(UA_PRESETS.length >= 9);
+  const ios = buildUaConfig({ preset: "ios-safari" });
+  assert.equal(ios.ok, true);
+  assert.deepEqual(ios.config.viewport, { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, touch: true });
+  assert.equal(ios.config.applyViewport, true);
+  assert.match(uaOverrideParams(ios.config).userAgent, /iPhone/);
+  const android = buildUaConfig({ preset: "android-chrome" });
+  assert.equal(android.config.viewport.width, 412);
+  assert.equal(android.config.viewport.height, 915);
+  assert.equal(android.config.viewport.touch, true);
+  const desktop = buildUaConfig({ preset: "desktop-chrome" });
+  assert.equal(desktop.config.viewport.mobile, false);
+  assert.equal(desktop.config.viewport.touch, false);
+  const params = uaOverrideParams(desktop.config);
+  assert.match(params.userAgent, /Windows NT 10\.0/);
+  assert.equal(params.userAgentMetadata.mobile, false);
+  assert.equal(params.userAgentMetadata.platform, "Windows");
+  assert.match(params.userAgentMetadata.fullVersionList.find((b) => b.brand === "Google Chrome").version, /^159\./);
+  const iosMeta = uaOverrideParams(ios.config);
+  assert.equal(iosMeta.platform, "iPhone");
+  assert.equal(iosMeta.userAgentMetadata, undefined, "Safari profile must not claim Chromium Client Hints");
+  const noVp = buildUaConfig({ preset: "ios-safari", applyViewport: false });
+  assert.equal(noVp.config.applyViewport, false);
+  assert.equal(uaOverrideParams(buildUaConfig({ preset: "default" }).config).userAgent, "");
+  assert.ok(uaPresetList().some((p) => p.id === "android-chrome" && p.viewport.width === 412));
 });
 
-test("state persists userAgentProfile and rejects unknown profiles", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "fnab-ua-state-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = path.join(dir, "state.json");
-  const s1 = createState({ stateFile: file });
-  assert.equal(s1.userAgentProfile(), "auto");
-  assert.equal(s1.setUserAgentProfile("ios"), "ios");
-  assert.equal(s1.setUserAgentProfile("not-a-profile"), null);
-  assert.equal(s1.userAgentProfile(), "ios");
-  const saved = JSON.parse(readFileSync(file, "utf8"));
-  assert.equal(saved.userAgentProfile, "ios");
-  const s2 = createState({ stateFile: file });
-  assert.equal(s2.userAgentProfile(), "ios");
+test("UA validation rejects CR/LF/control chars, overlong UA and unknown presets", () => {
+  assert.equal(validateCustomUa("Custom/1.0 (X11)").ok, true);
+  assert.equal(validateCustomUa("bad\r\nX-Injected: 1").ok, false);
+  assert.equal(validateCustomUa("bad\n").ok, false);
+  assert.equal(validateCustomUa("bad\u0000").ok, false);
+  assert.equal(validateCustomUa("bad\u2028").ok, false);
+  assert.equal(validateCustomUa("x".repeat(513)).ok, false);
+  assert.equal(validateCustomUa("").ok, false);
+  assert.equal(buildUaConfig({ preset: "nope" }).ok, false);
+  assert.equal(buildUaConfig({ preset: "custom", userAgent: "a\r\nb" }).ok, false);
+  assert.equal(buildUaConfig({ preset: "custom", userAgent: "ok", platform: "bad\r\n" }).ok, false);
+  const custom = buildUaConfig({ preset: "custom", userAgent: "MyUA/1.0", platform: "X11", acceptLanguage: "en-US" });
+  assert.equal(custom.ok, true);
+  assert.equal(custom.config.userAgent, "MyUA/1.0");
+  assert.equal(uaOverrideParams(custom.config).userAgent, "MyUA/1.0");
 });
 
-test("bindings apply the global UA override to attached sessions and re-apply on change", async () => {
-  let current = "auto";
+function uaHarness() {
   const sent = [];
   const forwarded = [];
   let responseListener = null;
-  const hub = {
-    connected: true,
-    async send() { return {}; },
-  };
+  const hub = { connected: true, async send() { return {}; } };
   const cdp = {
     forProfile: () => hub,
     ensure: async () => hub,
@@ -59,58 +72,99 @@ test("bindings apply the global UA override to attached sessions and re-apply on
     forwardSdkMessage: (message, context) => { forwarded.push({ message, context }); },
     dropSdkPending: () => {},
   };
-  const spaces = [{ id: 1, name: "mine", caller: "uid:1000", profileId: "default", tabs: ["T1"], activeTargetId: "T1", control: "agent" }];
+  const spaces = [
+    { id: 1, name: "mine", caller: "uid:1000", profileId: "default", tabs: ["T1"], activeTargetId: "T1", control: "agent" },
+    { id: 2, name: "other", caller: "uid:1000", profileId: "default", tabs: ["T2"], activeTargetId: "T2", control: "agent" },
+  ];
   const state = {
     spaces: () => spaces,
     getSpace: (id) => spaces.find((s) => s.id === id),
     allowDownloads: () => false,
     allowUploads: () => false,
   };
-  const bindings = createBindings({
-    state, cdp, chrome: null, allowLoopback: () => false,
-    networkIsolated: () => false,
-    userAgentProfile: () => current,
-  });
+  const bindings = createBindings({ state, cdp, chrome: null, allowLoopback: () => false, networkIsolated: () => false });
   const ctx = { caller: { kind: "local", uid: 1000 }, sendToHost: () => {} };
-  await bindings.handleEgoCall({ method: "bridgeInfo", args: [], spaceId: null }, ctx);
-  assert.equal(typeof responseListener, "function");
-  responseListener({ method: "Target.attachToTarget", params: { targetId: "T1" } }, { result: { sessionId: "S1" } });
+  return { bindings, spaces, ctx, sent, forwarded, state, attach: (targetId, sessionId) => responseListener({ method: "Target.attachToTarget", params: { targetId } }, { result: { sessionId } }) };
+}
+
+test("per-space UA applies UA + viewport + touch, isolates other spaces, inherits new sessions and resets", async () => {
+  const h = uaHarness();
+  await h.bindings.handleEgoCall({ method: "bridgeInfo", args: [], spaceId: null }, h.ctx);
+  h.attach("T1", "S1");
+  h.attach("T2", "S2");
   await new Promise((r) => setTimeout(r, 0));
-  const res = await bindings.handleEgoCall({
-    method: "sendCDPMessage",
-    args: [JSON.stringify({ id: 1, method: "Page.navigate", params: { url: "about:blank" }, sessionId: "S1" })],
-    spaceId: 1,
-  }, ctx);
-  assert.equal(res.ok, true);
-  assert.ok(sent.some((x) => x.method === "Emulation.setUserAgentOverride" && x.sessionId === "S1" && x.params.userAgent === ""));
-  assert.equal(forwarded.length, 1);
 
-  current = "ios";
-  await bindings.applyUserAgentToAll();
-  assert.ok(sent.some((x) => x.method === "Emulation.setUserAgentOverride" && x.sessionId === "S1" && /iPhone/.test(x.params.userAgent)));
+  const set = h.bindings.setUserAgentForSpace(1, { preset: "ios-safari" });
+  assert.equal(set.ok, true);
+  await h.bindings.applyUserAgentToSpace(1, {});
+  const s1 = h.sent.filter((x) => x.sessionId === "S1");
+  assert.ok(s1.some((x) => x.method === "Emulation.setUserAgentOverride" && /iPhone/.test(x.params.userAgent)));
+  assert.ok(s1.some((x) => x.method === "Emulation.setDeviceMetricsOverride" && x.params.width === 390 && x.params.height === 844 && x.params.mobile === true));
+  assert.ok(s1.some((x) => x.method === "Emulation.setTouchEmulationEnabled" && x.params.enabled === true));
+  // Space 2 must not have received the iPhone profile.
+  const s2 = h.sent.filter((x) => x.sessionId === "S2");
+  assert.equal(s2.some((x) => /iPhone/.test(x.params.userAgent)), false);
 
-  const before = sent.length;
-  await bindings.applyUserAgentToAll();
-  assert.equal(sent.length, before + 1, "applyUserAgentToAll forces one fresh override per session");
-  const info = (await bindings.handleEgoCall({ method: "bridgeInfo", args: [], spaceId: null }, ctx)).value;
-  assert.equal(info.userAgent.profile, "ios");
-  assert.ok(info.userAgent.presets.some((p) => p.id === "android"));
+  // A new session on the same space inherits the space's UA.
+  h.attach("T1", "S3");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(h.sent.some((x) => x.sessionId === "S3" && x.method === "Emulation.setUserAgentOverride" && /iPhone/.test(x.params.userAgent)));
+
+  // applyViewport=false skips metrics/touch.
+  h.bindings.setUserAgentForSpace(1, { preset: "android-chrome", applyViewport: false });
+  const before = h.sent.length;
+  await h.bindings.applyUserAgentToSpace(1, {});
+  const after = h.sent.slice(before).filter((x) => x.sessionId === "S1");
+  assert.ok(after.some((x) => /Android 14/.test(x.params.userAgent)));
+  assert.equal(after.some((x) => x.method === "Emulation.setDeviceMetricsOverride"), false);
+
+  // default resets UA + viewport + touch.
+  const def = h.bindings.setUserAgentForSpace(1, { preset: "default" });
+  assert.equal(def.ok, true);
+  const beforeReset = h.sent.length;
+  await h.bindings.applyUserAgentToSpace(1, {});
+  const reset = h.sent.slice(beforeReset).filter((x) => x.sessionId === "S1");
+  assert.ok(reset.some((x) => x.method === "Emulation.setUserAgentOverride" && x.params.userAgent === ""));
+  assert.ok(reset.some((x) => x.method === "Emulation.clearDeviceMetricsOverride"));
+  assert.ok(reset.some((x) => x.method === "Emulation.setTouchEmulationEnabled" && x.params.enabled === false));
+
+  // Ego methods work per space and get returns the summary.
+  const egoSet = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["android-chrome"], spaceId: 1 }, h.ctx);
+  assert.equal(egoSet.ok, true);
+  assert.equal(egoSet.value.preset, "android-chrome");
+  const got = await h.bindings.handleEgoCall({ method: "getUserAgent", args: [], spaceId: 1 }, h.ctx);
+  assert.equal(got.value.preset, "android-chrome");
+  assert.equal(got.value.viewport.width, 412);
+  const got2 = await h.bindings.handleEgoCall({ method: "getUserAgent", args: [], spaceId: 2 }, h.ctx);
+  assert.equal(got2.value.preset, "default", "space 2 keeps its own default");
+  const bad = await h.bindings.handleEgoCall({ method: "setUserAgent", args: ["bad\r\nUA"], spaceId: 1 }, h.ctx);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, "EGO_INVALID_ARGUMENT");
+  await h.bindings.handleEgoCall({ method: "resetUserAgent", args: [{}], spaceId: 1 }, h.ctx);
+  assert.equal((await h.bindings.handleEgoCall({ method: "getUserAgent", args: [], spaceId: 1 }, h.ctx)).value.preset, "default");
 });
 
-test("bundled SDK exposes page.setUserAgent and page.resetUserAgent", () => {
+test("bundled SDK, MCP tools, docs and web UI expose UA switching", () => {
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
   const sdk = readFileSync(path.join(root, "vendor/ego-sdk/index.js"), "utf8");
-  assert.match(sdk, /name: "Page\.setUserAgent"/);
-  assert.match(sdk, /name: "Page\.resetUserAgent"/);
-  assert.match(sdk, /async setUserAgent\(profileOrUserAgent, options = \{\}\)/);
-  assert.match(sdk, /async resetUserAgent\(\)/);
-  assert.match(sdk, /Emulation\.setUserAgentOverride/);
+  for (const name of ["Page.setUserAgent", "Page.getUserAgent", "Page.resetUserAgent"]) {
+    assert.match(sdk, new RegExp(`name: "${name.replace(".", "\\.")}"`));
+  }
+  assert.match(sdk, /ego\.setUserAgent\(profileOrUserAgent, options\)/);
+  const mcp = readFileSync(path.join(root, "fnab-mcp.mjs"), "utf8");
+  for (const name of ["set_user_agent", "get_user_agent", "reset_user_agent"]) {
+    const re = new RegExp(`name: "${name}"[\\s\\S]{0,80}level: "(action|read)"`);
+    assert.match(mcp, re, `${name} must be a normal (non-sensitive) tool`);
+  }
   const web = readFileSync(path.join(root, "web/index.html"), "utf8");
   assert.match(web, /id="uaProfile"/);
-  assert.match(web, /api\("user-agent"/);
+  assert.match(web, /api\("space\/" \+ sp\.id \+ "\/user-agent"/);
+  const skill = readFileSync(path.join(root, "skill/SKILL.md"), "utf8");
+  assert.match(skill, /page\.setUserAgent/);
+  assert.match(skill, /set_user_agent/);
 });
 
-test("gateway /api/user-agent switches the browser-wide default and pages pick it up", async (t) => {
+test("gateway per-space /api/space/:id/user-agent switches only that space and pages pick it up", async (t) => {
   const { makeHome, runCli, stopBridge, SDK_PATH } = await import("./helpers.mjs");
   const net = await import("node:net");
   const home = await makeHome();
@@ -123,7 +177,7 @@ test("gateway /api/user-agent switches the browser-wide default and pages pick i
   const first = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
     env,
     input: `
-      const task = await taskSpace("ua-global");
+      const task = await taskSpace("ua-space");
       const page = task.page("p1");
       await page.goto("data:text/html;charset=utf-8," + encodeURIComponent("<script>document.title=navigator.userAgent</script>"));
       console.log("UA=" + await page.title());
@@ -131,29 +185,37 @@ test("gateway /api/user-agent switches the browser-wide default and pages pick i
   });
   assert.equal(first.status, 0, first.stdout + first.stderr);
   let state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
-  assert.equal(state.userAgentProfile, "auto");
-  assert.ok(Array.isArray(state.userAgentPresets) && state.userAgentPresets.some((p) => p.id === "ios"));
+  assert.ok(state.spaces.length >= 1);
+  const space = state.spaces.find((s) => s.name === "ua-space");
+  assert.equal(space.userAgent.preset, "default");
+  assert.ok(Array.isArray(state.userAgentPresets) && state.userAgentPresets.some((p) => p.id === "ios-safari"));
 
-  const bad = await fetch(`http://127.0.0.1:${port}/api/user-agent`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: "bogus" }),
+  const bad = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "bogus" }),
   });
   assert.equal(bad.status, 400);
-  const switched = await fetch(`http://127.0.0.1:${port}/api/user-agent`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: "ios" }),
+  const switched = await fetch(`http://127.0.0.1:${port}/api/space/${space.id}/user-agent`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: "ios-safari" }),
   });
   assert.equal(switched.status, 200);
+  const sw = await switched.json();
+  assert.equal(sw.userAgent.preset, "ios-safari");
+  assert.equal(sw.userAgent.viewport.width, 390);
   state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
-  assert.equal(state.userAgentProfile, "ios");
+  assert.equal(state.spaces.find((s) => s.id === space.id).userAgent.preset, "ios-safari");
 
   const second = await runCli(["nodejs", "--sdk-path", SDK_PATH], {
     env,
     input: `
-      const task = await taskSpace("ua-global");
+      const task = await taskSpace("ua-space");
       const page = task.page("p1");
       await page.goto("data:text/html;charset=utf-8," + encodeURIComponent("<script>document.title=navigator.userAgent</script>"));
       console.log("UA=" + await page.title());
+      const now = await page.getUserAgent();
+      console.log("CFG=" + JSON.stringify(now));
     `,
   });
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.match(second.stdout, /UA=.*iPhone/);
+  assert.match(second.stdout, /"preset":"ios-safari"/);
 });

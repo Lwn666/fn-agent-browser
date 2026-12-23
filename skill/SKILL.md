@@ -94,14 +94,21 @@ JS
   Pages of the old browser are gone, so create a new one with `task.newPage()`.
 - `await page.setViewport({ width, height, deviceScaleFactor?, mobile? })` and
   `await page.resetViewport()` emulate a device viewport on this Page.
-- `await page.setUserAgent(profileOrUserAgent, { acceptLanguage?, platform? })`
-  switches this Page's User-Agent. Presets: `desktop` (Windows Chrome),
-  `macos`, `linux`, `android` (Pixel Chrome), `mobile` (generic Android),
-  `ios` (iPhone Safari), `ipad`, `auto` (clear). A custom UA string is accepted
-  too. Pair with `page.setViewport({ width: 390, height: 844, mobile: true })`
-  for a mobile device profile. `await page.resetUserAgent()` clears the
-  per-Page override. The NAS admin can also set a browser-wide default in
-  设置 → 安全 → User-Agent 切换 (applies to all sessions/new Pages).
+- `await page.setUserAgent(profileOrUserAgent, { acceptLanguage?, platform?, applyViewport?, reload? })`
+  switches this **task space's** User-Agent and (by default) its device viewport
+  + touch emulation; other spaces are untouched. Presets:
+  `default` (also alias `auto`; restores default UA and clears viewport/touch),
+  `desktop-chrome` (Windows 1280×800), `macos-chrome`, `linux-chrome`,
+  `desktop-safari`, `android-chrome` (412×915 mobile+touch), `mobile`
+  (generic Android 412×915), `ios-safari` (390×844 mobile+touch), `ipad-safari`
+  (820×1180). A custom UA string is also accepted (no CR/LF/control chars,
+  ≤512 chars). `applyViewport: false` skips the viewport/touch change;
+  `reload: true` reloads open pages. The per-space setting is inherited by new
+  tabs; `await page.getUserAgent()` shows the current config and
+  `await page.resetUserAgent({ reload? })` restores `default`. The phone UI has
+  the same control in 设置 → 安全 → User-Agent / 视口切换 (per selected space).
+  MCP exposes normal-level (default-visible) tools `set_user_agent`,
+  `get_user_agent`, `reset_user_agent` with the same presets/options.
 - `await page.readableText({ maxLength? })` returns the page body's innerText
   with whitespace collapsed.
 - `await page.cookies()` / `page.setCookie(name, value, { path?, maxAge?,

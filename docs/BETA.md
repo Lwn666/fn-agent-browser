@@ -49,7 +49,7 @@ JS
 # 或：node remote-client.mjs --remote <NAS-IP>:18770 --token fnab_... < script.js
 ```
 
-常用能力：`page.goto/click/fill/snapshot/screenshot/pdf/readableText`、`page.setViewport/resetViewport`、`page.setUserAgent/resetUserAgent`、`page.cookies/storage`、`page.consoleLogs()`、`page.networkLog()`、`page.route()/unroute()`、`page.goBack()/goForward()`、`profiles()`、`createTaskSpace(name, { profileId })`、`bridgeInfo()`、`--json`、`--repl`。完整列表见 `skill/SKILL.md`。
+常用能力：`page.goto/click/fill/snapshot/screenshot/pdf/readableText`、`page.setViewport/resetViewport`、`page.setUserAgent/getUserAgent/resetUserAgent`（按空间联动视口/触控）、`page.cookies/storage`、`page.consoleLogs()`、`page.networkLog()`、`page.route()/unroute()`、`page.goBack()/goForward()`、`profiles()`、`createTaskSpace(name, { profileId })`、`bridgeInfo()`、`--json`、`--repl`。完整列表见 `skill/SKILL.md`。
 
 ## 4. 真机验收清单（内测前由管理员在手机上过一遍）
 
@@ -59,14 +59,14 @@ JS
 - [ ] 「鼠标」模式：小箭头随滑动移动，轻点点击，双指滚动
 - [ ] 「键盘」：点页面输入框弹出手机键盘，中文输入法组合输入有预览条（顶部居中），回车/退格/方向键转发；未聚焦时点「键盘」自动聚焦首个可见输入框；点非输入区域自动收起；假焦点再点一次可重试；旋转后光标重新居中；双指滚动末段补齐
 - [ ] 「选字」拖动框选后弹出复制面板；「更多」里后退/前进/回顶/刷新/全屏/UA 切换可用
-- [ ] 设置 → 安全 → User-Agent 切换：选「移动端 · iPhone Safari」应用后，Agent 打开 https://example.com 的 navigator.userAgent 含 iPhone；切回默认后恢复
+- [ ] 设置 → 安全 → User-Agent / 视口切换（当前空间）：选「移动端 · iPhone Safari（390×844）」应用后，Agent 打开页面 navigator.userAgent 含 iPhone、视口 390×844 且触控可用；切回默认后恢复；其他空间不受影响
 - [ ] 交还后 Agent 继续，接管期间 Agent 的调用被暂停并收到提示
 - [ ] 横屏：上下栏自动隐藏、画面占满；顶部「工具栏」按钮可调出/收起；闲置自动隐藏
 - [ ] 深浅色：跟随系统/飞牛 App 切换后界面自动变浅色/深色
 - [ ] 多空间切换（顶部空间条）与多标签切换（标签条）
 - [ ] 设置面板：本机授权、远程令牌（创建/吊销、显示绑定 Profile、含令牌的 MCP 配置一键复制）、安全开关（回环/下载/上传/局域网远程/Profile 管理/目录授权/MCP 服务）、操作日志、关于
 - [ ] 帮助页：脚本接入命令 + 「MCP 快速接入」段（状态、一键启用、HTTP/stdio 命令与配置复制）
-- [ ] MCP：启用后 18771 仅本机监听，`tools/list` 默认 17 个工具，敏感工具默认不出现；`create_task_space → goto → snapshot → screenshot` 通过 MCP 可用
+- [ ] MCP：启用后 18771 仅本机监听，`tools/list` 默认 20 个工具，敏感工具默认不出现；`create_task_space → goto → snapshot → screenshot` 通过 MCP 可用
 - [ ] 下载目录：「选择文件夹授权…」能打开飞牛目录选择器并设为下载目录（旧版 App 打开网页版授权页）
 
 ## 5. 安全边界（D6 / S2 / S3）
@@ -169,7 +169,7 @@ JS
 |---|---|---|
 | QA-080 | 设置 → 安全 → MCP 服务：默认关闭、端口 18771、仅本机 | 默认状态正确；关闭时 18771 未监听 |
 | QA-081 | 打开「启用 MCP 服务」 | 18771 监听 127.0.0.1；`curl http://127.0.0.1:18771/health` 返回 `{"ok":true,...}` |
-| QA-082 | HTTP：`curl -X POST -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` | 返回 17 个工具（不含 evaluate/cdp/cookie/storage/route/pdf/viewport） |
+| QA-082 | HTTP：`curl -X POST -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` | 返回 20 个工具（不含 evaluate/cdp/cookie/storage/route/pdf/viewport） |
 | QA-083 | HTTP 无令牌 / 错误令牌 / 错误 Origin | 分别 401 / 401 / 403 |
 | QA-084 | 打开「允许敏感工具」后重新 `tools/list` | 工具数变为 28（出现 evaluate、cdp、set_cookie、pdf 等） |
 | QA-085 | Claude Code：按帮助页的 `claude mcp add --transport http ...` 添加后，在客户端里调用 `create_task_space → goto → snapshot → screenshot` | 全链路成功；screenshot 以图片显示；观察页同步显示画面 |

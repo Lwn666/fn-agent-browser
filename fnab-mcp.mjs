@@ -385,6 +385,41 @@ export const TOOLS = [
     render: () => ok("agent control restored"),
   },
 
+  {
+    name: "set_user_agent",
+    level: "action",
+    withPage: true,
+    description: "Switch this task space's User-Agent and device profile. Presets: default, desktop-chrome, desktop-safari, macos-chrome, linux-chrome, android-chrome, mobile, ios-safari, ipad-safari; or omit preset and pass a custom userAgent. Mobile/tablet presets also emulate viewport and touch by default; applyViewport=false skips that, reload=true reloads open pages.",
+    inputSchema: pageSchema({
+      preset: { type: "string", description: "Preset id, or \"custom\"." },
+      userAgent: { type: "string", description: "Custom UA string when preset is \"custom\" or omitted." },
+      applyViewport: { type: "boolean", description: "Apply the preset viewport + touch emulation (default true)." },
+      reload: { type: "boolean", description: "Reload open pages after applying (default false)." },
+    }),
+    build: () => "const __ua = __a.preset === \"custom\" ? __a.userAgent : (__a.preset || __a.userAgent);\nif (!__ua) throw Object.assign(new Error(\"preset or userAgent is required\"), { error_code: \"EGO_INVALID_ARGUMENT\" });\nconst __r = await __page.setUserAgent(__ua, { applyViewport: __a.applyViewport, reload: __a.reload });",
+    render: (result) => json(result),
+  },
+  {
+    name: "get_user_agent",
+    level: "read",
+    withPage: true,
+    description: "Show this task space's current User-Agent/device profile.",
+    inputSchema: pageSchema(),
+    build: () => "const __r = await __page.getUserAgent();",
+    render: (result) => json(result),
+  },
+  {
+    name: "reset_user_agent",
+    level: "action",
+    withPage: true,
+    description: "Reset this task space to the browser default User-Agent and clear viewport/touch emulation.",
+    inputSchema: pageSchema({
+      reload: { type: "boolean", description: "Reload open pages after resetting (default false)." },
+    }),
+    build: () => "const __r = await __page.resetUserAgent({ reload: __a.reload });",
+    render: (result) => json(result),
+  },
+
   // ---- sensitive (only with --allow-sensitive) -----------------------------
   {
     name: "evaluate",
