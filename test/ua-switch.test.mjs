@@ -37,6 +37,10 @@ test("UA presets: canonical list, aliases, Client Hints and default viewports", 
   assert.equal(noVp.config.applyViewport, false);
   assert.equal(uaOverrideParams(buildUaConfig({ preset: "default" }).config).userAgent, "");
   assert.ok(uaPresetList().some((p) => p.id === "android-chrome" && p.viewport.width === 412));
+  assert.equal(uaOverrideParams(ios.config).acceptLanguage, "zh-CN,zh,en-US,en", "F-3: default language list must not carry q-values");
+  const customLang = buildUaConfig({ preset: "custom", userAgent: "X/1", acceptLanguage: "en-US,en;q=0.9" });
+  assert.equal(customLang.config.acceptLanguage, "en-US,en");
+  assert.equal(uaOverrideParams(customLang.config).acceptLanguage, "en-US,en");
 });
 
 test("UA validation rejects CR/LF/control chars, overlong UA and unknown presets", () => {

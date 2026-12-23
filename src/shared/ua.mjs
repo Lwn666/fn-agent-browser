@@ -96,6 +96,15 @@ for (const p of UA_PRESETS) {
 }
 export const DEFAULT_UA_PROFILE = "default";
 export const MAX_UA_LENGTH = 512;
+export const DEFAULT_ACCEPT_LANGUAGE = "zh-CN,zh,en-US,en";
+
+// F-3: CDP's acceptLanguage wants a plain comma-separated language list; q-values
+// leak into navigator.languages and duplicate in the wire header.
+export function normalizeAcceptLanguage(value, fallback = DEFAULT_ACCEPT_LANGUAGE) {
+  const raw = typeof value === "string" && value.trim() ? value : fallback;
+  const tags = raw.split(",").map((part) => part.split(";")[0].trim()).filter(Boolean);
+  return tags.length ? tags.join(",") : fallback;
+}
 
 export function uaPreset(id) {
   return BY_ID.get(typeof id === "string" ? id.trim().toLowerCase() : "") || null;
@@ -181,9 +190,7 @@ export function buildUaConfig(input) {
     }
     const platform = rawPlatform.trim();
     if (platform.length > 64) return { ok: false, message: "platform must be at most 64 characters" };
-    const acceptLanguage = typeof raw.acceptLanguage === "string" && raw.acceptLanguage.trim()
-      ? raw.acceptLanguage.trim().slice(0, 128)
-      : "zh-CN,zh;q=0.9,en;q=0.8";
+    const acceptLanguage = normalizeAcceptLanguage(typeof raw.acceptLanguage === "string" ? raw.acceptLanguage.slice(0, 128) : "");
     let customViewport = null;
     if (raw.viewport && typeof raw.viewport === "object" && !Array.isArray(raw.viewport)) {
       const v = raw.viewport;
@@ -217,9 +224,7 @@ export function buildUaConfig(input) {
     }
     viewport = { width: w, height: h, deviceScaleFactor: dsf, mobile: v.mobile !== false, touch: v.mobile !== false };
   }
-  const acceptLanguage = typeof raw.acceptLanguage === "string" && raw.acceptLanguage.trim()
-    ? raw.acceptLanguage.trim().slice(0, 128)
-    : "zh-CN,zh;q=0.9,en;q=0.8";
+  const acceptLanguage = normalizeAcceptLanguage(typeof raw.acceptLanguage === "string" ? raw.acceptLanguage.slice(0, 128) : "");
   return {
     ok: true,
     config: {
@@ -240,7 +245,7 @@ export function uaOverrideParams(config) {
   const cfg = config && typeof config === "object" ? config : buildUaConfig({ preset: DEFAULT_UA_PROFILE }).config;
   const params = {
     userAgent: cfg.userAgent || "",
-    acceptLanguage: cfg.acceptLanguage || "zh-CN,zh;q=0.9,en;q=0.8",
+    acceptLanguage: normalizeAcceptLanguage(cfg.acceptLanguage),
   };
   if (cfg.platform) params.platform = cfg.platform;
   if (cfg.metadata) params.userAgentMetadata = cfg.metadata;

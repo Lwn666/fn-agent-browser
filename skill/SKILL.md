@@ -110,7 +110,10 @@ JS
   `EGO_INVALID_ARGUMENT`; custom UAs must use `page.setUserAgent("custom", { userAgent })`.
   Optional custom viewport: `{ width, height, deviceScaleFactor, mobile, touch }`.
   Note: phone takeover currently injects mouse events; sites that only react to real
-  touch events may not respond while touch emulation is on. The phone UI has
+  touch events may not respond while touch emulation is on. UA/device switching is for
+  site compatibility only, not anti-detection: Safari presets still run in Chromium
+  (window.chrome / userAgentData / vendor remain Chromium-like), and headless Chrome
+  may report coarse/no-hover media features even in desktop presets. The phone UI has
   the same control in 设置 → 安全 → User-Agent / 视口切换 (per selected space).
   MCP exposes normal-level (default-visible) tools `set_user_agent`,
   `get_user_agent`, `reset_user_agent` with the same presets/options.
