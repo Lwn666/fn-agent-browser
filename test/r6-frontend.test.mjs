@@ -258,9 +258,9 @@ function loadHandleAuthResult() {
   const src = extractFunction(indexHtml, "handleAuthResult");
   return (globals) =>
     new Function(
-      "AUTH_STATE_TTL_MS", "sessionStorage", "toast", "state", "api",
+      "AUTH_STATE_TTL_MS", "sessionStorage", "toast", "state", "saveFiles",
       `${src}\nreturn handleAuthResult;`,
-    )(globals.AUTH_STATE_TTL_MS, globals.sessionStorage, globals.toast, globals.state, globals.api);
+    )(globals.AUTH_STATE_TTL_MS, globals.sessionStorage, globals.toast, globals.state, globals.saveFiles);
 }
 
 test("R6-3: index handleAuthResult rejects missing/mismatch/expired/malformed/blocked state and accepts valid or already-consumed same-tab callback", async () => {
@@ -282,7 +282,7 @@ test("R6-3: index handleAuthResult rejects missing/mismatch/expired/malformed/bl
         sessionStorage: session,
         toast: (m) => toasts.push(m),
         state: {},
-        api: (url) => { apiCalls.push(url); return Promise.resolve({ allowUploads: false, allowDownloads: false, downloadDir: "/d" }); },
+        saveFiles: (patch, checkbox, done) => { apiCalls.push(patch); done({ downloadDir: "/d" }); },
       });
       return { fn, toasts, apiCalls, session };
     };
@@ -294,6 +294,7 @@ test("R6-3: index handleAuthResult rejects missing/mismatch/expired/malformed/bl
     await flush();
     assert.equal(consumed.toasts.some((t) => /登录已失效/.test(t)), false);
     assert.equal(consumed.apiCalls.length, 1);
+    assert.equal(consumed.apiCalls[0].downloadDir, "/x");
 
     // Opener/popup flow: stored state still present and matching.
     const valid = make({ "fnab:auth-state": JSON.stringify({ value: "S1", at: now - 1000 }) });
@@ -559,7 +560,7 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
   const ime = { focus() { focusCalls += 1; doc.activeElement = ime; }, blur() { blurCalls += 1; doc.activeElement = { tagName: "BODY" }; } };
   doc.activeElement = ime;
   const ctx = {
-    selectedSpace: () => ({ id: 7, control: "user" }),
+    isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 7, control: "user" }),
     inputChain: inputDone.then(() => { inputFinished = true; }),
     api: (url, opts) => {
       assert.equal(inputFinished, true, "/focus must not be queried before the click/move queue drains");
@@ -596,7 +597,7 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
   let noFocusFocusCalls = 0;
   let noFocusHint = 0;
   const noFocus = {
-    selectedSpace: () => ({ id: 8, control: "user" }),
+    isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 8, control: "user" }),
     inputChain: Promise.resolve(),
     api: () => Promise.resolve({ editable: true }),
     ime: { focus() { noFocusFocusCalls += 1; }, blur() {} },
@@ -621,7 +622,7 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
   const nonEditIme = { focus() {}, blur() { nonEditBlur += 1; nonEditDoc.activeElement = { tagName: "BODY" }; } };
   nonEditDoc.activeElement = nonEditIme;
   const nonEdit = {
-    selectedSpace: () => ({ id: 9, control: "user" }),
+    isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 9, control: "user" }),
     inputChain: Promise.resolve(),
     api: () => Promise.resolve({ editable: false }),
     ime: nonEditIme,
@@ -638,11 +639,45 @@ test("focus check waits for queued input, never fakes async IME focus, and blurs
   assert.equal(nonEditBlur, 1);
 });
 
+test("queued input and delayed focus from an older view are dropped even on return to the same task", async () => {
+  const sent = [];
+  let finish;
+  const ctx = {
+    inputEpoch: 1, focusTicket: 0, stateStatus: "ok", paused: false,
+    session: { ready: true, control: "user" }, selectedSpace: () => ({ id: 1 }),
+    inputChain: new Promise(resolve => { finish = resolve; }),
+    api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); },
+    document: { hidden: false }, setTimeout: fn => fn(), toast() {},
+  };
+  vm.createContext(ctx);
+  for (const fn of ["frameReady", "isUserControl", "sendInput", "checkFocusAfterClick"]) {
+    vm.runInContext(extractFunction(indexHtml, fn), ctx);
+  }
+  const queued = ctx.sendInput({ type: "click" });
+  ctx.checkFocusAfterClick();
+  ctx.inputEpoch++;
+  finish();
+  await queued;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, []);
+  for (const [property, value] of [["ready", false], ["control", "agent"]]) {
+    const old = ctx.session[property];
+    ctx.session[property] = value;
+    await ctx.sendInput({ type: "key" });
+    ctx.session[property] = old;
+  }
+  ctx.stateStatus = "error";
+  await ctx.sendInput({ type: "text" });
+  ctx.stateStatus = "ok";
+  await ctx.sendInput({ type: "key", key: "Enter" });
+  assert.deepEqual(sent, [["space/1/input", { type: "key", key: "Enter" }]]);
+});
+
 test("tap hit-test prefetches editable target for synchronous IME focus on pointerup", async () => {
   const src = extractFunction(indexHtml, "probeTapEditable");
   let posted;
   const ctx = {
-    selectedSpace: () => ({ id: 5, control: "user" }),
+    isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }),
     remotePoint: () => ({ x: 0.5, y: 0.25, inside: true }),
     api: (url, opts) => {
       assert.equal(url, "space/5/input");
@@ -663,11 +698,11 @@ test("tap hit-test prefetches editable target for synchronous IME focus on point
   assert.equal(drag.hit.editable, true);
 
   // Out-of-frame taps do not send a probe; non-editable responses are false.
-  const noHit = { selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ inside: false }), api: () => { throw new Error("should not call"); } };
+  const noHit = { isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ inside: false }), api: () => { throw new Error("should not call"); } };
   vm.createContext(noHit); vm.runInContext(src, noHit);
   const d2 = {}; noHit.probeTapEditable(d2, 0, 0); assert.equal(d2.hit, undefined);
 
-  const notEdit = { selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ x: 0, y: 0, inside: true }), api: () => Promise.resolve({ ok: true, editable: false }) };
+  const notEdit = { isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ x: 0, y: 0, inside: true }), api: () => Promise.resolve({ ok: true, editable: false }) };
   vm.createContext(notEdit); vm.runInContext(src, notEdit);
   const d3 = {}; notEdit.probeTapEditable(d3, 1, 1);
   await new Promise((r) => setTimeout(r, 0));
@@ -697,7 +732,7 @@ test("landscape chrome: stale #ime focus no longer blocks idle hide; enabling to
   ctx.drag = {};
   assert.equal(ctx.chromeBlocked(), true);
   // Enabling mouse mode in landscape collapses the bars immediately.
-  assert.match(indexHtml, /if \(isLandscape\(\)\) setChromePinned\(false\);/);
+  assert.match(indexHtml, /if \(immersive\(\)\) setChromePinned\(false\);/);
 
   // Cursor painting must use a compositor transform (no left/top, no filter).
   const paintSrc = extractFunction(indexHtml, "paintCursor");
@@ -727,23 +762,23 @@ test("landscape chrome: stale #ime focus no longer blocks idle hide; enabling to
   assert.match(cursorCss[1], /backface-visibility: hidden/);
 });
 
-test("top chrome: single status/交还 in the header; duplicate takeover bar removed; single-space chip bar hidden", () => {
+test("top chrome: single ownership status and responsive control button, distinct task and tab navigation", () => {
   // The old separate takeover strip and its second 交还 button are gone from
   // DOM, CSS and JS.
   assert.ok(!/takeoverBar/.test(indexHtml), "no stale takeoverBar DOM/CSS/JS references");
   assert.ok(!/barBackBtn/.test(indexHtml), "no stale barBackBtn listener/DOM");
   assert.equal((indexHtml.match(/id="controlBtn"/g) || []).length, 1);
   assert.equal((indexHtml.match(/>交还</g) || []).length, 0, "交还 text is set dynamically on #controlBtn only");
-  // The header badge carries the paused hint with ellipsis protection.
-  assert.match(indexHtml, /badge\.textContent = "你已接管 · 调用已暂停";/);
-  assert.match(indexHtml, /badge\.title = "你已接管：" \+ who \+ " 的调用已暂停";/);
+  assert.match(indexHtml, /user \? "你已接管" : "Agent 操作中"/);
+  assert.match(indexHtml, /"已暂停调用 · "/);
+  assert.match(indexHtml, /aria-label="选择任务空间"/);
+  assert.match(indexHtml, /aria-label="网页标签"/);
   const badgeCss = /\.badge \{([^}]*)\}/.exec(indexHtml);
   assert.ok(badgeCss);
   assert.match(badgeCss[1], /white-space: nowrap/);
   assert.match(badgeCss[1], /text-overflow: ellipsis/);
   assert.match(badgeCss[1], /overflow: hidden/);
-  // Single space: the picker shows the name, so the chip bar is hidden.
-  assert.match(indexHtml, /bar\.style\.display = \(state\.spaces \|\| \[\]\)\.length > 1 \? "" : "none";/);
+  assert.doesNotMatch(indexHtml, /id="agentsBar"/, "native picker replaces duplicate chip row");
 });
 
 test("keyboard-open layout keeps the full stage size, folds the bars, and does not misdetect rotation", () => {
@@ -758,8 +793,9 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   const ctx = {
     fullViewport: { P: { w: 0, h: 0 }, L: { w: 0, h: 0 } },
     app: { style: {} },
+    positionControl() {},
     layoutFrame: () => { layoutCalls += 1; },
-    document: { body: { classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } } } },
+    document: { activeElement: { tagName: "INPUT" }, body: { classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } } } },
     window: { innerWidth: 390, innerHeight: 844, visualViewport: { width: 390, height: 844 } },
   };
   vm.createContext(ctx);
@@ -826,6 +862,15 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   assert.equal(ctx.app.style.height, "390px");
   assert.equal(classes.has("kb-open"), false);
 
+  // Resizing the host window without an active text field is not an IME.
+  ctx.document.activeElement = { tagName: "BODY" };
+  ctx.window.innerHeight = 580;
+  ctx.window.visualViewport = { width: 390, height: 580 };
+  ctx.updateViewportBox();
+  assert.equal(classes.has("kb-open"), false);
+  assert.equal(ctx.app.style.height, "580px");
+  ctx.window.innerHeight = 844;
+
   // Small differences (e.g. URL bar) must not count as an open keyboard.
   ctx.window.innerWidth = 390;
   ctx.window.innerHeight = 844;
@@ -845,6 +890,6 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   // and globally for multi-touch, so the remote picture cannot be cropped out.
   assert.match(indexHtml, /html, body \{[^}]*touch-action: manipulation/);
   assert.match(indexHtml, /header, footer, #chromeToggle, #toast \{ touch-action: none; \}/);
-  assert.match(indexHtml, /#agentsBar, #tabs \{ touch-action: pan-x; \}/);
+  assert.match(indexHtml, /#tabs \{[^}]*touch-action: pan-x;/);
   assert.match(indexHtml, /document\.addEventListener\("touchmove", function \(ev\) \{\s*if \(ev\.touches && ev\.touches\.length > 1 && ev\.cancelable\) ev\.preventDefault\(\);/);
 });

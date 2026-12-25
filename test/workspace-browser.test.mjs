@@ -1,0 +1,492 @@
+// Opt-in, offline, no npm dependencies. Example (Linux):
+// FNAB_TEST_CHROMIUM=/usr/lib/chromium/chromium node --test test/workspace-browser.test.mjs
+// Set FNAB_TEST_SCREENSHOTS to an existing directory to save redacted samples.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+
+const executable = process.env.FNAB_TEST_CHROMIUM;
+const shots = process.env.FNAB_TEST_SCREENSHOTS;
+const url = "http://127.0.0.1/app/fn-agent-browser/";
+const page = await readFile(new URL("../web/index.html", import.meta.url));
+
+// Chromium pipes keep the test local. Intercept even unknown requests, use a
+// temporary profile, and don't depend on a live web server or an installed app.
+async function launch(t, handle) {
+  const home = await mkdtemp(join(tmpdir(), "fnab-workspace-"));
+  const browser = spawn(executable, [
+    "--headless", "--disable-gpu", "--no-first-run", "--disable-sync", "--disable-extensions",
+    "--disable-component-update", "--disable-background-networking", "--disable-default-apps",
+    "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:1",
+    "--remote-debugging-pipe", `--user-data-dir=${home}/profile`, "about:blank",
+  ], { env: { HOME: home, LANG: "C.UTF-8", PATH: "/usr/bin:/bin" }, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  let seq = 0, buffer = "", sessionId, stderr = "";
+  const pending = new Map(), errors = [];
+  browser.stderr.on("data", d => { stderr = (stderr + d).slice(-600); });
+  const exit = once(browser, "exit");
+  exit.then(() => { for (const { reject } of pending.values()) reject(Error(`Chromium exited: ${stderr}`)); });
+  function rpc(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      browser.stdio[3].write(JSON.stringify({ id, sessionId, method, params }) + "\0");
+    });
+  }
+  t.after(async () => {
+    if (browser.exitCode === null && !browser.signalCode) {
+      const timer = setTimeout(() => browser.kill("SIGKILL"), 1800);
+      rpc("Browser.close").catch(() => {});
+      await exit;
+      clearTimeout(timer);
+    }
+    await rm(home, { recursive: true, force: true, maxRetries: 5 });
+    assert.deepEqual(errors, []);
+  });
+  browser.stdio[4].setEncoding("utf8").on("data", chunk => {
+    buffer += chunk;
+    let end;
+    while ((end = buffer.indexOf("\0")) !== -1) {
+      const { id, method, params, result, error } = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      if (id) {
+        const p = pending.get(id);
+        pending.delete(id);
+        if (error) p.reject(Error(error.message)); else p.resolve(result);
+      } else if (method === "Runtime.exceptionThrown") {
+        errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
+      } else if (method === "Fetch.requestPaused") {
+        const { requestId, request } = params;
+        function send(data, responseCode = 200) {
+          return rpc("Fetch.fulfillRequest", {
+            requestId, responseCode,
+            responseHeaders: [{ name: "Content-Type", value: (data === page ? "text/html" : "application/json") + ";charset=utf-8" }],
+            body: (data === page ? page : Buffer.from(JSON.stringify(data))).toString("base64"),
+          }).catch(e => { if (!/Invalid InterceptionId|Invalid requestId|Chromium exited/.test(e.message)) errors.push(e.message); });
+        }
+        if (request.url === url) send(page);
+        else if (request.url.startsWith(url + "api/")) handle(request.url.slice(url.length + 4), JSON.parse(request.postData || "{}"), send);
+        else send({}, 404);
+      }
+    }
+  });
+  const { targetId } = await rpc("Target.createTarget", { url: "about:blank" });
+  ({ sessionId } = await rpc("Target.attachToTarget", { targetId, flatten: true }));
+  await rpc("Page.enable");
+  await rpc("Runtime.enable");
+  await rpc("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+  return rpc;
+}
+
+function task(id, control = "user") {
+  return { id, control, name: `任务 ${String.fromCharCode(64 + id)}`, activeTargetId: `${id}-1`,
+    tabs: [{ targetId: `${id}-1`, title: "项目记录" }, { targetId: `${id}-2`, title: "参考资料" }] };
+}
+
+test("real workspace with offline API", { skip: !executable, timeout: 120000 }, async t => {
+  let spaces = [task(1), task(2)], stateCode = 200, frameCode = 200, holdState, holdFrame, holdInput, holdChange;
+  let directory = "/share/original", frameErrors = 0, states = 0, frames = 0, nextImage;
+  const images = {}, inputs = [], changes = [], auth = [];
+  const rpc = await launch(t, (route, body, send) => {
+    const [path, query] = route.split("?");
+    if (path === "state") {
+      states++;
+      const data = structuredClone({ spaces, users: [{ uid: 1001, name: "本机示例用户" }], authorizedUids: auth,
+        tokens: [{ id: "sample", name: "示例设备" }], downloadDir: directory });
+      if (holdState) { holdState.push(() => send(data, stateCode)); return; }
+      return send(data, stateCode);
+    }
+    if (path === "files") {
+      if (body.downloadDir === "/share/denied") return send({ error: "请选择已授权的共享目录" }, 403);
+      directory = body.downloadDir;
+      return send({ downloadDir: directory });
+    }
+    if (path === "authorized") { auth.push(...body.uids); return send({ authorizedUids: auth }); }
+    if (path === "help") return send({ host: "127.0.0.1", remotePort: 18770 });
+    const [, id, action] = path.split("/");
+    const s = spaces.find(x => x.id === Number(id));
+    if (!s) return send({});
+    if (action === "frame") {
+      frames++;
+      const targetId = s.activeTargetId;
+      const data = { targetId, jpeg: images[targetId], seq: 1, width: 1280, height: 720, ...nextImage };
+      const code = frameCode;
+      if (holdFrame) { holdFrame.push(() => send(data, code)); return; }
+      if (code !== 200) frameErrors++;
+      const poll = new URLSearchParams(query);
+      if (poll.get("since") === "1" && poll.get("wait") === "15000") {
+        // A normal static long poll returns the same sequence and JPEG.
+        if (frames === 2) setTimeout(() => send(data), 15000).unref();
+        return;
+      }
+      return send(data, code);
+    }
+    if (["hand-off", "hand-back", "activate-tab"].includes(action)) {
+      changes.push([s.id, action]);
+      const finish = (ok = true) => {
+        if (!ok) return send({ error: "请求失败" }, 502);
+        if (action === "activate-tab") s.activeTargetId = body.targetId;
+        else s.control = action === "hand-off" ? "user" : "agent";
+        return send({ ok: true, control: s.control });
+      };
+      if (holdChange) { holdChange.push(finish); return; }
+      return finish();
+    }
+    if (["input", "focus", "nav", "select"].includes(action)) {
+      inputs.push({ id: s.id, action, ...body });
+      if (holdInput) { holdInput.push(send); return; }
+    }
+    return send({ ok: true });
+  });
+  async function ev(expression) {
+    const x = await rpc("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (x.exceptionDetails) throw Error(x.exceptionDetails.exception?.description || x.exceptionDetails.text);
+    return x.result.value;
+  }
+  async function until(condition, timeout = 4000) {
+    const deadline = Date.now() + timeout;
+    while (!(await (typeof condition === "string" ? ev(condition) : condition()))) {
+      if (Date.now() > deadline) assert.fail(`timeout: ${condition}, ${await ev("document.body.innerText.slice(0,200)")}`);
+      await wait(25);
+    }
+  }
+  async function size(width, height, mobile = true, dark = false, fallback = false) {
+    await rpc("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+    await rpc("Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: 5 });
+    await rpc("Emulation.setEmulatedMedia", { features: [
+      { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+      { name: "prefers-reduced-motion", value: "reduce" },
+      { name: "prefers-reduced-transparency", value: fallback ? "reduce" : "no-preference" },
+    ] });
+    await wait(120);
+  }
+  async function load() {
+    await rpc("Page.navigate", { url });
+    await wait(120);
+    await until('document.readyState === "complete" && !!document.getElementById("stage")');
+    await ev(`window.expected = ${JSON.stringify(images)}`);
+  }
+  const ready = target => until(`!stage.hidden && document.getElementById('frame').src.endsWith(expected['${target}'])`);
+  const switchTo = id => ev(`spaceSelect.value='${id}'; spaceSelect.dispatchEvent(new Event('change'))`);
+  const point = sel => ev(`(()=>{const r=document.querySelector('${sel}').getBoundingClientRect(); if(!r.width)throw Error('hidden: ${sel}');return [r.x+r.width/2,r.y+r.height/2]})()`);
+  const touch = (type, ...points) => rpc("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x,y], id) => ({ x,y,id })) });
+  async function tap(sel, dx = 0) {
+    const [x, y] = await point(sel);
+    await touch("touchStart", [x + dx, y]); await touch("touchEnd"); await wait(85);
+  }
+  async function swipe(x, y, dy) {
+    await touch("touchStart", [x, y]);
+    for (let i = 1; i <= 8; i++) { await touch("touchMove", [x, y + dy*i/8]); await wait(18); }
+    await touch("touchEnd"); await wait(220);
+  }
+  async function click(sel) {
+    const [x, y] = await point(sel);
+    for (const type of ["mousePressed", "mouseReleased"]) await rpc("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    await wait(45);
+  }
+  async function key(key, shift = false) {
+    for (const type of ["keyDown", "keyUp"]) await rpc("Input.dispatchKeyEvent", {
+      type, key, code: key, text: key === "Enter" && type === "keyDown" ? "\r" : "", modifiers: shift ? 8 : 0, windowsVirtualKeyCode: { Enter: 13, Tab: 9, Escape: 27, " ": 32 }[key],
+    });
+  }
+  async function shot(name) {
+    if (!shots) return;
+    await wait(100);
+    const { data } = await rpc("Page.captureScreenshot");
+    await writeFile(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+  }
+  async function blocked() {
+    const n = inputs.length;
+    assert.ok(await ev("stage.hidden && !document.getElementById('frame').hasAttribute('src') && kbdBtn.disabled"));
+    await ev(`for(const type of ['pointerdown','pointerup']) stage.dispatchEvent(new PointerEvent(type,{clientX:150,clientY:300}));
+      stage.dispatchEvent(new WheelEvent('wheel',{deltaY:44})); kbdBtn.click(); document.querySelector('[data-key=Enter]').click();
+      ime.value='旧'; ime.dispatchEvent(new InputEvent('input')); ime.dispatchEvent(new CompositionEvent('compositionend',{data:'旧'}));`);
+    await key("Enter"); await wait(140);
+    assert.equal(inputs.length, n);
+  }
+  // Test JPEGs are generated in the disposable tab, never shipped in the UI.
+  for (const id of [1, 2, 3]) for (const n of [1, 2]) {
+    images[`${id}-${n}`] = await ev(`(()=>{let c=document.createElement('canvas'); c.width=1280;c.height=720;
+      let g=c.getContext('2d'); g.fillStyle='${id === 1 ? "#f2f6fc" : "#edf8f6"}'; g.fillRect(0,0,1280,720);
+      g.fillStyle='#ffffff';g.fillRect(295,170,690,380);g.textAlign='center';g.fillStyle='#233751';g.font='bold 40px sans-serif';
+      g.fillText('离线示例 · ${task(id).name}',640,290);g.font='24px sans-serif';g.fillStyle='#526880';
+      g.fillText('网页标签 ${n}　/　画面 01',640,342);g.fillRect(625,359,30,2);g.fillRect(639,345,2,30);
+      g.fillText('仅用于本地界面验证',640,450);return c.toDataURL('image/jpeg').split(',')[1]})()`);
+  }
+  // Force a decode race and a late frame response even in Chromium versions
+  // where abort would otherwise win. Only affects the explicitly held image.
+  await rpc("Page.addScriptToEvaluateOnNewDocument", { source: `
+    const decode = Image.prototype.decode;
+    Image.prototype.decode = async function(){await decode.call(this); if(window.delayDecode){window.delayDecode=false;await new Promise(r=>window.releaseDecode=r)}};
+    const originalFetch = fetch;
+    window.fetch=(url,opts)=>{ if(window.ignoreAbort && opts) delete opts.signal; return originalFetch(url,opts) };
+  ` });
+  await size(1280, 720, false);
+  await load(); await ready("1-1");
+  await t.test("desktop: static long poll, focus survives polling, idle ownership and coordinates", async () => {
+    await ev("tabs.firstChild.focus()");
+    await until(() => frames >= 2);
+    const before = frames;
+    await until(() => frames === before + 1, 16500);
+    assert.ok(states > 8);
+    assert.ok(await ev("document.activeElement===tabs.firstChild && !stage.hidden && controlBtn.offsetHeight && modeBadge.innerText==='你已接管' && controlBtn.innerText==='交还'"));
+    await ev("tabs.firstChild.blur()");
+    await shot("desktop");
+    await size(1280,720,false,true); await shot("desktop-dark");
+    await size(1280,720,false);
+    await click("#frame");
+    await until(() => inputs.some(x => x.action === "focus"));
+    const hit = inputs.find(x => x.type === "click");
+    assert.ok(Math.abs(hit.x - .5) < .002 && Math.abs(hit.y - .5) < .002);
+  });
+  await t.test("switch with repeated 502, retry and recovery never replays input", async () => {
+    await size(390,844);
+    frameCode = 502;
+    await switchTo(2);
+    await until(() => frameErrors >= 3);
+    await until("connectionTitle.innerText.includes('中断')");
+    assert.ok(await ev("!controlBtn.disabled && controlBtn.innerText==='交还'"));
+    await blocked();
+    await shot("interrupted");
+    const count = inputs.length;
+    frameCode = 200;
+    await tap("#retryBtn"); await ready("2-1");
+    assert.equal(inputs.length, count);
+    await shot("recovered");
+    await tap("#frame"); await wait(220);
+    assert.deepEqual(inputs.slice(count).map(x => x.id), [2,2,2]);
+  });
+  await t.test("A/B/A: stale state, JPEG, delayed decode, pending click and composition", async () => {
+    await ev("window.ignoreAbort=true");
+    for (let i = 0; i < 3; i++) {
+      holdState = [];
+      spaces[1].control = "agent";
+      await switchTo(1); await until(() => holdState.length === 1);
+      spaces[1].control = "user";
+      const [old] = holdState; holdState = null;
+      await switchTo(2); await ready("2-1");
+      await old(); await wait(60);
+      assert.ok(await ev("!stage.hidden && spaceSelect.value==='2' && !kbdBtn.disabled"));
+      holdFrame = [];
+      frameCode = i === 1 ? 502 : 200;
+      await switchTo(1); await until(() => holdFrame.length);
+      frameCode = 200;
+      const [stale] = holdFrame; holdFrame = null;
+      await ev("window.delayDecode=true");
+      await switchTo(2); await until("!!window.releaseDecode");
+      await blocked();
+      spaces[0].activeTargetId = "1-2";
+      await switchTo(1); await ready("1-2");
+      if (i % 2) await stale();
+      await ev("releaseDecode();delete window.releaseDecode");
+      if (!(i % 2)) await stale();
+      await wait(100);
+      await ready("1-2");
+      spaces[0].activeTargetId = "1-1";
+      await ready("1-1");
+      holdInput = [];
+      await tap("#kbdBtn");
+      await until(() => holdInput.length > 0);
+      const base = inputs.length;
+      await ev(`ime.dispatchEvent(new CompositionEvent('compositionstart')); ime.dispatchEvent(new CompositionEvent('compositionend',{data:'旧'}));
+        document.querySelector('[data-key=Enter]').click()`);
+      await touch("touchStart", await point("#frame"));
+      await switchTo(2); await ready("2-1");
+      await touch("touchEnd");
+      for (const reply of holdInput) await reply({editable:true});
+      holdInput = null;
+      await ev(`ime.dispatchEvent(new CompositionEvent('compositionend',{data:'旧'}))`);
+      await wait(180);
+      assert.deepEqual(inputs.slice(base).map(x => x.type), ["hitEditable"]);
+    }
+    await ev("window.ignoreAbort=false");
+  });
+  await t.test("wrong target, invalid JPEG, activation success/failure, external active tab", async () => {
+    holdChange = holdFrame = holdInput = holdState = null;
+    await load(); await ready("1-1"); await switchTo(2); await ready("2-1");
+    for (nextImage of [{ targetId:"wrong" }, { jpeg:"invalid" }]) {
+      await switchTo(1); await until("connectionTitle.innerText.includes('中断')"); await blocked();
+      nextImage = null; await switchTo(2); await ready("2-1");
+    }
+    holdChange = [];
+    await tap("#tabs button:last-child"); await until(() => holdChange.length === 1);
+    await blocked(); await holdChange[0](false); holdChange = null;
+    await ready("2-1");
+    await tap("#tabs button:last-child"); await ready("2-2");
+    spaces[1].activeTargetId = "2-1";
+    await ready("2-1");
+    spaces.reverse(); await wait(1400);
+    assert.equal(await ev("spaceSelect.value"), "2");
+    spaces.shift(); await ready("1-1");
+  });
+  await t.test("slow hand-back and hand-off lock per space, including mid-request polling and failure", async () => {
+    nextImage = holdChange = null; spaces = [task(1)];
+    await load(); await ready("1-1");
+    for (const label of ["交还", "接管", "交还"]) {
+      const start = changes.length;
+      holdChange = [];
+      await tap("#controlBtn"); await tap("#controlBtn"); await key("Enter");
+      await wait(1250);
+      assert.equal(changes.length, start+1);
+      assert.ok(await ev(`controlBtn.disabled && controlBtn.innerText.includes('${label}中')`));
+      await blocked();
+      if (label === "接管") await shot("pending");
+      await holdChange[0](); holdChange = null;
+      await ready("1-1");
+      assert.equal(await ev("controlBtn.innerText"), label === "交还" ? "接管" : "交还");
+    }
+    holdChange = [];
+    await tap("#controlBtn"); await holdChange[0](false); holdChange = null;
+    await ready("1-1");
+    assert.ok(await ev("kbdBtn.disabled && controlBtn.innerText==='接管' && toast.innerText.includes('未确认')"));
+    const count = inputs.length;
+    await tap("#frame"); await wait(240);
+    assert.equal(inputs.length, count);
+  });
+  await t.test("handoff completion on A cannot enable B; switch back mid-request and time out safely", async () => {
+    spaces = [task(1,"agent"), task(2,"agent")];
+    await load(); await ready("1-1");
+    const count = changes.length;
+    holdChange = [];
+    await tap("#controlBtn");
+    await switchTo(2); await ready("2-1");
+    await switchTo(1); await until("controlBtn.disabled && controlBtn.innerText.includes('接管中')");
+    await switchTo(2); await ready("2-1");
+    await holdChange.shift()(); await wait(120);
+    assert.ok(await ev("kbdBtn.disabled && controlBtn.innerText==='接管' && spaceSelect.value==='2'"));
+    await tap("#controlBtn");
+    await until("controlBtn.disabled && controlBtn.innerText.includes('接管中')");
+    await until("!stage.hidden && !controlBtn.disabled && toast.innerText.includes('未确认')", 13500);
+    assert.equal(changes.length, count+2);
+    assert.ok(await ev("kbdBtn.disabled && controlBtn.innerText==='接管'"));
+    await holdChange.shift()(false); holdChange = null;
+  });
+  await t.test("read-only, dark glass, reduced transparency, narrow and rotated control placement", async () => {
+    holdChange = null; spaces = [task(1,"agent")];
+    await size(360,640,true,true); await load(); await ready("1-1");
+    assert.ok(await ev("tools.contains(controlBtn) && modeBadge.offsetHeight && getComputedStyle(topChrome.firstElementChild).backdropFilter !== 'none'"));
+    await shot("phone-dark");
+    await size(320,568,true,false,true);
+    assert.ok(await ev("getComputedStyle(tools).backdropFilter==='none' && !getComputedStyle(tools).backgroundColor.startsWith('rgba') && tools.scrollWidth<=innerWidth"));
+    await shot("phone-solid");
+    await rpc("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }] });
+    assert.ok(await ev("getComputedStyle(tools).backdropFilter==='none' && getComputedStyle(topChrome.firstElementChild).backdropFilter==='none'"));
+    await tap("#controlBtn"); await ready("1-1");
+    await size(844,390,true,true);
+    assert.ok(await ev("!tools.offsetHeight && controlBtn.offsetHeight && modeBadge.offsetHeight && chromeToggleBtn.offsetHeight"));
+    await shot("landscape");
+    await tap("#chromeToggleBtn");
+    assert.ok(await ev("tools.offsetHeight && controlBtn.offsetHeight"));
+    await size(390,844);
+    const [x,y] = await point("#frame");
+    const clicks = inputs.filter(x => x.type === "click").length;
+    await touch("touchStart",[x-35,y],[x+35,y]);
+    await touch("touchMove",[x-75,y],[x+75,y]); await touch("touchEnd");
+    assert.ok(await ev("document.getElementById('frame').getBoundingClientRect().width>innerWidth"));
+    await tap("#stage");
+    assert.equal(inputs.filter(x => x.type === "click").length, clicks+1);
+  });
+  await t.test("immersive mode retains ownership and exit; a late focus result cannot type into another space", async () => {
+    spaces = [task(1),task(2)];
+    await size(1280,720,false); await load(); await ready("1-1");
+    await click("#moreBtn"); await click("#fsBtn");
+    await until("fsExit.offsetHeight && modeBadge.offsetHeight && controlBtn.offsetHeight && !tools.offsetHeight");
+    await click("#fsExit"); await until("tools.offsetHeight && !fsExit.offsetHeight");
+    holdInput = [];
+    await click("#frame"); await until(() => holdInput.length === 2);
+    await holdInput[0]({ editable:false }); await holdInput[1]({ ok:true });
+    await until(() => holdInput.length === 3);
+    const [,,lateFocus] = holdInput; holdInput = null;
+    await switchTo(2); await ready("2-1");
+    const count = inputs.length;
+    await lateFocus({ editable:true }); await wait(240);
+    assert.equal(inputs.length, count);
+    assert.ok(await ev("document.activeElement!==ime && !kbdBtn.classList.contains('kb-hint')"));
+    stateCode = 502; await until("connectionTitle.innerText.includes('无法读取')");
+    await blocked(); stateCode = 200; await ready("2-1");
+  });
+  await t.test("warm and cold status 403 are not idle; frame 403, retry and resume", async () => {
+    await size(390,844);
+    stateCode = 403;
+    await until("connectionTitle.innerText.includes('403')"); await blocked();
+    await load(); await until("connectionTitle.innerText.includes('403') && !empty.offsetHeight");
+    await shot("denied");
+    stateCode = 200; frameCode = 403;
+    await tap("#retryBtn"); await until("!picker.hidden && connectionTitle.innerText.includes('403')");
+    await blocked();
+    await tap("#leaveBtn"); await until("connectionTitle.innerText.includes('退出')");
+    frameCode = 200;
+    await tap("#retryBtn"); await ready("1-1");
+  });
+  await t.test("IME confirmation and cancellation, lost control, and edge touch after rotation", async () => {
+    await size(390,844); spaces = [task(1)]; await load(); await ready("1-1");
+    const count = inputs.length;
+    await tap("#kbdBtn");
+    await ev(`ime.dispatchEvent(new CompositionEvent('compositionstart')); ime.value='qu';
+      ime.dispatchEvent(new CompositionEvent('compositionend',{data:''}));
+      ime.dispatchEvent(new CompositionEvent('compositionstart'));
+      ime.dispatchEvent(new CompositionEvent('compositionend',{data:'确认'}));
+      ime.value='确认'; ime.dispatchEvent(new InputEvent('input',{inputType:'insertFromComposition'}));`);
+    await key("Enter"); await key("Escape");
+    await until(() => inputs.some((e,i) => i>=count && e.key === "Enter"));
+    assert.deepEqual(inputs.slice(count).map(e => e.key || e.text || e.type), ["focusEditable","compose","compose","确认","Enter"]);
+    assert.ok(await ev("document.activeElement!==ime"));
+    await size(844,390); await size(390,844);
+    const [x,y] = await point("#frame");
+    await touch("touchStart",[x-184,y]); await touch("touchEnd"); await wait(260);
+    const edge = inputs.findLast(e => e.type === "click");
+    assert.ok(Math.abs(edge.x - 11/390)<.003 && Math.abs(edge.y-.5)<.003);
+    spaces[0].control = "agent";
+    await until("!stage.hidden && kbdBtn.disabled && controlBtn.innerText==='接管'");
+    const n = inputs.length; await tap("#frame"); await wait(220);
+    assert.equal(inputs.length, n);
+  });
+  await t.test("local keyboard focus, nested cancellation, persisted folder error and successful retry", async () => {
+    stateCode = frameCode = 200; spaces = [task(1)];
+    await size(1280,800,false); await load(); await ready("1-1");
+    const base = inputs.length;
+    await ev("settingsBtn.focus()"); await key("Enter");
+    for (let i=0; i<16; i++) {
+      await key("Tab",i>10);
+      assert.ok(await ev("sheet.contains(document.activeElement) && document.activeElement !== ime"), `Tab ${i}: ${await ev("document.activeElement.id")}`);
+    }
+    await click("[data-tab=tokens]"); await ev("document.querySelector('[data-revoke]').focus()"); await key("Enter");
+    assert.ok(await ev("document.activeElement===confirmCancel"));
+    await key("Escape"); assert.ok(await ev("document.activeElement.hasAttribute('data-revoke')"));
+    await click("[data-tab=security]");
+    await ev("downloadDir.value='/share/denied'; saveDownloadDir.click()"); await wait(5100);
+    assert.ok(await ev("dirStatus.innerText.includes('/share/original') && dirStatus.innerText.includes('未保存') && dirStatus.innerText.includes('已授权')"));
+    await shot("folder-error");
+    await ev("downloadDir.value='/share/new'; saveDownloadDir.click()");
+    await until("dirStatus.innerText.includes('/share/new') && !dirStatus.innerText.includes('未保存')");
+    await key("Escape"); assert.ok(await ev("document.activeElement===settingsBtn"));
+    assert.equal(inputs.length, base);
+  });
+  spaces = [];
+  for (const [w,h] of [[320,568],[360,640],[390,844]]) await t.test(`${w}px onboarding: touch scroll, both entries, about vs close`, async () => {
+    await size(w,h,true,w===360); await load(); await until("empty.offsetHeight");
+    if (await ev("guideCmd.scrollHeight>guideCmd.clientHeight")) {
+      const [x,y] = await point("#guideCmd");
+      await swipe(x, Math.min(y,h-20), -100);
+      assert.ok(await ev("guideCmd.scrollTop>0"));
+    }
+    await swipe(22,h-75,-280);
+    assert.ok(await ev("empty.scrollHeight<=empty.clientHeight || empty.scrollTop>0"));
+    await until("guideSettings.getBoundingClientRect().bottom<=innerHeight");
+    if (w === 360) await shot("guide-360");
+    await tap("#guideSettings"); await until("sheet.offsetHeight && document.activeElement===sheetClose");
+    for (const tab of ["tokens","security","audit","auth","about"]) {
+      await tap(`[data-tab=${tab}]`);
+      assert.ok(await ev(`sheet.offsetHeight && document.querySelector('[data-tab=${tab}]').classList.contains('active')`));
+    }
+    if (w === 320) await shot("settings-320");
+    await tap("[data-tab=about]",12); assert.ok(await ev("sheet.offsetHeight"));
+    await tap("#sheetClose",-16); assert.ok(await ev("!sheet.offsetHeight"));
+    await tap("#guideRemote"); assert.ok(await ev("sheet.offsetHeight && tokenCreate.offsetHeight"));
+    await tap("#sheetClose");
+  });
+});
