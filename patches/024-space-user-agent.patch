@@ -1,0 +1,55 @@
+diff --git a/package/ego-browser/src/page-model.ts b/package/ego-browser/src/page-model.ts
+index b22fc14..3b13dae 100644
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -3591,6 +3591,24 @@ class Page {
+     });
+   }
+
++  async setUserAgent(profileOrUserAgent: string, options: Record<string, unknown> = {}) {
++    const ego = browserEgo();
++    ego.useTaskSpace(this.spaceId);
++    return invokeEgo("page.setUserAgent", () => ego.setUserAgent(profileOrUserAgent, options));
++  }
++
++  async getUserAgent() {
++    const ego = browserEgo();
++    ego.useTaskSpace(this.spaceId);
++    return invokeEgo("page.getUserAgent", () => ego.getUserAgent());
++  }
++
++  async resetUserAgent(options: { reload?: boolean } = {}) {
++    const ego = browserEgo();
++    ego.useTaskSpace(this.spaceId);
++    return invokeEgo("page.resetUserAgent", () => ego.resetUserAgent(options));
++  }
++
+   /**
+    * Install a request rule for this Page's space (fn-agent-browser). The first
+    * matching rule wins; rules run inside the bridge Fetch interception after
+diff --git a/package/ego-browser/src/public-api-schema.ts b/package/ego-browser/src/public-api-schema.ts
+index 12b92dd..7ceae0f 100644
+--- a/package/ego-browser/src/public-api-schema.ts
++++ b/package/ego-browser/src/public-api-schema.ts
+@@ -363,6 +363,21 @@ export const PUBLIC_API_SCHEMA: readonly PublicApiEntry[] = [
+       ),
+     },
+   },
++  {
++    name: "Page.setUserAgent",
++    signature: "await page.setUserAgent(preset, options?)",
++    summary: "Set this task space's User-Agent and optional viewport. Use preset 'custom' with options.userAgent for a custom value.",
++  },
++  {
++    name: "Page.getUserAgent",
++    signature: "await page.getUserAgent()",
++    summary: "Read this task space's User-Agent and viewport configuration.",
++  },
++  {
++    name: "Page.resetUserAgent",
++    signature: "await page.resetUserAgent({ reload? }?)",
++    summary: "Restore the default User-Agent for this task space, optionally reloading pages.",
++  },
+   {
+     name: "Page.route",
+     signature: "await page.route(pattern, action)",

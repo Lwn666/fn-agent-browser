@@ -135,6 +135,13 @@ export function createProfilePool({ launch, onRestart, onHubCreated, onHubClose 
     list.push(fn);
   }
 
+  async function dispose(entry) {
+    // close() marks the hub closed synchronously. A launch already in flight
+    // can still publish its Chrome handle before the recovery promise settles.
+    try { await entry.hub.close(); } catch { /* best effort */ }
+    try { await entry.chrome?.close(); } catch { /* best effort */ }
+  }
+
   const facade = {
     forProfile,
     ensure,
@@ -186,39 +193,13 @@ export function createProfilePool({ launch, onRestart, onHubCreated, onHubClose 
       if (!entry) return false;
       entries.delete(profileId);
       forgetHubSessions(entry.hub);
-      try {
-        entry.hub.close();
-      } catch {
-        // best effort
-      }
-      if (entry.chrome) {
-        try {
-          await entry.chrome.close();
-        } catch {
-          // best effort
-        }
-      }
+      await dispose(entry);
       return true;
     },
     async close() {
       closing = true;
       sessionHub.clear();
-      const pending = [];
-      for (const entry of entries.values()) {
-        try {
-          entry.hub.close();
-        } catch {
-          // best effort
-        }
-        if (entry.chrome) {
-          try {
-            pending.push(Promise.resolve(entry.chrome.close()).catch(() => {}));
-          } catch {
-            // best effort
-          }
-        }
-      }
-      await Promise.all(pending);
+      await Promise.all([...entries.values()].map(dispose));
     },
   };
   return facade;

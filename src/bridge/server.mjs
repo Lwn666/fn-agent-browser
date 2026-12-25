@@ -25,6 +25,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   let remotePort = null;
   let remoteHost = null;
   const openSockets = new Set();
+  const remoteSockets = new Set();
+  let rebindChain = Promise.resolve();
+  let shuttingDown = false;
   // D1: a round must never hang a caller forever. Default 10 minutes; set
   // FNAB_ROUND_TIMEOUT_MS=0 to disable, or a smaller value for tests.
   const DEFAULT_ROUND_TIMEOUT_MS = 10 * 60 * 1000;
@@ -45,7 +48,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
   }
 
   function scheduleHostIdle(entry) {
-    if (hostIdleMs <= 0 || !entry) return;
+    if (shuttingDown || hostIdleMs <= 0 || !entry) return;
     cancelHostIdle(entry);
     entry.idleTimer = setTimeout(() => {
       entry.idleTimer = null;
@@ -135,7 +138,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
             } catch { /* ignore */ }
             return;
           }
-          const ctx = { sendToHost: (m) => { if (entry.host.pid === hostPid) entry.host.send(m); }, caller: entry.currentCaller };
+          const ctx = {
+            signal: entry.pendingRounds.get(roundId).controller.signal,
+            sendToHost: sendResult,
+            caller: entry.currentCaller,
+          };
           Promise.resolve()
             .then(() => handleEgoCall({ method: msg.method, args: msg.args, spaceId: msg.spaceId }, ctx))
             .then((result) => {
@@ -207,7 +214,11 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     // M7: track every live socket so close() can tear down idle connections
     // (net.Server.close() otherwise waits for them forever).
     openSockets.add(socket);
-    socket.on("close", () => openSockets.delete(socket));
+    if (mode === "remote") remoteSockets.add(socket);
+    socket.on("close", () => {
+      openSockets.delete(socket);
+      remoteSockets.delete(socket);
+    });
     let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
     const caller = { kind: mode, uid: null, tokenId: null, tokenName: null };
     let peerToken = "";
@@ -324,36 +335,49 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         if (msg.type === "run") {
           if (mode === "remote" && remote && remote.verifyToken && peerToken) {
             const still = remote.verifyToken(peerToken);
-            if (!still) {
+            if (!still || still.id !== caller.tokenId) {
               writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
               socket.end();
               return;
             }
             caller.profileId = still.profileId || caller.profileId;
           }
-          const entry = getEntry(caller);
+          const queuedCaller = { ...caller };
+          const entry = getEntry(queuedCaller);
           entry.chain = entry.chain
             .then(
               () =>
                 new Promise((resolve) => {
                   // M3c: a queued round whose client already went away must
                   // not start (or spawn a host) at all.
-                  if (!socket || socket.destroyed) {
+                  if (socket.destroyed || socket.writableEnded || shuttingDown) {
                     resolve();
                     return;
+                  }
+                  // A token may have been revoked or rebound while waiting behind another round.
+                  if (mode === "remote") {
+                    const identity = remote.verifyToken(peerToken);
+                    if (!identity || identity.id !== queuedCaller.tokenId ||
+                        (identity.profileId || "default") !== queuedCaller.profileId) {
+                      writeJsonLine(socket, { type: "fatal", message: "invalid or revoked token" });
+                      socket.end();
+                      resolve();
+                      return;
+                    }
                   }
                   cancelHostIdle(entry);
                   entry.paused = false;
                   try { entry.host.resume(); } catch { /* ignore */ }
                   entry.conn = socket;
-                  entry.currentCaller = { ...caller };
+                  entry.currentCaller = queuedCaller;
                   const id = ++roundSeq;
                   let settled = false;
                   let onClose = null;
-                  const pending = { resolve: null, timer: null };
+                  const pending = { resolve: null, timer: null, controller: new AbortController() };
                   const finish = () => {
                     if (settled) return;
                     settled = true;
+                    pending.controller.abort();
                     if (pending.timer) clearTimeout(pending.timer);
                     if (onClose) socket.removeListener("close", onClose);
                     if (entry.pendingRounds.get(id) === pending) entry.pendingRounds.delete(id);
@@ -430,8 +454,8 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                       id,
                       sdkPath: caller.kind === "remote" ? null : typeof msg.sdkPath === "string" ? msg.sdkPath : null,
                       script: msg.script,
-                      caller,
-                      files: filePolicy ? filePolicy(caller) : null,
+                      caller: queuedCaller,
+                      files: filePolicy ? filePolicy(queuedCaller) : null,
                     });
                   } catch (error) {
                     failRound(error);
@@ -491,31 +515,42 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     },
     // D6: switch the remote listener between loopback-only and LAN without a
     // package restart (设置 → 安全「允许局域网远程接入」).
-    async rebindRemote({ host } = {}) {
-      if (!remoteServer || !remotePort) return null;
-      const port = remotePort;
-      const oldHost = remoteHost;
-      const old = remoteServer;
-      remoteServer = null;
-      try { old.closeAllConnections?.(); } catch { /* ignore */ }
-      await new Promise((resolve) => old.close(() => resolve()));
-      try {
-        return await this.listenRemote({ port, host });
-      } catch (error) {
-        // R3: roll back to the previous binding so the remote port is not lost.
+    rebindRemote({ host } = {}) {
+      const next = rebindChain.then(async () => {
+        if (shuttingDown || !remoteServer || !remotePort) return null;
+        const port = remotePort;
+        const oldHost = remoteHost;
+        const old = remoteServer;
+        remoteServer = null;
+        // net.Server.close waits for every client, including idle pooled sockets.
+        const closed = new Promise((resolve) => old.close(resolve));
+        for (const socket of remoteSockets) socket.destroy();
+        await closed;
+        if (shuttingDown) return null;
         try {
-          await this.listenRemote({ port, host: oldHost || "127.0.0.1" });
-        } catch {
-          // best effort
+          return await this.listenRemote({ port, host });
+        } catch (error) {
+          // R3: roll back to the previous binding so the remote port is not lost.
+          try {
+            await this.listenRemote({ port, host: oldHost || "127.0.0.1" });
+          } catch {
+            // best effort
+          }
+          throw error;
         }
-        throw error;
-      }
+      });
+      rebindChain = next.catch(() => {});
+      return next;
     },
     remoteAddress() {
       return remotePort ? { port: remotePort, host: remoteHost } : null;
     },
     async close() {
+      shuttingDown = true;
+      await rebindChain;
       for (const entry of entries.values()) {
+        cancelHostIdle(entry);
+        for (const pending of entry.pendingRounds.values()) pending.controller.abort();
         entry.host.kill();
         if (entry.conn) entry.conn.destroy();
       }

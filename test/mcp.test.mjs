@@ -263,7 +263,9 @@ test("MCP HTTP: bearer auth, origin check, tools/call and 401 on a revoked token
 });
 
 test("MCP end to end: stdio server drives the real bridge (create space, goto, snapshot, screenshot)", async (t) => {
+  const observedUa = [];
   const pageServer = http.createServer((req, res) => {
+    if (req.url === "/") observedUa.push(req.headers["user-agent"]);
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end('<!doctype html><title>MCP E2E</title><h1>Hello MCP</h1><button id="b">Press</button>');
   });
@@ -326,9 +328,23 @@ test("MCP end to end: stdio server drives the real bridge (create space, goto, s
   const createdSpace = await tool("create_task_space", { name: "mcp-e2e-space" });
   assert.equal(createdSpace.isError, false, JSON.stringify(createdSpace));
   assert.match(createdSpace.content[0].text, /"name": "mcp-e2e-space"/);
-  const goto = await tool("goto", { space: "mcp-e2e-space", url: pageUrl });
+  const space = "mcp-e2e-space";
+  const set = await tool("set_user_agent", { space, preset: "ios-safari" });
+  assert.equal(set.isError, false, JSON.stringify(set));
+  assert.equal(JSON.parse(set.content[0].text).preset, "ios-safari");
+  const read = await tool("get_user_agent", { space });
+  assert.equal(read.isError, false, JSON.stringify(read));
+  assert.equal(JSON.parse(read.content[0].text).preset, "ios-safari");
+  const goto = await tool("goto", { space, url: pageUrl });
   assert.equal(goto.isError, false, JSON.stringify(goto));
   assert.match(goto.content[0].text, /"title": "MCP E2E"/);
+  assert.match(observedUa.at(-1), /iPhone/);
+  const reset = await tool("reset_user_agent", { space });
+  assert.equal(reset.isError, false, JSON.stringify(reset));
+  assert.equal(JSON.parse(reset.content[0].text).preset, "default");
+  const revisit = await tool("goto", { space, url: pageUrl });
+  assert.equal(revisit.isError, false, JSON.stringify(revisit));
+  assert.match(observedUa.at(-1), /Chrome/);
   const snap = await tool("snapshot", { space: "mcp-e2e-space" });
   assert.equal(snap.isError, false);
   assert.match(snap.content[0].text, /Hello MCP/);
@@ -532,4 +548,23 @@ test("MCP fixes A1-A4: token checked on every HTTP method, version, page label, 
   await fetch(`http://127.0.0.1:${gatewayPort}/api/tokens/${tok.id}`, { method: "DELETE" });
   const afterRevoke = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "bridge_info", arguments: {} } }, tok.token);
   assert.equal(afterRevoke.status, 401, "revoked token must be rejected on a pooled connection too");
+});
+
+test("MCP: a truncated frame does not corrupt authentication after reconnect", async (t) => {
+  let first = true;
+  const mock = await startMockBridge({ onRun({ socket }) {
+    if (first) {
+      first = false;
+      socket.end('{"type":');
+      return;
+    }
+    const frame = Buffer.from('{"type":"out","chunk":"中文"}\n{"type":"done","code":0}\n');
+    const split = frame.indexOf("中") + 1;
+    socket.write(frame.subarray(0, split));
+    setImmediate(() => socket.write(frame.subarray(split)));
+  } });
+  const client = new BridgeClient({ host: "127.0.0.1", port: mock.port, token: "fnab_test", connectTimeoutMs: 2000 });
+  t.after(async () => { client.close(); await mock.close(); });
+  await assert.rejects(client.run("first"), { code: "FNAB_MCP_BRIDGE_ERROR" });
+  assert.equal((await client.run("second", 2000)).stdout, "中文");
 });

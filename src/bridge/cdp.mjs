@@ -103,6 +103,8 @@ export class CdpConnection {
   #nextSdkId = SDK_ID_BASE;
   #pending = new Map();
   #sdkPending = new Map();
+  // Retain only the wire id, never a cancelled caller or its space.
+  #abandonedCreates = new Set();
   #eventListeners = [];
   #sdkListeners = [];
   #sdkSendErrorListeners = [];
@@ -118,24 +120,28 @@ export class CdpConnection {
     this.#transport = transport;
     transport.setHandlers(
       (text) => this.#onMessage(text),
-      () => {
-        if (this.#closed) return;
-        this.#closed = true;
-        for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
-        this.#pending.clear();
-        this.#sdkPending.clear();
-        for (const fn of this.#closeListeners) {
-          try {
-            fn();
-          } catch {
-            // a close listener must not break the others
-          }
-        }
-      },
+      () => this.#finishClose(),
     );
   }
 
+  #finishClose() {
+    if (this.#closed) return;
+    this.#closed = true;
+    for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
+    this.#pending.clear();
+    this.#sdkPending.clear();
+    this.#abandonedCreates.clear();
+    for (const fn of this.#closeListeners) {
+      try {
+        fn();
+      } catch {
+        // a close listener must not break the others
+      }
+    }
+  }
+
   #onMessage(text) {
+    if (this.#closed) return;
     let msg;
     try {
       msg = JSON.parse(text);
@@ -143,6 +149,11 @@ export class CdpConnection {
       return;
     }
     if (msg.id !== undefined) {
+      if (this.#abandonedCreates.delete(msg.id)) {
+        const targetId = msg.result?.targetId;
+        if (targetId) this.send("Target.closeTarget", { targetId }).catch(() => {});
+        return;
+      }
       const internal = this.#pending.get(msg.id);
       if (internal) {
         this.#pending.delete(msg.id);
@@ -185,35 +196,39 @@ export class CdpConnection {
     this.#eventOwner = typeof fn === "function" ? fn : null;
   }
 
-  send(method, params = {}, sessionId = undefined, timeoutMs = undefined) {
+  send(method, params = {}, sessionId = undefined, timeoutMs = undefined, signal = undefined) {
     // M8: a closed connection must fail immediately instead of waiting out the
     // full 30s CDP timeout.
     if (this.#closed) return Promise.reject(new Error("CDP connection closed"));
+    if (signal?.aborted) return Promise.reject(signal.reason);
     const id = this.#nextId++;
     const payload = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
     const limit = timeoutMs === undefined ? cdpTimeoutMs() : timeoutMs;
     return new Promise((resolve, reject) => {
       let timer = null;
-      const entry = {
-        resolve: (value) => {
-          if (timer) clearTimeout(timer);
-          resolve(value);
-        },
-        reject: (error) => {
-          if (timer) clearTimeout(timer);
-          reject(error);
-        },
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
       };
+      const entry = {
+        resolve(value) { cleanup(); resolve(value); },
+        reject(error) { cleanup(); reject(error); },
+      };
+      const abandon = (error) => {
+        if (!this.#pending.delete(id)) return;
+        if (method === "Target.createTarget") this.#abandonedCreates.add(id);
+        entry.reject(error);
+      };
+      const onAbort = () => abandon(signal.reason);
+      signal?.addEventListener("abort", onAbort, { once: true });
       if (limit > 0) {
         // D1: a frozen page or wedged Chrome must not leave a bridge-side CDP
         // call pending forever.
         timer = setTimeout(() => {
-          if (this.#pending.get(id) !== entry) return;
-          this.#pending.delete(id);
           const error = new Error(`CDP command ${method} timed out after ${limit}ms`);
           error.code = "EGO_OPERATION_FAILED";
-          reject(error);
+          abandon(error);
         }, limit);
         timer.unref?.();
       }
@@ -258,11 +273,17 @@ export class CdpConnection {
    */
   dropSdkPending(callerKey = null) {
     for (const [id, entry] of [...this.#sdkPending.entries()]) {
-      if (callerKey === null || entry.callerKey === callerKey) this.#sdkPending.delete(id);
+      if (callerKey !== null && entry.callerKey !== callerKey) continue;
+      if (entry.meta.method === "Target.createTarget") this.#abandonedCreates.add(id);
+      this.#sdkPending.delete(id);
     }
   }
 
   forwardSdkMessage(rawJson, context) {
+    if (this.#closed) {
+      this.#emitSdkSendError("CDP connection closed", "EGO_OPERATION_FAILED");
+      return;
+    }
     let msg;
     try {
       msg = JSON.parse(rawJson);
@@ -292,7 +313,8 @@ export class CdpConnection {
   }
 
   close() {
-    this.#closed = true;
+    if (this.#closed) return;
+    this.#finishClose();
     this.#transport.close();
   }
 }

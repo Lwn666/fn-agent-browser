@@ -513,8 +513,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       } catch (error) {
         return sendJson(res, 400, { error: error.message });
       }
-      const previous = state.allowRemoteLan();
-      const allow = state.setAllowRemoteLan(!!body.allow);
+      const allow = !!body.allow;
       let remoteHost = allow ? "0.0.0.0" : "127.0.0.1";
       if (audit) audit.record({ event: "admin.remote_lan", user: String(req.headers["x-trim-userid"] || ""), allow });
       if (typeof onRemoteLanChange === "function") {
@@ -522,12 +521,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
           const result = await onRemoteLanChange(allow);
           if (result && result.host) remoteHost = result.host;
         } catch (error) {
-          // R3: roll the saved switch back too — the listener is still on the
-          // previous host after rebindRemote's rollback.
-          state.setAllowRemoteLan(previous);
-          return sendJson(res, 500, { error: `重新绑定远程端口失败（已保留原设置）：${error.message}`, allowRemoteLan: previous });
+          return sendJson(res, 500, { error: `重新绑定远程端口失败（已保留原设置）：${error.message}`, allowRemoteLan: state.allowRemoteLan() });
         }
       }
+      state.setAllowRemoteLan(allow);
       return sendJson(res, 200, { allowRemoteLan: allow, remoteHost });
     }
 

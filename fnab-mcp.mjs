@@ -616,7 +616,6 @@ export class BridgeClient {
     this.connectTimeoutMs = connectTimeoutMs;
     this.socket = null;
     this.connected = false;
-    this.buffer = "";
     this.chain = Promise.resolve();
     this.pending = null;
     this.idleTimer = null;
@@ -697,6 +696,9 @@ export class BridgeClient {
     if (this.socket && this.connected) return;
     await new Promise((resolve, reject) => {
       const socket = net.createConnection({ host: this.host, port: this.port });
+      this.socket = socket;
+      socket.setEncoding("utf8");
+      let buffer = "";
       let settled = false;
       const finish = (error) => {
         if (settled) return;
@@ -714,17 +716,17 @@ export class BridgeClient {
         socket.write(`${JSON.stringify({ type: "auth", token: this.token, client: "mcp" })}\n`);
       });
       socket.on("data", (chunk) => {
-        this.buffer += chunk.toString("utf8");
+        if (this.socket !== socket) return;
+        buffer += chunk;
         let index;
-        while ((index = this.buffer.indexOf("\n")) >= 0) {
-          const line = this.buffer.slice(0, index).trim();
-          this.buffer = this.buffer.slice(index + 1);
+        while ((index = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
           if (!line) continue;
           let msg;
           try { msg = JSON.parse(line); } catch { continue; }
           if (msg.type === "authed") {
             if (!this.connected) {
-              this.socket = socket;
               this.connected = true;
               finish();
             } else if (this.pending) {
@@ -739,13 +741,14 @@ export class BridgeClient {
         }
       });
       socket.on("error", (error) => {
-        this.connected = false;
+        if (this.socket === socket) this.connected = false;
         finish(Object.assign(new Error(`bridge connection failed: ${error.message}`), { code: "FNAB_MCP_BRIDGE_ERROR" }));
       });
       socket.on("close", () => {
+        finish(Object.assign(new Error("bridge connection closed"), { code: "FNAB_MCP_BRIDGE_ERROR" }));
+        if (this.socket !== socket) return;
         this.connected = false;
         this.socket = null;
-        finish(Object.assign(new Error("bridge connection closed"), { code: "FNAB_MCP_BRIDGE_ERROR" }));
         if (this.pending) {
           const notify = this.pending;
           this.pending = null;
@@ -816,8 +819,10 @@ export class BridgeClient {
     const socket = this.socket;
     this.socket = null;
     this.connected = false;
-    this.buffer = "";
     if (socket) {
+      // The old socket's close handler must not settle a subsequent call.
+      const notify = this.pending;
+      if (notify) queueMicrotask(() => { if (this.pending === notify) notify({ type: "close" }); });
       try { socket.destroy(); } catch { /* ignore */ }
     }
   }

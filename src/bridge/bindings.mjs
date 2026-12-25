@@ -463,15 +463,17 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     return null;
   }
 
-  async function applyUaToSession(sessionId, config, { force = false } = {}) {
+  async function applyUaToSession(sessionId, config, { force = false, signal } = {}) {
     if (!sessionId) return;
     const sig = uaSignature(config);
     if (!force && uaApplied.get(sessionId) === sig) return;
     try {
+      signal?.throwIfAborted();
       await cdp.send("Emulation.setUserAgentOverride", uaOverrideParams(config), sessionId);
       if (config.applyViewport !== false) {
         if (config.viewport) {
           const vp = config.viewport;
+          signal?.throwIfAborted();
           await cdp.send("Emulation.setDeviceMetricsOverride", {
             width: vp.width,
             height: vp.height,
@@ -480,19 +482,23 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           }, sessionId);
           const touchParams = { enabled: !!vp.touch };
           if (vp.touch) touchParams.maxTouchPoints = 5;
+          signal?.throwIfAborted();
           await cdp.send("Emulation.setTouchEmulationEnabled", touchParams, sessionId);
         } else {
+          signal?.throwIfAborted();
           await cdp.send("Emulation.clearDeviceMetricsOverride", {}, sessionId);
+          signal?.throwIfAborted();
           await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
         }
       }
+      signal?.throwIfAborted();
       uaApplied.set(sessionId, sig);
     } catch {
       // Do not record the signature: a later call can retry the CDP sequence.
     }
   }
 
-  async function applyUaForSession(sessionId) {
+  async function applyUaForSession(sessionId, signal) {
     if (!sessionId) return;
     const spaceId = spaceIdForSession(sessionId);
     if (spaceId === null || spaceId === undefined) return;
@@ -500,10 +506,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     // A neutral space (no explicit device override) must never clear a
     // viewport/touch state set manually by page.setViewport/setTouch.
     if (!config || config.preset === DEFAULT_UA_PROFILE) return;
-    await applyUaToSession(sessionId, config);
+    await applyUaToSession(sessionId, config, { signal });
   }
 
-  async function applyUaToSpace(spaceId, { force = true, reload = false } = {}) {
+  async function applyUaToSpace(spaceId, { force = true, reload = false, signal } = {}) {
     const space = state.getSpace(spaceId);
     if (!space) return;
     let config = spaceUaConfig(spaceId);
@@ -516,14 +522,17 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     const targets = new Set(Array.isArray(space.tabs) ? space.tabs : []);
     for (const [sessionId, targetId] of [...sessionToTarget.entries()]) {
       if (!targets.has(targetId)) continue;
-      await applyUaToSession(sessionId, config, { force });
+      await applyUaToSession(sessionId, config, { force, signal });
+      signal?.throwIfAborted();
       if (restoreViewport) {
         try {
           await cdp.send("Emulation.setDeviceMetricsOverride", restoreViewport, sessionId);
           const touchParams = manualTouchBySpace.get(spaceId) || { enabled: false };
+          signal?.throwIfAborted();
           await cdp.send("Emulation.setTouchEmulationEnabled", touchParams, sessionId);
         } catch { /* best effort */ }
       }
+      signal?.throwIfAborted();
       if (reload) {
         try { await cdp.send("Page.reload", {}, sessionId); } catch { /* best effort */ }
       }
@@ -633,6 +642,21 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         }
       }
     });
+  }
+
+  // A cancelled round cannot publish a target that Chrome created after the
+  // caller left. Use the original hub even if its profile has been removed.
+  async function createOwnedTarget(space, url, ctx) {
+    ctx?.signal?.throwIfAborted();
+    const hub = hubFor(space.profileId);
+    const { targetId } = await hub.send("Target.createTarget", { url }, undefined, undefined, ctx?.signal);
+    if (ctx?.signal?.aborted || state.getSpace(space.id) !== space) {
+      await hub.send("Target.closeTarget", { targetId }).catch(() => {});
+      throw new Error("Task space or round no longer active");
+    }
+    space.tabs.push(targetId);
+    if (!space.activeTargetId) space.activeTargetId = targetId;
+    return targetId;
   }
 
   function callerKey(ctx) {
@@ -930,6 +954,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         return { ok: true, value: null };
       }
     }
+    ctx?.signal?.throwIfAborted();
     let denied;
     try {
       denied = await authorizeSdkCdp(msg, space, ctx);
@@ -941,7 +966,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       sendError(denied, "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
     }
-    if (msg.sessionId) await applyUaForSession(msg.sessionId);
+    ctx?.signal?.throwIfAborted();
+    if (msg.sessionId) await applyUaForSession(msg.sessionId, ctx?.signal);
+    ctx?.signal?.throwIfAborted();
     if (msg.sessionId && msg.method === "Emulation.setDeviceMetricsOverride") {
       const sid = spaceIdForSession(msg.sessionId);
       if (sid !== null && sid !== undefined) {
@@ -963,12 +990,17 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         manualTouchBySpace.set(sid, touch);
       }
     }
+    if (hubFor(space.profileId).connected === false) {
+      sendError("CDP connection closed", "EGO_OPERATION_FAILED");
+      return { ok: true, value: null };
+    }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
     return { ok: true, value: null };
   }
 
   async function handleEgoCall({ method, args, spaceId }, ctx) {
+    ctx?.signal?.throwIfAborted();
     wireSdk(ctx);
     if (method === "sendCDPMessage") {
       const result = await handleSendCdp(args[0], spaceId, ctx);
@@ -1032,7 +1064,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const built = setUserAgentForSpace(space.id, input);
         if (!built.ok) return fail(built.message, "EGO_INVALID_ARGUMENT");
         const reload = opts.reload === true;
-        await applyUaToSpace(space.id, { force: true, reload });
+        await applyUaToSpace(space.id, { force: true, signal: ctx?.signal, reload });
         return { ok: true, value: uaConfigSummary(built.config) };
       }
       case "getUserAgent":
@@ -1040,7 +1072,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       case "resetUserAgent": {
         const opts = args[0] && typeof args[0] === "object" && !Array.isArray(args[0]) ? args[0] : {};
         uaBySpace.delete(space.id);
-        await applyUaToSpace(space.id, { force: true, reload: opts.reload === true });
+        await applyUaToSpace(space.id, { force: true, signal: ctx?.signal, reload: opts.reload === true });
         return { ok: true, value: uaConfigSummary(defaultUaConfig()) };
       }
       case "listProfiles": {
@@ -1198,15 +1230,19 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         });
         newSpace.caller = callerKey(ctx);
         if (caller && caller.client) newSpace.callerClient = caller.client;
+        // Reserve the name while Chrome starts. Release it synchronously on
+        // abort so the next round can retry before this launch completes.
         state.addSpace(newSpace);
+        const discard = () => state.removeSpace(id);
+        ctx?.signal?.addEventListener("abort", discard, { once: true });
         try {
           await ensureProfile(profile.id);
-          const created = await hubFor(profile.id).send("Target.createTarget", { url: "about:blank" });
-          newSpace.tabs.push(created.targetId);
-          newSpace.activeTargetId = created.targetId;
+          await createOwnedTarget(newSpace, "about:blank", ctx);
         } catch (error) {
-          state.removeSpace(id);
+          discard();
           return fail(`Could not create a tab: ${(error && error.message) || error}`, "EGO_OPERATION_FAILED");
+        } finally {
+          ctx?.signal?.removeEventListener("abort", discard);
         }
         return { ok: true, value: { taskId: name, id, name } };
       }
@@ -1235,9 +1271,27 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       case "closeTaskSpace": {
         const infos = await targetInfos(space.profileId);
         const live = new Set(infos.map((t) => t.targetId));
+        const failed = new Set();
         for (const targetId of space.tabs) {
-          if (live.has(targetId)) {
-            await hubFor(space.profileId).send("Target.closeTarget", { targetId }).catch(() => {});
+          ctx?.signal?.throwIfAborted();
+          if (!live.has(targetId)) continue;
+          try {
+            const result = await hubFor(space.profileId).send("Target.closeTarget", { targetId });
+            if (result?.success === false) failed.add(targetId);
+          } catch {
+            failed.add(targetId);
+          }
+        }
+        ctx?.signal?.throwIfAborted();
+        if (failed.size) {
+          // A target may already have disappeared between listing and closing.
+          const remaining = await targetInfos(space.profileId);
+          ctx?.signal?.throwIfAborted();
+          const stillLive = new Set(remaining.map((t) => t.targetId));
+          space.tabs = space.tabs.filter((id) => stillLive.has(id));
+          if (!space.tabs.includes(space.activeTargetId)) space.activeTargetId = space.tabs[0] || null;
+          if (space.tabs.some((id) => failed.has(id))) {
+            return fail("Could not close all tabs. Retry closing the task space.", "EGO_OPERATION_FAILED");
           }
         }
         const id = space.id;
@@ -1288,6 +1342,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
       case "listTabs": {
         const infos = await targetInfos(space.profileId);
+        ctx?.signal?.throwIfAborted();
         const byId = new Map(infos.map((t) => [t.targetId, t]));
         space.tabs = space.tabs.filter((id) => byId.has(id));
         let grown = true;
@@ -1329,10 +1384,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const url = args[0] || "about:blank";
         const blockedMessage = await checkTargetUrl(url);
         if (blockedMessage) return fail(blockedMessage, "EGO_OPERATION_FAILED");
-        const created = await hubFor(space.profileId).send("Target.createTarget", { url });
-        space.tabs.push(created.targetId);
-        if (!space.activeTargetId) space.activeTargetId = created.targetId;
-        return { ok: true, value: { targetId: created.targetId } };
+        const targetId = await createOwnedTarget(space, url, ctx);
+        return { ok: true, value: { targetId } };
       }
 
       case "snapshot": {

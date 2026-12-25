@@ -40,7 +40,13 @@ test("D1: bridge CDP send rejects after its timeout instead of hanging", async (
   };
   const conn = new CdpConnection(transport);
   const started = Date.now();
-  await assert.rejects(conn.send("Runtime.evaluate", { expression: "1" }, undefined, 60), /timed out after 60ms/);
+  // The fake transport has no socket to keep the unref'ed CDP deadline alive.
+  const keepAlive = setTimeout(() => {}, 5000);
+  try {
+    await assert.rejects(conn.send("Runtime.evaluate", { expression: "1" }, undefined, 60), /timed out after 60ms/);
+  } finally {
+    clearTimeout(keepAlive);
+  }
   assert.ok(Date.now() - started >= 40, "timeout should wait for the configured delay");
 });
 

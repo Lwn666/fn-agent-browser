@@ -30,7 +30,8 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
     for (const fn of listeners.sdkSendError) connection.onSdkSendError(fn);
     for (const fn of listeners.sdkResponse) connection.onSdkResponse(fn);
     connection.onClose(() => {
-      if (closing) return;
+      if (closing || conn !== connection) return;
+      conn = null;
       for (const fn of listeners.close) {
         try {
           fn();
@@ -46,7 +47,6 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
     if (closing || recovering) return recovering;
     recovering = (async () => {
       if (onLost) onLost();
-      const dead = conn;
       for (let attempt = 0; attempt <= maxRetries && !closing; attempt++) {
         try {
           const chrome = await launch();
@@ -59,13 +59,11 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
           if (onRestart) onRestart(chrome);
           return;
         } catch (error) {
+          if (closing) return;
           process.stderr.write(`[cdp-hub] restart attempt ${attempt + 1} failed: ${error.message}\n`);
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
         }
       }
-      // S-M6: every launch attempt failed. Do not leave connected=true pointing
-      // at the dead connection: a later ensure()/send() must be able to retry.
-      if (conn === dead) conn = null;
     })().finally(() => {
       recovering = null;
     });
@@ -88,9 +86,9 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
       await recover();
       return conn;
     },
-    send(method, params = {}, sessionId = undefined) {
+    send(method, params = {}, sessionId = undefined, timeoutMs = undefined, signal = undefined) {
       if (!conn) return Promise.reject(new Error("CDP connection closed"));
-      return conn.send(method, params, sessionId);
+      return conn.send(method, params, sessionId, timeoutMs, signal);
     },
     forwardSdkMessage(rawJson, context) {
       if (!conn) return;
@@ -126,6 +124,7 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
       closing = true;
       if (conn) conn.close();
       conn = null;
+      return recovering;
     },
   };
   return hub;
