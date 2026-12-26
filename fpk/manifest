@@ -1,5 +1,5 @@
 appname               = fn-agent-browser
-version               = 1.2.34
+version               = 1.2.35
 display_name          = Agent 浏览器
 desc                  = 给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置；在飞牛 App 里实时观察 Agent 正在看的页面，需要时接管操作。支持本机用户授权与远程令牌接入，调用方空间互相隔离。依赖 nodejs_v22；需管理员授权；内嵌 Chrome for Testing 159；仅 x86。
 platform              = x86
@@ -12,5 +12,5 @@ install_dep_apps      = nodejs_v22
 micro_app             = true
 checkport             = false
 os_min_version        = 1.2.0
-changelog             = 1.2.34：修复 iPhone 飞牛 App 中帮助文档阅读弹窗过高及右上角关闭/复制按钮被原生胶囊遮挡的问题；手机竖屏与横屏改为贴底半高圆角面板（顶部留足避让空间），关闭按钮改为 44×44 醒目圆形按钮并支持点击上方遮罩关闭，保持原文复制与焦点恢复。
+changelog             = 1.2.35：替换为新应用图标（方案 A：深蓝渐变地球轨道与星芒），同步导出 256×256 与 64×64 圆角透明底高清 PNG。
 disable_authorization_path = false
