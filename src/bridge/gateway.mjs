@@ -597,7 +597,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 200, { ok: true, revokedProfileId: revoked.profileId, cleanupFailed, profiles: state.profiles(), tokens: state.tokens() });
     }
 
-    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab|focus|select|nav)$/.exec(pathname);
+    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab|close-tab|focus|select|nav)$/.exec(pathname);
     if (!spaceMatch) return sendJson(res, 404, { error: "not found" });
     const spaceId = Number(spaceMatch[1]);
     const action = spaceMatch[2];
@@ -647,8 +647,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (onControlChange) onControlChange(space, "agent", null);
       return sendJson(res, 200, { ok: true, control: space.control });
     }
-    if (action === "activate-tab") {
-      const result = await viewer.activateTab(spaceId, body.targetId);
+    if (action === "activate-tab" || action === "close-tab") {
+      const result = action === "close-tab"
+        ? await viewer.closeTab(spaceId, body.targetId)
+        : await viewer.activateTab(spaceId, body.targetId);
       if (result.error) return sendJson(res, result.status || 400, { error: result.error });
       return sendJson(res, 200, result);
     }
@@ -668,7 +670,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       return sendJson(res, 200, result);
     }
     if (action === "nav") {
-      const result = await viewer.navigate(spaceId, String(body.action || ""));
+      const result = await viewer.navigate(spaceId, String(body.action || ""), body);
       if (result.error) return sendJson(res, result.status || 400, { error: result.error });
       return sendJson(res, 200, result);
     }

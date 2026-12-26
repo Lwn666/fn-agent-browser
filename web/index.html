@@ -87,6 +87,13 @@
   #tabRow { display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 12px; color: var(--muted); background: var(--raise); border-bottom: 1px solid var(--line); }
   #tabs { min-width: 0; display: flex; gap: 4px; padding: 6px 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
   #tabs::-webkit-scrollbar { display: none; }
+  .tabGroup { display: flex; flex: none; align-items: center; }
+  .closeTab { width: 44px; height: 44px; padding: 0; font-size: 22px; background: transparent; border: none; color: var(--muted); }
+  .closeTab:hover { background: var(--panel); color: var(--text); }
+  #addressBar { display: flex; gap: 6px; padding: 4px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #address { flex: 1; width: 0; min-width: 0; font-size: 16px; height: 44px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 12px; color: var(--text); background: var(--raise); }
+  #address:focus { outline: 2px solid var(--blue); }
+  body.chrome-hidden #addressBar, body.kb-open #addressBar:not(:focus-within) { display: none; }
   .tab { flex: none; background: transparent; border: 1px solid transparent; padding: 6px 11px; color: var(--muted); max-width: min(224px, 55vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab::before { content: ""; display: inline-block; width: 10px; height: 12px; border: 1.4px solid currentColor; border-radius: 3px; margin-right: 7px; vertical-align: -2px; }
   .tab.active { background: var(--panel); border-color: var(--line); color: var(--blue); font-weight: 600; }
@@ -461,13 +468,17 @@
     <span class="badge" id="modeBadge" role="status">连接中</span>
     <button class="primary" id="controlBtn" disabled hidden><svg class="ico" aria-hidden="true"><use id="controlIcon" href="#i-takeover"/></svg><span id="controlLabel">接管</span></button>
     <button id="settingsBtn" aria-label="设置" title="设置"><svg class="ico"><use href="#i-settings"/></svg></button>
-    <div id="chromeToggle"><button id="chromeToggleBtn" aria-controls="tabRow tools">工具栏</button></div>
+    <div id="chromeToggle"><button id="chromeToggleBtn" aria-controls="tabRow addressBar tools">工具栏</button></div>
     <button id="fsExit" hidden>退出全屏</button>
   </header>
   <div id="tabRow" hidden>
     <nav id="tabs" aria-label="网页标签"></nav>
     <span id="hint"><svg class="ico"><use id="hintIcon" href="#i-eye"/></svg><span id="hintText"></span></span>
   </div>
+  <form id="addressBar" hidden>
+    <input id="address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="当前网址" placeholder="输入网址或 IP 地址">
+    <button class="primary" type="submit" id="goBtn">前往</button>
+  </form>
   </div>
   <main id="stage" hidden>
     <img id="frame" alt="远程网页">
@@ -630,7 +641,7 @@
     // Never yank the bars away while the user is typing (IME actually open),
     // touching the picture, or has a panel open. A stale #ime focus without
     // the keyboard up must not keep the landscape bars pinned forever.
-    return pointers.size > 0 || drag !== null ||
+    return document.activeElement === $("address") || pointers.size > 0 || drag !== null ||
       $("morePanel").classList.contains("open") || $("sheet").classList.contains("open") ||
       $("helpSheet").classList.contains("open") || $("reader").classList.contains("open") ||
       $("copyPanel").classList.contains("open") ||
@@ -1197,19 +1208,37 @@
     document.querySelectorAll("button[data-key], #mouseBtn, #kbdBtn, #selBtn, #navBackBtn, #navFwdBtn, #navTopBtn, #navReloadBtn").forEach(function (b) { b.disabled = !isUserControl(); });
     $("tabRow").hidden = !showSpace || !space.tabs.length;
     var tabs = $("tabs"), target = currentTarget(space);
-    updateList(tabs, showSpace ? space.tabs : [], "button", "targetId", function (el, tab) {
-      var active = tab.targetId === target;
+    var address = $("address"), current = showSpace && space.tabs.find(function (t) { return t.targetId === target; });
+    $("addressBar").hidden = !current;
+    address.readOnly = !isUserControl() || !!op;
+    $("goBtn").hidden = address.readOnly;
+    if (address.dataset.id !== target || address.readOnly) address.blur();
+    address.dataset.id = target || "";
+    if (document.activeElement !== address) address.value = current && current.url || "";
+    updateList(tabs, showSpace ? space.tabs : [], "div", "targetId", function (group, tab) {
+      if (!group.firstChild) {
+        group.className = "tabGroup";
+        group.append(document.createElement("button"), document.createElement("button"));
+      }
+      var el = group.firstChild, close = group.lastChild, active = tab.targetId === target;
       el.className = "tab" + (active ? " active" : "");
       el.setAttribute("aria-pressed", String(active));
       el.disabled = !ok || !!op || paused;
       el.title = tab.title || tab.url || "新标签";
       setText(el, el.title);
+      close.className = "closeTab";
+      close.hidden = !user || space.tabs.length < 2;
+      close.disabled = !isUserControl() || !!op || closingTabs.has(selectedId);
+      close.title = "关闭 " + el.title;
+      close.setAttribute("aria-label", close.title);
+      setText(close, "×");
     });
     setText($("hintText"), !ready ? "输入已暂停" : user ? "可操作" : "仅查看");
     var key = showSpace ? selectedId + ":" + currentTarget(space) + ":" + ready : "";
     if (tabs.dataset.active !== key) {
       tabs.dataset.active = key;
-      revealTab(tabs.querySelector(".active"));
+      var activeTab = tabs.querySelector(".active");
+      revealTab(activeTab && activeTab.parentElement);
     }
     $("hintIcon").setAttribute("href", !ready ? "#i-reload" : user ? "#i-cursor" : "#i-eye");
     stage.hidden = !ready;
@@ -1344,9 +1373,32 @@
       refreshState();
     });
   }
+  var closingTabs = new Set();
   $("tabs").addEventListener("click", function (e) {
     var tab = e.target.closest("button"), s = selectedSpace();
-    if (tab && !tab.disabled && s && currentTarget(s) !== tab.dataset.id) changeSpace("activate-tab", tab.dataset.id, tab);
+    if (!tab || tab.disabled || !s) return;
+    var id = tab.parentElement.dataset.id;
+    if (tab.classList.contains("closeTab")) {
+      if (!isUserControl() || closingTabs.has(s.id)) return;
+      var epoch = inputEpoch;
+      closingTabs.add(s.id);
+      renderWorkspace();
+      withDeadline(api("space/" + s.id + "/close-tab", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetId: id }) }), 12000).then(refreshState)
+        .catch(function (error) { inputError(epoch, error); })
+        .finally(function () { closingTabs.delete(s.id); renderWorkspace(); });
+    } else if (currentTarget(s) !== id) changeSpace("activate-tab", id, tab);
+  });
+  $("address").addEventListener("focus", function () { this.select(); });
+  $("address").addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { this.blur(); renderWorkspace(); }
+  });
+  $("addressBar").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var address = $("address");
+    if (address.readOnly || !isUserControl() || address.dataset.id !== currentTarget(selectedSpace())) return;
+    navAction("goto", address.value);
+    address.blur();
   });
   $("controlBtn").addEventListener("click", function () {
     var s = selectedSpace();
@@ -1398,7 +1450,7 @@
     if (!b || !pressed.has(b)) return;
     var epoch = pressed.get(b);
     pressed.delete(b);
-    if (epoch !== inputEpoch && b.matches("#controlBtn, .tab, [data-key], #kbdBtn, #mouseBtn, #selBtn, [id^=nav]")) {
+    if (epoch !== inputEpoch && b.matches("#controlBtn, .tab, .closeTab, #goBtn, [data-key], #kbdBtn, #mouseBtn, #selBtn, [id^=nav]")) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -2414,12 +2466,12 @@
     setTimeout(function () { var el = $("uaProfile"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" }); }, 80);
   });
   $("authBtn").addEventListener("click", function () { closeMore(); openSheet("auth"); });
-  function navAction(action) {
+  function navAction(action, url) {
     var space = selectedSpace();
     if (!space) return;
     if (!isUserControl()) return;
     var epoch = inputEpoch;
-    api("space/" + space.id + "/nav", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: action }) })
+    api("space/" + space.id + "/nav", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: action, url: url, targetId: currentTarget(space) }) })
       .catch(function (e) { inputError(epoch, e); });
     closeMore();
   }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createViewer } from "../src/bridge/viewer.mjs";
 
 // Fake CDP hub for viewer.input() unit tests (no browser needed).
-function makeViewer({ layout = { clientWidth: 1280, clientHeight: 657 }, focusValue = true } = {}) {
+function makeViewer({ allowLoopback = true, layout = { clientWidth: 1280, clientHeight: 657 }, focusValue = true } = {}) {
   const calls = [];
   let currentLayout = layout;
   const hub = {
@@ -24,7 +24,7 @@ function makeViewer({ layout = { clientWidth: 1280, clientHeight: 657 }, focusVa
   };
   const space = { id: 1, name: "t", control: "user", profileId: "default", activeTargetId: "T-1", tabs: ["T-1"] };
   const state = { getSpace: (id) => (id === 1 ? space : null) };
-  const viewer = createViewer({ cdp, state, isLoopbackAllowed: () => true });
+  const viewer = createViewer({ cdp, state, isLoopbackAllowed: () => allowLoopback });
   return { viewer, calls, space, setLayout: (next) => { currentLayout = next; } };
 }
 
@@ -130,4 +130,49 @@ test("viewer input: rejects control not held by the user", async () => {
   space.control = "agent";
   const res = await viewer.input(1, { type: "wheel", dy: 50 });
   assert.equal(res.status, 409);
+});
+
+test("address navigation uses only the owned active page and valid HTTP(S) addresses", async () => {
+  const { viewer, calls, space } = makeViewer();
+  const go = (url, targetId = "T-1") => viewer.navigate(1, "goto", { url, targetId });
+  for (const [raw, expected] of [
+    [" 192.168.31.2 ", "http://192.168.31.2/"],
+    ["192.168.31.2:8888/a?b=c", "http://192.168.31.2:8888/a?b=c"],
+    ["example.org:8080/path", "https://example.org:8080/path"],
+    ["HTTP://Example.org", "http://example.org/"],
+    ["https://[::1]:8443", "https://[::1]:8443/"],
+  ]) {
+    assert.ok((await go(raw)).ok);
+    assert.deepEqual(calls.at(-1), { method: "Page.navigate", params: { url: expected }, sessionId: "S-1" });
+  }
+  for (const raw of ["javascript:alert(1)", "data:text/html,x", "file:///etc", "chrome://settings", "a b", "https://foo@bar"]) {
+    assert.equal((await go(raw)).status, 400);
+  }
+  assert.equal((await go("example.org", "foreign")).status, 409);
+  space.control = "agent";
+  assert.equal((await go("example.org")).status, 409);
+});
+
+test("close targets the requested page, guards ownership and retains the last page", async () => {
+  const { viewer, calls, space } = makeViewer();
+  space.tabs.push("B", "C");
+  assert.equal((await viewer.closeTab(1, "foreign")).status, 404);
+  space.control = "agent";
+  assert.equal((await viewer.closeTab(1, "B")).status, 409);
+  space.control = "user";
+  assert.ok((await viewer.closeTab(1, "B")).ok);
+  assert.equal(space.activeTargetId, "T-1");
+  assert.ok((await viewer.closeTab(1, "T-1")).ok);
+  assert.equal(space.activeTargetId, "C");
+  assert.equal((await viewer.closeTab(1, "C")).status, 409);
+  assert.deepEqual(calls.filter(c => c.method === "Target.closeTarget").map(c => c.params.targetId), ["B", "T-1"]);
+});
+
+test("address navigation enforces loopback and metadata policy before attaching", async () => {
+  const { viewer, calls } = makeViewer({ allowLoopback: false });
+  for (const url of ["127.0.0.1:8000", "http://[::1]", "169.254.169.254", "0x7f000001"]) {
+    assert.equal((await viewer.navigate(1, "goto", { url, targetId: "T-1" })).status, 400);
+  }
+  assert.ok(!calls.some(c => c.method === "Target.attachToTarget" || c.method === "Page.navigate"));
+  assert.ok((await viewer.navigate(1, "goto", { url: "192.168.31.2", targetId: "T-1" })).ok);
 });

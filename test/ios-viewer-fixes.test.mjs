@@ -422,6 +422,13 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
   await shot("ios-handback-bottom");
   await shot("ios-handback-bottom-closeup", btnInfo.clip);
 
+  await ev("address.focus(); address.value='192.168.31.2:8080/docs'; window.__setVV({height:460,offsetTop:0,scale:1})");
+  await until("document.body.classList.contains('kb-open')");
+  assert.ok(await ev("address.offsetHeight >= 44 && addressBar.scrollWidth <= innerWidth && document.activeElement === address"));
+  await shot("ios-address-edit");
+  await ev("address.blur(); window.__setVV({height:844,offsetTop:0,scale:1})");
+  await until("!document.body.classList.contains('kb-open')");
+
   // 2. Simulate iPhone portrait soft keyboard (visualViewport height 844 -> 460) with desktop 1280x720 page
   await ev(`(() => {
     ime.focus();
@@ -520,11 +527,12 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
     return {
       inTools: tools.contains(controlBtn),
       topGap: f.top - s.top,
+      bottomGap: s.bottom - f.bottom,
       ratio: f.width / f.height,
     };
   })()`);
   assert.equal(closed.inTools, true);
-  assert.ok(closed.topGap > 200, `expected centered desktop frame after kb closes, topGap=${closed.topGap}`);
+  assert.ok(closed.topGap > 0 && Math.abs(closed.topGap - closed.bottomGap) < 1, `expected centered desktop frame after kb closes, topGap=${closed.topGap}`);
   assert.ok(Math.abs(closed.ratio - 1280 / 720) < 0.01);
   await shot("ios-kb-closed");
 

@@ -141,6 +141,8 @@ test("a cold profile honors download policy on a real viewer click after switchi
       return res.end(payload);
     }
     res.writeHead(200, { "Content-Type": "text/html" });
+    if (req.url === "/links") return res.end('<a style="position:fixed;inset:0" target="_blank" href="/article">Read</a>');
+    if (req.url === "/article") return res.end(`<button style="position:fixed;inset:0" onclick="window.open('/login','auth')">Login</button>`);
     res.end('<!doctype html><a style="position:fixed;inset:0" href="/file" download>Download</a>');
   });
   t.after(async () => { await stopBridge(home); server.close(); });
@@ -189,6 +191,29 @@ test("a cold profile honors download policy on a real viewer click after switchi
       await delay(100);
     }
   }
+  const address = "127.0.0.1:" + server.address().port;
+  const tabs = async () => (await api(port, "GET", "/api/state")).data.spaces.find(s => s.id === space.id).tabs;
+  async function waitForPage(path) {
+    for (let i = 0; i < 80; i++) {
+      const current = (await tabs()).find(t => t.url === "http://" + address + path);
+      if (current) { await delay(150); return current; }
+      await delay(50);
+    }
+    assert.fail("page did not appear: " + path);
+  }
+  assert.equal((await call("nav", { action: "goto", targetId: next, url: address + "/links" })).status, 200);
+  assert.equal((await waitForPage("/links")).targetId, next);
+  assert.equal((await click(next)).status, 200);
+  assert.equal((await waitForPage("/article")).targetId, next);
+  assert.equal((await tabs()).length, 2);
+  assert.equal((await click(next)).status, 200);
+  const popup = await waitForPage("/login");
+  assert.notEqual(popup.targetId, next);
+  assert.equal((await call("close-tab", { targetId: popup.targetId })).status, 200);
+  assert.equal((await call("close-tab", { targetId: next })).status, 200);
+  assert.equal((await call("frame")).data.targetId, previous);
+  assert.deepEqual((await tabs()).map(t => t.targetId), [previous]);
+  assert.equal((await call("close-tab", { targetId: previous })).status, 409);
   assert.equal((await call("hand-back", {})).data.control, "agent");
   assert.equal((await click(next)).status, 409);
   assert.equal(downloads, 1);

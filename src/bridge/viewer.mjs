@@ -1,4 +1,46 @@
-import { fetchPatterns } from "./netpolicy.mjs";
+import { isIP } from "node:net";
+import { fetchPatterns, isBlockedUrlResolved } from "./netpolicy.mjs";
+
+function addressUrl(value) {
+  const raw = typeof value === "string" && value.trim();
+  if (!raw || /[\\\x00-\x1f]/.test(raw)) return null;
+  const explicit = /^https?:\/\//i.test(raw);
+  if (!explicit && (/^[/?#]/.test(raw) || /^[^/:?#]+:(?!\d+(?:[/?#]|$))/.test(raw))) return null;
+  try {
+    const url = new URL(explicit ? raw : "http://" + raw);
+    if (url.username || url.password) return null;
+    if (!explicit && !isIP(url.hostname.replace(/^\[|\]$/g, "")) && url.hostname.includes(".")) {
+      // Reparse so explicit ports (including :80) survive the scheme choice.
+      return new URL("https://" + raw).href;
+    }
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// Only adjust the browser default for this trusted click. Leave JS popups,
+// named windows, downloads and authentication links under site control.
+function reuseLink() {
+  function onClick(event) {
+    if (!event.isTrusted || event.defaultPrevented || event.button || event.ctrlKey ||
+        event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+    if (!link || link.hasAttribute("download") || !/^https?:$/.test(link.protocol)) return;
+    const target = link.getAttribute("target") ?? document.querySelector("base[target]")?.target;
+    if (target?.toLowerCase() !== "_blank" || link.relList.contains("opener") ||
+        /auth|log[-_]?in|sign[-_]?in|sso|passport|saml|openid|accounts[.]/i.test(link.href)) return;
+    const original = link.getAttribute("target");
+    link.target = "_self";
+    setTimeout(() => {
+      if (link.target !== "_self") return;
+      if (original === null) link.removeAttribute("target");
+      else link.target = original;
+    }, 0);
+  }
+  window.addEventListener("click", onClick, { once: true });
+  setTimeout(() => window.removeEventListener("click", onClick), 1000);
+}
 
 const KEY_CODES = {
   Enter: { code: "Enter", vk: 13, text: "\r" },
@@ -272,6 +314,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           const x = px(event.x);
           const y = py(event.y);
           if (x === null || y === null) return badCoords;
+          await entry.hub.send("Runtime.evaluate", { expression: `(${reuseLink})()` }, sid).catch(() => {});
           await entry.hub.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
           await entry.hub.send(
             "Input.dispatchMouseEvent",
@@ -524,7 +567,32 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
   }
 
-  async function navigate(spaceId, action) {
+  const closing = new WeakSet();
+  async function closeTab(spaceId, targetId) {
+    const space = state.getSpace(spaceId);
+    if (!space || !space.tabs.includes(targetId)) return { error: "tab not in task space", status: 404 };
+    if (space.control !== "user") return { error: "take over first", status: 409 };
+    if (space.tabs.length === 1 || closing.has(space)) return { error: "请保留至少一个标签页", status: 409 };
+    closing.add(space);
+    try {
+      const result = await hubFor(space.profileId).send("Target.closeTarget", { targetId });
+      if (result?.success === false) throw Error();
+      forget(targetId);
+      const index = space.tabs.indexOf(targetId);
+      if (index >= 0) space.tabs.splice(index, 1);
+      if (space.activeTargetId === targetId) {
+        space.activeTargetId = space.tabs[index] || space.tabs.at(-1) || null;
+        if (space.activeTargetId) await activateTab(spaceId, space.activeTargetId);
+      }
+      return { ok: true };
+    } catch {
+      return { error: "关闭标签页失败", status: 502 };
+    } finally {
+      closing.delete(space);
+    }
+  }
+
+  async function navigate(spaceId, action, body = {}) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
     if (space.control !== "user") {
@@ -532,6 +600,27 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
+    if (action === "goto") {
+      if (body.targetId !== targetId) return { error: "当前标签已变化", status: 409 };
+      const url = addressUrl(body.url);
+      if (!url) return { error: "请输入有效的 HTTP(S) 网址", status: 400 };
+      if (!isLoopbackAllowed() && await isBlockedUrlResolved(url).catch(() => true)) {
+        return { error: "安全策略禁止访问该地址", status: 400 };
+      }
+      try {
+        const entry = await attach(targetId, space.profileId);
+        if (state.getSpace(spaceId) !== space || space.control !== "user" ||
+            activeTarget(space) !== targetId || !space.tabs.includes(targetId)) {
+          return { error: "当前标签或控制权已变化", status: 409 };
+        }
+        const result = await entry.hub.send("Page.navigate", { url }, entry.sessionId);
+        layouts.delete(targetId);
+        if (result.errorText) return { error: result.errorText, status: 502 };
+        return { ok: true };
+      } catch {
+        return { error: "无法打开网址", status: 502 };
+      }
+    }
     const script = {
       back: "history.back()",
       forward: "history.forward()",
@@ -561,6 +650,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     } catch {
       // activation is best-effort for screenshots
     }
+    if (!space.tabs.includes(targetId)) return { error: "tab closed", status: 404 };
     space.activeTargetId = targetId;
     const previous = sessions.get(targetId);
     if (previous) {
@@ -612,5 +702,5 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
   }
 
-  return { captureFrame, input, activateTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
+  return { captureFrame, input, activateTab, closeTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
 }

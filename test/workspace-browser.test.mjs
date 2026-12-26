@@ -84,7 +84,7 @@ async function launch(t, handle) {
 
 function task(id, control = "user") {
   return { id, control, name: `任务 ${String.fromCharCode(64 + id)}`, activeTargetId: `${id}-1`,
-    tabs: [{ targetId: `${id}-1`, title: "项目记录" }, { targetId: `${id}-2`, title: "参考资料" }] };
+    tabs: [{ targetId: `${id}-1`, title: "项目记录", url: "http://192.168.31.2:8080/docs" }, { targetId: `${id}-2`, title: "参考资料" }] };
 }
 
 test("real workspace with offline API", { skip: !executable, timeout: 120000 }, async t => {
@@ -128,6 +128,11 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
         return;
       }
       return send(data, code);
+    }
+    if (action === "close-tab") {
+      s.tabs = s.tabs.filter(tab => tab.targetId !== body.targetId);
+      s.activeTargetId = s.tabs[0].targetId;
+      return send({ ok: true });
     }
     if (["hand-off", "hand-back", "activate-tab"].includes(action)) {
       changes.push([s.id, action]);
@@ -232,13 +237,13 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
   await size(1280, 720, false);
   await load(); await ready("1-1");
   await t.test("desktop: static long poll, focus survives polling, idle ownership and coordinates", async () => {
-    await ev("tabs.firstChild.focus()");
+    await ev("tabs.firstChild.firstChild.focus()");
     await until(() => frames >= 2);
     const before = frames;
     await until(() => frames === before + 1, 16500);
     assert.ok(states > 8);
-    assert.ok(await ev("document.activeElement===tabs.firstChild && !stage.hidden && controlBtn.offsetHeight && modeBadge.innerText==='你已接管' && controlBtn.innerText==='交还'"));
-    await ev("tabs.firstChild.blur()");
+    assert.ok(await ev("document.activeElement===tabs.firstChild.firstChild && !stage.hidden && controlBtn.offsetHeight && modeBadge.innerText==='你已接管' && controlBtn.innerText==='交还'"));
+    await ev("tabs.firstChild.firstChild.blur()");
     await shot("desktop");
     await size(1280,720,false,true); await shot("desktop-dark");
     await size(1280,720,false);
@@ -247,6 +252,21 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     const hit = inputs.find(x => x.type === "click");
     assert.equal(hit.targetId, "1-1");
     assert.ok(Math.abs(hit.x - .5) < .002 && Math.abs(hit.y - .5) < .002);
+  });
+  await t.test("phone address editing survives polling and close switches to the remaining tab", async () => {
+    await size(375,812,true,true);
+    await shot("phone-address");
+    assert.ok(await ev("address.value==='http://192.168.31.2:8080/docs' && addressBar.scrollWidth<=innerWidth"));
+    await tap("#address");
+    await ev("address.value='192.168.31.2:9000/path'");
+    const before = states;
+    await until(() => states > before);
+    await key("Enter");
+    await until(() => inputs.some(x => x.action === "goto" && x.targetId === "1-1" && x.url === "192.168.31.2:9000/path"));
+    await tap(".closeTab"); await ready("1-2");
+    assert.ok(await ev("tabs.children.length===1 && document.querySelector('.closeTab').hidden"));
+    spaces[0] = task(1);
+    await size(1280,720,false); await load(); await ready("1-1");
   });
   await t.test("switch with repeated 502, retry and recovery never replays input", async () => {
     await size(390,844);
@@ -319,10 +339,10 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
       nextImage = null; await switchTo(2); await ready("2-1");
     }
     holdChange = [];
-    await tap("#tabs button:last-child"); await until(() => holdChange.length === 1);
+    await tap("#tabs .tabGroup:last-child .tab"); await until(() => holdChange.length === 1);
     await blocked(); await holdChange[0](false); holdChange = null;
     await ready("2-1");
-    await tap("#tabs button:last-child"); await ready("2-2");
+    await tap("#tabs .tabGroup:last-child .tab"); await ready("2-2");
     spaces[1].activeTargetId = "2-1";
     await ready("2-1");
     spaces.reverse(); await wait(1400);
@@ -335,10 +355,10 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await load(); await ready("1-1");
     await ev("controlBtn.focus()"); await key("Enter");
     await until("!stage.hidden && controlBtn.innerText==='交还' && document.activeElement===controlBtn");
-    await ev("tabs.lastChild.focus()"); await key("Enter"); await ready("1-2");
-    assert.ok(await ev("document.activeElement===tabs.lastChild"));
+    await ev("tabs.lastChild.firstChild.focus()"); await key("Enter"); await ready("1-2");
+    assert.ok(await ev("document.activeElement===tabs.lastChild.firstChild"));
     holdChange = [];
-    await ev("tabs.firstChild.focus()"); await key("Enter");
+    await ev("tabs.firstChild.firstChild.focus()"); await key("Enter");
     await until(() => holdChange.length);
     await ev("settingsBtn.focus()");
     await holdChange.shift()(); holdChange = null;
