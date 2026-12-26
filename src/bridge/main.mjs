@@ -529,7 +529,7 @@ async function main() {
           // C-6: close that profile's Chrome/hub before removing its data.
           await cdp.remove(profileId);
           const dir = path.join(fnbHome(), "profiles", safeProfile(profileId));
-          await rm(dir, { recursive: true, force: true }).catch(() => {});
+          await rm(dir, { recursive: true, force: true });
         },
         onTokenRevoked: async (token) => {
           // C-6: close the Chrome/hub for a token-only Profile once no other
@@ -543,7 +543,7 @@ async function main() {
           await bindingsRef.cleanupSpacesForCaller(revokedKey);
           if (state.profileTokenBound(profileId)) return;
           if (state.spaces().some((s) => s.profileId === profileId)) return;
-          await cdp.remove(profileId).catch(() => {});
+          await cdp.remove(profileId);
         },
         networkIsolated: () => networkIsolationAvailable(),
         onControlChange: (space, control, reason) => {

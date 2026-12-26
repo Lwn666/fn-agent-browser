@@ -119,7 +119,7 @@
   .guide .num { flex: none; width: 22px; font: 500 11px/22px var(--mono); color: var(--agent); letter-spacing: .02em; }
   .guide .step b { display: block; font-size: 13.5px; font-weight: 600; color: var(--text); }
   .guide .sub { margin-top: 3px; font-size: 12px; color: var(--faint); line-height: 1.55; }
-  .guide pre { margin: 8px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--pre-text); font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 190px; overflow: auto; }
+  .guide pre { margin: 8px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--pre-text); font: 11.5px/1.6 var(--mono); white-space: pre; max-height: 190px; overflow: auto; }
   .guide .btns { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
   .guide .btns button { flex: 1; min-height: 44px; padding: 8px; white-space: nowrap; }
 
@@ -180,7 +180,7 @@
   /* ---- in-page confirm (do not rely on window.confirm in the fnOS webview) ---- */
   #confirmMask { position: fixed; inset: 0; background: rgba(0, 0, 0, .58); display: none; z-index: 60; align-items: center; justify-content: center; }
   #confirmMask.open { display: flex; }
-  #confirmPanel { width: min(430px, 90vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
+  #confirmPanel { max-height: 92dvh; overflow: auto; width: min(430px, 90vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
   #confirmText { font-size: 14px; line-height: 1.6; margin-bottom: 12px; white-space: pre-wrap; word-break: break-word; }
   #confirmPanel .row-btns { display: flex; gap: 8px; justify-content: flex-end; }
 
@@ -319,7 +319,7 @@
       }
     }
   }
-  #toast { pointer-events: none; position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--toast-bg); border: 1px solid var(--line-2); color: var(--text); padding: 9px 15px; border-radius: 11px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+  #toast { overflow-wrap: anywhere; pointer-events: none; position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--toast-bg); border: 1px solid var(--line-2); color: var(--text); padding: 9px 15px; border-radius: 11px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
   /* Settings chrome stays outside the scrolling page. */
   #sheet { align-items: center; overflow: hidden; }
   #sheetBox {
@@ -366,8 +366,12 @@
   #sheetBody input[role=switch]:checked { background: var(--action); }
   #sheetBody input[role=switch]:checked::before { transform: translateX(18px); }
   #sheetBody summary { line-height: 44px; cursor: pointer; color: var(--blue); }
-  #sheetBody .token-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+  #sheetBody .token-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
   #sheetBody .token-row .uid { margin: 0; text-align: left; }
+  #sheetBody .user-row button { flex: none; white-space: nowrap; margin-left: auto; }
+  #confirmPanel label { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 16px; }
+  #confirmPanel label[hidden] { display: none; }
+  #deleteBound { flex: none; width: 18px; height: 18px; }
   .token-row button { grid-area: 1 / 2 / 3; }
   #sheetBody #tokenNew:not(:empty) { margin-top: 16px; }
   .settings-hero { text-align: center; padding: 16px 0; }
@@ -398,6 +402,20 @@
     #sheetGrip { display: grid; place-items: center; height: 22px; touch-action: none; cursor: grab; }
     #sheetGrip::before { content: ""; width: 38px; height: 5px; background: var(--faint); border-radius: 4px; }
     #sheetBox #sheetClose { top: 24px; }
+  }
+  #reader { position: fixed; inset: 0; z-index: 35; background: var(--mask); display: none; align-items: center; justify-content: center; }
+  #reader.open { display: flex; }
+  #readerBox { display: flex; flex-direction: column; width: min(840px, 96vw); height: 90vh; height: 90dvh; background: var(--panel); border-radius: 20px; overflow: hidden; }
+  #readerBar { display: flex; flex: none; gap: 8px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  #readerBar h2 { margin: 0 auto 0 4px; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #readerBar button { flex: none; min-height: 44px; min-width: 44px; white-space: nowrap; }
+  #readerClose { font-size: 24px; padding: 0; border: none; background: transparent; }
+  #readerBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; padding: 20px clamp(18px, 5vw, 56px) 32px; font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+  #readerBody h3 { margin: 0; font-size: 19px; line-height: 1.55; }
+  #readerBody code { font: .9em var(--mono); background: var(--ink); border-radius: 4px; padding: 1px 3px; }
+  #readerBody pre { padding: 12px; background: var(--ink); font: 14px/1.65 var(--mono); white-space: pre-wrap; border-radius: 10px; margin: 0; }
+  @media (max-width: 640px), (max-height: 500px) {
+    #readerBox { width: 100%; height: 100%; border-radius: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
   }
 </style>
 </head>
@@ -459,7 +477,7 @@
       <div class="guide">
         <h3>还没有 Agent 任务</h3>
         <p>Agent 创建任务空间后，这里会实时显示它正在看的页面，你可以随时接管操作。</p>
-        <div class="step"><span class="num">01</span><div><b>授权本机用户，或创建远程令牌</b><div class="sub">在「设置」中选择本机授权或远程令牌。</div></div></div>
+        <div class="step"><span class="num">01</span><div><b>授权本机用户，或创建远程令牌</b><div class="sub">本机使用系统账号，远程接入请妥善保管令牌。</div></div></div>
         <div class="step"><span class="num">02</span><div><b>让 Agent 运行接入命令</b><pre id="guideCmd"></pre></div></div>
         <div class="step"><span class="num">03</span><div><b>回到这里观察或接管</b><div class="sub">点「接管」后可触屏、键盘、鼠标操作，交还后 Agent 继续。</div></div></div>
         <div class="btns">
@@ -534,9 +552,20 @@
     <div id="helpBody"></div>
   </div>
 </div>
+<div id="reader" role="dialog" aria-modal="true" aria-labelledby="readerTitle">
+  <div id="readerBox">
+    <div id="readerBar">
+      <h2 id="readerTitle"></h2>
+      <button class="ghost" id="readerCopy">复制全文</button>
+      <button id="readerClose" aria-label="关闭阅读视图">×</button>
+    </div>
+    <div id="readerBody" tabindex="0"></div>
+  </div>
+</div>
 <div id="confirmMask" role="presentation">
   <div id="confirmPanel" role="alertdialog" aria-modal="true" aria-label="请确认">
     <div id="confirmText"></div>
+    <label hidden id="cleanupOption"><input type="checkbox" id="deleteBound">同时永久删除专属浏览器环境、Cookie、登录态和缓存，无法恢复</label>
     <div class="row-btns">
       <button class="ghost" id="confirmCancel">取消</button>
       <button class="primary" id="confirmOk">确认</button>
@@ -591,7 +620,8 @@
     // the keyboard up must not keep the landscape bars pinned forever.
     return pointers.size > 0 || drag !== null ||
       $("morePanel").classList.contains("open") || $("sheet").classList.contains("open") ||
-      $("helpSheet").classList.contains("open") || $("copyPanel").classList.contains("open") ||
+      $("helpSheet").classList.contains("open") || $("reader").classList.contains("open") ||
+      $("copyPanel").classList.contains("open") ||
       isKeyboardOpen();
   }
   function setChromeHidden(hidden) {
@@ -640,7 +670,7 @@
   function noteChromeInteraction() {
     if (chromePinned && !chromeHidden) scheduleChromeIdleHide();
   }
-  ["topChrome", "morePanel", "copyPanel", "sheet", "helpSheet"].forEach(function (id) {
+  ["topChrome", "morePanel", "copyPanel", "sheet", "helpSheet", "reader"].forEach(function (id) {
     var el = $(id);
     if (el) el.addEventListener("pointerdown", noteChromeInteraction, true);
   });
@@ -648,7 +678,7 @@
   function fmtTime(iso, withDate) {
     if (!iso) return "";
     var d = new Date(iso);
-    if (isNaN(d.getTime())) return String(iso).slice(11, 19);
+    if (isNaN(d.getTime())) return "时间未知";
     function p(n) { return String(n).padStart(2, "0"); }
     var clock = p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
     return withDate ? (p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + clock) : clock;
@@ -666,7 +696,7 @@
   var dialogs = [];
   function topDialog() { return dialogs[dialogs.length - 1]; }
   function syncDialogs() {
-    [app, ime, $("sheet"), $("helpSheet"), $("morePanel"), $("copyPanel"), $("confirmMask")].forEach(function (el) {
+    [app, ime, $("sheet"), $("helpSheet"), $("reader"), $("morePanel"), $("copyPanel"), $("confirmMask")].forEach(function (el) {
       el.inert = !!topDialog() && el !== topDialog();
     });
   }
@@ -712,7 +742,9 @@
 
   // In-page confirmation: fnOS webviews may swallow/always-deny window.confirm.
   var confirmAction = null;
-  function showConfirm(text, onOk, okLabel) {
+  function showConfirm(text, onOk, okLabel, canClean) {
+    $("cleanupOption").hidden = !canClean;
+    $("deleteBound").checked = false;
     $("confirmText").textContent = text;
     $("confirmOk").textContent = okLabel || "确认";
     confirmAction = onOk;
@@ -1114,12 +1146,12 @@
       el.title = tab.title || tab.url || "新标签";
       setText(el, el.title);
     });
-    var key = showSpace ? selectedId + ":" + currentTarget(space) : "";
+    setText($("hintText"), !ready ? "输入已暂停" : user ? "可操作" : "仅查看");
+    var key = showSpace ? selectedId + ":" + currentTarget(space) + ":" + ready : "";
     if (tabs.dataset.active !== key) {
       tabs.dataset.active = key;
       revealTab(tabs.querySelector(".active"));
     }
-    setText($("hintText"), !ready ? "输入已暂停" : user ? "可操作" : "仅查看");
     $("hintIcon").setAttribute("href", !ready ? "#i-reload" : user ? "#i-cursor" : "#i-eye");
     stage.hidden = !ready;
     $("empty").hidden = !idle;
@@ -2170,16 +2202,19 @@
     });
   }
   function copyText(text, okMsg, btn) {
-    var old = btn ? btn.textContent : "";
+    var old = btn ? btn.dataset.copyLabel || btn.textContent : "";
     var done = function () {
-      toast(okMsg || "已复制");
+      if (btn !== $("readerCopy")) toast(okMsg || "已复制");
       if (btn) {
+        btn.dataset.copyLabel = old;
         btn.textContent = "已复制 ✓";
-        setTimeout(function () { btn.textContent = old; }, 1400);
+        clearTimeout(btn.copyTimer);
+        btn.copyTimer = setTimeout(function () { btn.textContent = old; delete btn.dataset.copyLabel; }, 1400);
       }
     };
     var manual = function () {
       if (btn) btn.textContent = old;
+      if (btn === $("readerCopy")) return toast("自动复制失败，请长按正文选择并复制");
       // Last resort: show the text in a visible selectable box so it can be long-pressed.
       openCopyPanel(text);
       toast("自动复制失败，请长按文字手动复制");
@@ -2256,9 +2291,11 @@
     renderSheet();
   }
   function closeSheet() {
+    $("toast").style.display = "none";
     drag = null;
     $("sheetBox").style.transform = "";
     hideDialog("sheet");
+    if ($("tokenNew")) $("tokenNew").replaceChildren();
     if (!$("morePanel").classList.contains("open")) $("sheetMask").classList.remove("open");
   }
   function mcpHostPort() {
@@ -2307,27 +2344,21 @@
       '<p class="field-label">方式二：stdio（本机或同网机器，无需开启 MCP 服务）</p>' +
       '<pre id="mcpStdioCmd">' + escHtml(q.stdio) + "</pre>" +
       '<div class="btn-row"><button class="ghost sm" id="copyMcpStdio">复制命令</button><button class="ghost sm" id="copyMcpCodex">复制 Codex 配置</button></div>' +
-      "<p>把 <code>&lt;令牌&gt;</code> 换成「远程令牌」里创建的一次性令牌。HTTP 方式默认只监听 NAS 本机；远程机器接入请在「设置 → 安全 → MCP 服务」打开局域网开关（或使用 Tailscale / SSH 隧道）。敏感工具（evaluate / cdp / Cookie / Storage / route / 视口 / PDF）默认关闭，需要时在设置里单独打开。</p>" +
+      "<p>把 <code>&lt;令牌&gt;</code> 换成「令牌」里创建的一次性令牌。HTTP 方式默认只监听 NAS 本机；远程机器接入请在「设置 → 安全 → MCP 服务」打开局域网开关（或使用 Tailscale / SSH 隧道）。敏感工具（evaluate / cdp / Cookie / Storage / route / 视口 / PDF）默认关闭，需要时在设置里单独打开。</p>" +
       '<div class="btn-row"><button class="ghost" id="helpToMcpSettings">MCP 设置</button><button class="ghost" id="helpToTokens2">去创建令牌</button></div>';
   }
   function openHelp() {
     closeMore();
     showDialog("helpSheet", "helpClose");
     var box = $("helpBody");
-    box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、常见问题）见应用目录 <code>docs/README.md</code>（随包自带）；隐私与数据处理见 <code>docs/PRIVACY.md</code>。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 远程令牌」创建后得到的令牌替换）。</p>" +
+    box.innerHTML = "<h2>帮助</h2><p>完整使用说明（安装、接入、手机操作、常见问题）见应用目录 <code>docs/README.md</code>（随包自带）；隐私与数据处理见 <code>docs/PRIVACY.md</code>。下面是 Agent 接入命令（远程命令里的 <code>&lt;令牌&gt;</code> 请用「设置 → 令牌」创建后得到的令牌替换）。</p>" +
       '<pre id="helpCmd">加载中…</pre>' +
       '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
-      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：先到「设置 → 安全」打开「允许局域网其他设备访问远程端口」，再到「远程令牌」创建令牌，点「复制接入命令（含令牌）」一次复制即可。<br>Agent 技能说明：点「复制 Agent 技能说明」贴给 Agent；或在 NAS 上运行 <code>fn-agent-browser skill</code>（已授权用户）；应用目录里也有 <code>skill/SKILL.md</code>。</p>" +
+      "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：先到「设置 → 安全」打开「允许局域网其他设备访问远程端口」，再到「设置 → 令牌」创建令牌，点「复制接入命令（含令牌）」一次复制即可。<br>Agent 技能说明：点「复制 Agent 技能说明」贴给 Agent；或在 NAS 上运行 <code>fn-agent-browser skill</code>（已授权用户）；应用目录里也有 <code>skill/SKILL.md</code>。</p>" +
       mcpQuickHtml() +
       '<div class="btn-row"><button class="ghost" id="helpDocReadme">阅读完整说明</button><button class="ghost" id="helpDocPrivacy">阅读隐私说明</button></div>';
-    function openDoc(name) {
-      api("docs/" + encodeURIComponent(name)).then(function (d) {
-        if (d && typeof d.text === "string") openCopyPanel(d.text);
-        else toast("文档读取失败");
-      }).catch(function (e) { toast((e && e.message) || "文档读取失败"); });
-    }
-    var hdr = $("helpDocReadme"); if (hdr) hdr.addEventListener("click", function () { openDoc("README.md"); });
-    var hdp = $("helpDocPrivacy"); if (hdp) hdp.addEventListener("click", function () { openDoc("PRIVACY.md"); });
+    $("helpDocReadme").onclick = function () { openDoc("README.md", "完整说明", this); };
+    $("helpDocPrivacy").onclick = function () { openDoc("PRIVACY.md", "隐私说明", this); };
     loadHelp().then(function () {
       var el = $("helpCmd");
       if (el) el.textContent = $("guideCmd").textContent || "fn-agent-browser nodejs";
@@ -2354,13 +2385,80 @@
     $("copyMcpStdio").addEventListener("click", function () { copyText(q.stdio, "stdio 命令已复制", this); });
     $("copyMcpCodex").addEventListener("click", function () { copyText(q.codex, "Codex 配置已复制", this); });
   }
-  function closeHelp() { hideDialog("helpSheet"); }
+  function appendDocLine(parent, line) {
+    var start = 0;
+    line.replace(/`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)/g, function (match, code, bold, linkText, linkUrl, offset) {
+      parent.append(line.slice(start, offset));
+      if (code) {
+        var cnode = document.createElement("code");
+        cnode.textContent = code;
+        parent.appendChild(cnode);
+      } else if (bold) {
+        var bnode = document.createElement("strong");
+        appendDocLine(bnode, bold);
+        parent.appendChild(bnode);
+      } else {
+        appendDocLine(parent, linkText);
+        if (linkUrl && linkUrl !== linkText && !/^`.*`$/.test(linkText)) {
+          parent.append(" (" + linkUrl + ")");
+        }
+      }
+      start = offset + match.length;
+      return match;
+    });
+    parent.append(line.slice(start));
+  }
+  var readerRequest = 0;
+  function openDoc(name, title, opener) {
+    var request = ++readerRequest, body = $("readerBody"), copy = $("readerCopy");
+    clearTimeout(copy.copyTimer);
+    delete copy.dataset.copyLabel;
+    $("readerTitle").textContent = title;
+    body.textContent = "正在读取…";
+    copy.disabled = true;
+    copy.textContent = "复制全文";
+    showDialog("reader", "readerClose");
+    $("reader").opener = opener;
+    body.scrollTop = 0;
+    api("docs/" + encodeURIComponent(name)).then(function (d) {
+      if (request !== readerRequest) return;
+      if (typeof d.text !== "string" || !d.text.trim()) throw new Error();
+      // Recognize a small Markdown subset. Never execute embedded HTML.
+      body.replaceChildren();
+      var code = null;
+      d.text.split(/\r?\n/).forEach(function (line) {
+        if (line.startsWith("```")) {
+          code = code ? null : body.appendChild(document.createElement("pre"));
+        } else if (code) code.append(line + "\n");
+        else if (/^#{1,6} /.test(line)) body.appendChild(document.createElement("h3")).textContent = line.replace(/^#+ /, "");
+        else appendDocLine(body, line + "\n");
+      });
+      copy.disabled = false;
+      copy.onclick = function () { copyText(d.text, "全文已复制", copy); };
+    }).catch(function () {
+      if (request === readerRequest) body.textContent = "文档读取失败，请关闭后重试。";
+    });
+  }
+  function closeReader() {
+    readerRequest++;
+    var copy = $("readerCopy");
+    clearTimeout(copy.copyTimer);
+    delete copy.dataset.copyLabel;
+    copy.textContent = "复制全文";
+    hideDialog("reader");
+    copy.onclick = null;
+    $("readerBody").replaceChildren();
+  }
+  $("readerClose").onclick = closeReader;
+  $("reader").onclick = function (e) { if (e.target === this) closeReader(); };
+  function closeHelp() { closeReader(); hideDialog("helpSheet"); }
   $("helpClose").addEventListener("click", closeHelp);
   $("helpSheet").addEventListener("click", function (e) { if (e.target === $("helpSheet")) closeHelp(); });
   document.addEventListener("keydown", function (e) {
     if (e.isComposing || (e.key !== "Escape" && e.key !== "Esc")) return;
     if ($("confirmMask").classList.contains("open")) closeConfirm(false);
     else if ($("copyPanel").classList.contains("open")) hideDialog("copyPanel");
+    else if ($("reader").classList.contains("open")) closeReader();
     else if ($("helpSheet").classList.contains("open")) closeHelp();
     else if ($("sheet").classList.contains("open")) closeSheet();
     else if ($("morePanel").classList.contains("open")) closeMore();
@@ -2391,6 +2489,7 @@
   function stopDrag(e) {
     if (!drag || drag.id !== e.pointerId) return;
     var dismiss = e.type === "pointerup" && e.clientY - drag.y > 72;
+    $("toast").style.display = "none";
     drag = null;
     $("sheetBox").style.transform = "";
     if (dismiss) closeSheet();
@@ -2426,6 +2525,7 @@
     var box = $("sheetBody"), same = box.dataset.page === sheetTab;
     var scroll = same ? box.scrollTop : 0;
     var focus = same && $("sheetBox").contains(document.activeElement) && document.activeElement.id;
+    if (!same) $("toast").style.display = "none";
     box.dataset.page = sheetTab;
     $("sheetActions").replaceChildren();
     renderSheetPage();
@@ -2459,22 +2559,35 @@
       return;
     }
     if (sheetTab === "tokens") {
+      var groups = environmentGroups(state);
       var list = (state.tokens || []).map(function (t) {
-        return '<div class="user-row token-row settings-card"><span>' + escHtml(t.name) + '</span><span class="uid">' +
-          (t.profileName ? "Profile: " + escHtml(t.profileName) + " · " : "") +
-          (t.lastUsedAt ? "最近 " + escHtml(fmtTime(t.lastUsedAt, true)) : "未使用") +
+        var p = groups.unique(t.profileId);
+        var tn = t.name || "";
+        var binding = !p || p.isDefault ? "绑定待核实" :
+          tn && (p.name === ("远程：" + tn).slice(0, 60) || p.name === "远程：" + tn || p.name === tn) ? "同名" : p.name;
+        if (groups.bound(t.profileId).length > 1) binding += "（共享）";
+        return '<div class="user-row token-row settings-card"><span>' + escHtml(tn || "未命名令牌") + '</span><span class="uid">浏览器环境 · ' +
+          escHtml(binding) + '<br>' + (t.lastUsedAt ? "最近使用 " + escHtml(fmtTime(t.lastUsedAt, true)) : "尚未使用") +
           '</span><button class="ghost sm" data-revoke="' + escHtml(t.id) + '">吊销</button></div>';
       }).join("");
       var port = state.remotePort || 18770;
       var host = (location.host || "NAS").split(":")[0];
       box.innerHTML = "<h2>远程 Agent 令牌</h2><p>远程机器用令牌通过端口 " + port + " 驱动浏览器。令牌只在创建时显示一次，服务端只存哈希。</p>" +
-        '<p class="warn">令牌允许远程执行任意 Node 脚本。只交给可信的 Agent，不用时及时吊销。</p><details class="settings-card"><summary>风险与隔离详情</summary><p>注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份运行；远程脚本在独立网络命名空间与 Node 权限模型下运行，不能直连网络、读不到应用私有数据与浏览器 Profile），请只发给可信的 Agent，不用时及时吊销。每个令牌绑定独立的浏览器 Profile，看不到本机默认 Profile 的登录态；吊销令牌会关闭对应 Chrome，但保留 Profile 目录与登录态，需要彻底删除请到「安全 → 浏览器 Profile」删除。</p></details>' +
-        (list || '<p class="muted">还没有令牌</p>') +
-        '<div class="btn-row"><input class="field grow" id="tokenName" placeholder="令牌名称，如 laptop-agent"><button class="primary" id="tokenCreate">创建</button></div>' +
+        '<p class="warn">令牌允许远程执行任意 Node 脚本。只交给可信的 Agent，不用时及时吊销。</p><details class="settings-card"><summary>风险与隔离详情</summary><p>脚本以 fn-agent-browser 用户身份运行，受 Node 权限模型限制，不能直接读取应用私有数据和浏览器环境。' +
+        (state.networkIsolated === true ? "独立网络命名空间阻止脚本直连网络。" : "网络隔离未确认，请在安全页检查。") +
+        '新令牌默认使用独立浏览器环境，无法访问本机默认登录态。吊销默认保留数据。</p></details>' +
+        '<h2>有效令牌</h2>' + (list || '<p class="muted">还没有令牌</p>') +
+        '<div class="btn-row"><input class="field grow" id="tokenName" maxlength="60" placeholder="令牌名称，如 laptop-agent"><button class="primary" id="tokenCreate">创建</button></div>' +
         '<div id="tokenNew"></div>' +
+        (groups.retained.length ? '<h2>吊销后保留的远程浏览器环境</h2><p>仍保存 Cookie 和登录态。删除后无法恢复。</p><div class="settings-card">' +
+          groups.retained.map(function (p) { return environmentRow(p, false); }).join("") + '</div>' : "") +
+        (groups.unknown.length ? '<h2>关联待核实</h2><p>无法确认来源或绑定，已禁止删除。</p><div class="settings-card">' +
+          groups.unknown.map(function (p) { return environmentRow(p, true); }).join("") + '</div>' : "") +
+        '<p class="field-label">接入示例</p>' +
         '<div class="settings-card"><pre id="tokenExample">fn-agent-browser nodejs --remote ' + escHtml(host) + ":" + port + " --token &lt;令牌&gt; &lt;&lt;'JS'\n" +
         "console.log(await listTaskSpaces());\nJS</pre>" +
         '<button class="ghost" id="copyExample">复制示例命令</button></div>';
+      bindDeletes(box);
       $("copyExample").onclick = function () { copyText($("tokenExample").textContent, "示例命令已复制", this); };
       $("tokenCreate").addEventListener("click", createToken);
       Array.prototype.forEach.call(box.querySelectorAll("[data-revoke]"), function (b) {
@@ -2489,7 +2602,7 @@
         '</section><h2>文件</h2><section class="settings-card">' +
         '<label class="user-row"><input type="checkbox" role="switch" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
         '<label class="field-label" for="downloadDir">下载目录</label>' +
-        '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="已授权共享目录（清空恢复默认）"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
+        '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="留空恢复默认"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
         '<p id="dirStatus" role="status"></p><button class="ghost sm" id="restoreDir" hidden>恢复生效值</button>' +
         '<div class="btn-row"><button class="primary" id="pickSharedFolder">选择文件夹授权…</button><button class="ghost" id="refreshSharedPaths">刷新授权列表</button></div>' +
         '<div class="shared-list" id="sharedPathList"></div>' +
@@ -2511,12 +2624,12 @@
             '</select><button class="primary" id="saveUa">应用 UA / 视口</button></div>' +
             '<p>默认联动切换视口与触控（Android 412×915、iPhone 390×844、iPad 820×1180；默认预设恢复 Chrome 默认并清除视口/触控模拟），切完可刷新页面；不影响 Cookie/登录态。Agent 也可用 page.setUserAgent(...) / page.resetUserAgent() 或 MCP 的 set_user_agent / reset_user_agent 操作同一空间。</p>';
         })() +
-        '<p class="field-label">浏览器 Profile（独立 Cookie / 登录态）</p>' +
+        '<p class="field-label">浏览器环境（独立 Cookie / 登录态）</p>' +
         '<div id="profileList"></div>' +
-        '<div class="btn-row"><input class="field grow" id="profileName" placeholder="新 Profile 名称，如 工作账号"><button class="ghost" id="profileCreate">新建</button></div>' +
+        '<div class="btn-row"><input class="field grow" id="profileName" maxlength="60" placeholder="新浏览器环境名称，如 工作账号"><button class="ghost" id="profileCreate">新建</button></div>' +
         '</section><h2>远程脚本隔离</h2><section class="settings-card">' +
         "<p>" + (state.networkIsolated === false
-          ? "⚠ unshare -rn 不可用：远程宿主未被隔离在网络命名空间（仍受 Node 权限模型与独立 Profile 限制），请勿把令牌发给不可信 Agent。"
+          ? "⚠ unshare -rn 不可用：远程宿主未被隔离在网络命名空间（仍受 Node 权限模型与独立浏览器环境限制），请勿把令牌发给不可信 Agent。"
           : state.networkIsolated === true
             ? "已启用：远程宿主运行在独立网络命名空间（unshare -rn）与 Node 权限模型下。"
             : "状态未知（重启或 bridgeInfo 后查看）。") + "</p>" +
@@ -2587,14 +2700,29 @@
     }
     if (sheetTab === "audit") {
       var entries = state.auditTail || state.audit || [];
+      var eventLabels = {
+        "admin.authorized": "更新本机授权",
+        "admin.loopback": "更新回环访问",
+        "admin.files": "更新文件传输设置",
+        "admin.shared.remove": "移除共享目录授权",
+        "admin.profile.create": "新建浏览器环境",
+        "admin.profile.delete": "删除浏览器环境",
+        "admin.mcp": "更新 MCP 设置",
+        "admin.remote_lan": "更新远程局域网访问",
+        "admin.token.create": "创建令牌",
+        "admin.token.revoke": "吊销令牌",
+        "takeover.hand-off": "接管任务",
+        "takeover.hand-back": "交还任务"
+      };
       var lines = entries.slice(-80).reverse().map(function (e) {
         var who = e.callerName || "";
-        var what = e.event || "";
-        if (e.method) what += " " + e.method;
-        if (e.spaceName) what += " [" + e.spaceName + "]";
-        else if (e.name) what += " [" + e.name + "]";
+        var rawEvent = e.event || "";
+        var what = Object.prototype.hasOwnProperty.call(eventLabels, rawEvent) ? eventLabels[rawEvent] : rawEvent;
+        if (e.method && e.method !== what && e.method !== rawEvent) what += " " + e.method;
+        var subject = e.spaceName || e.name;
+        if (subject && subject !== who) what += " [" + subject + "]";
         if (e.ok === false && e.code) what += " → " + e.code;
-        return "<li><time>" + escHtml(fmtTime(e.at, true)) + "</time>" + escHtml((who || "—") + " · " + what) + "</li>";
+        return "<li><time>" + escHtml(fmtTime(e.at, true)) + "</time>" + escHtml((who ? who + " · " : "") + what) + "</li>";
       }).join("");
       box.innerHTML = lines ? '<h2>操作日志</h2><p>最近的接入、空间与接管操作。</p><ol class="timeline settings-card">' + lines + '</ol>' :
         '<div class="settings-hero settings-empty"><svg class="ico" aria-hidden="true"><use href="#i-reload"/></svg>暂无操作日志<p>接入、空间与接管操作将显示在这里。</p></div>';
@@ -2621,27 +2749,37 @@
     Array.prototype.forEach.call(document.querySelectorAll("#sheetBody input[data-uid]"), function (cb) {
       if (cb.checked) uids.push(Number(cb.getAttribute("data-uid")));
     });
-    String($("extraUids").value || "").split(/[^0-9]+/).forEach(function (part) { if (part !== "") uids.push(Number(part)); });
+    var extra = $("extraUids").value.trim().split(/[,，\s]+/).filter(Boolean);
+    if (extra.some(function (part) { return !/^\d+$/.test(part) || !Number.isSafeInteger(Number(part)); })) {
+      return toast("UID 必须是非负整数，请用逗号分隔");
+    }
+    uids = Array.from(new Set(uids.concat(extra.map(Number))));
     var submitted = new Map(drafts);
+    $("saveAuth").disabled = true;
     api("authorized", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uids: uids }) })
       .then(function (d) {
+        if (!Array.isArray(d.authorizedUids)) throw new Error("授权结果未确认，请刷新核实");
         state.authorizedUids = d.authorizedUids;
         submitted.forEach(function (value, key) {
           if ((key === "extraUids" || key.startsWith("uid:")) && drafts.get(key) === value) drafts.delete(key);
         });
+        if (sheetTab === "auth") renderSheet();
         toast("授权已保存");
       })
-      .catch(function (e) { toast(e.message); });
+      .catch(function (e) { toast(e.message); })
+      .finally(function () { if ($("saveAuth")) $("saveAuth").disabled = false; });
   }
   function createToken() {
     var name = $("tokenName").value;
+    $("tokenCreate").disabled = true;
     api("tokens", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name }) })
       .then(function (d) {
         if (drafts.get("tokenName") === name) drafts.delete("tokenName");
         state.tokens = d.tokens;
+        if (d.profiles) state.profiles = d.profiles;
         renderSheet();
         var box = $("tokenNew");
-        if (box) {
+        if (box && $("sheet").classList.contains("open")) {
           var port = state.remotePort || 18770;
           var host = (location.host || "NAS").split(":")[0];
           var q = mcpQuickCommands();
@@ -2663,18 +2801,80 @@
           $("copyMcpJsonTok").addEventListener("click", function () { copyText(httpJson, "JSON 配置已复制", this); });
           $("copyMcpStdioTok").addEventListener("click", function () { copyText(stdioCmd, "stdio 命令已复制", this); });
           $("copyMcpCodexTok").addEventListener("click", function () { copyText(codexCfg, "Codex 配置已复制", this); });
-        }
+        } else toast("令牌已创建，但未显示密钥，请吊销后重新创建");
       })
-      .catch(function (e) { toast(e.message); });
+      .catch(function (e) { toast(e.message); })
+      .finally(function () { if ($("tokenCreate")) $("tokenCreate").disabled = false; });
+  }
+  // Generated IDs encode origin. Names are editable and only used for display.
+  function environmentGroups(data) {
+    var profiles = Array.isArray(data.profiles) ? data.profiles : [], tokens = Array.isArray(data.tokens) ? data.tokens : [];
+    var complete = Array.isArray(data.tokens) && tokens.every(function (t) {
+      return t && typeof t.id === "string" && t.id && typeof t.profileId === "string" && t.profileId && t.profileId !== "default";
+    });
+    function unique(id) {
+      var matches = profiles.filter(function (p) { return p && p.id === id; });
+      return matches.length === 1 ? matches[0] : null;
+    }
+    function bound(id) { return tokens.filter(function (t) { return t && t.profileId === id; }); }
+    var groups = { local: [], retained: [], unknown: [], unique: unique, bound: bound };
+    profiles.forEach(function (p) {
+      if (!p || typeof p.id !== "string" || !p.id) groups.unknown.push({ id: "", name: (p && p.name) || "异常记录" });
+      else if (!unique(p.id)) groups.unknown.push(p);
+      else if (p.id === "default") {
+        if (p.isDefault === false) groups.unknown.push(p);
+        else groups.local.push(p);
+      } else if (!complete || p.isDefault) groups.unknown.push(p);
+      else if (/^p-[0-9a-f]{8}$/.test(p.id)) groups.local.push(p);
+      else if (!/^token-[0-9a-f]{12}$/.test(p.id)) groups.unknown.push(p);
+      else if (!bound(p.id).length) groups.retained.push(p);
+    });
+    return groups;
+  }
+  function canCleanToken(data, tok) {
+    var groups = environmentGroups(data);
+    return data.tokens.filter(function (t) { return t.id === tok.id; }).length === 1 &&
+      /^token-[0-9a-f]{12}$/.test(tok.profileId) && tok.profileId === "token-" + tok.id &&
+      !!groups.unique(tok.profileId) && groups.bound(tok.profileId).length === 1 &&
+      !groups.unknown.includes(groups.unique(tok.profileId));
+  }
+  function cleanupConfirmed(d, tok) {
+    return d.ok === true && d.cleanupFailed === false && d.revokedProfileId === tok.profileId &&
+      Array.isArray(d.tokens) && !d.tokens.some(function (t) { return t.id === tok.id; }) &&
+      environmentGroups(d).retained.some(function (p) { return p.id === tok.profileId; });
+  }
+  async function removeEnvironment(id) {
+    var d = await api("profiles/" + encodeURIComponent(id), { method: "DELETE" });
+    if (d.ok !== true || !Array.isArray(d.profiles) || d.profiles.some(function (p) { return p.id === id; })) {
+      throw new Error("删除结果未确认，请刷新核实");
+    }
+    state.profiles = d.profiles;
+    renderSheet();
   }
   function revokeToken(id) {
-    var tok = (state.tokens || []).filter(function (t) { return t && t.id === id; })[0];
-    var label = tok && tok.name ? "「" + tok.name + "」" : id;
-    showConfirm("确定吊销令牌 " + label + "？使用它的 Agent 将立即失去访问，且无法恢复（需重新创建令牌）。", function () {
-      api("tokens/" + encodeURIComponent(id), { method: "DELETE" })
-        .then(function (d) { state.tokens = d.tokens; renderSheet(); toast("令牌已吊销"); })
-        .catch(function (e) { toast(e.message); });
-    }, "确认吊销");
+    var tok = (state.tokens || []).find(function (t) { return t.id === id; });
+    if (!tok) return toast("令牌状态已变化，请刷新");
+    var eligible = canCleanToken(state, tok);
+    showConfirm("确定吊销令牌「" + (tok.name || "未命名令牌") + "」？Agent 将失去访问权限，无法恢复。" +
+      (eligible ? "默认保留浏览器环境和登录态。" : "浏览器环境将保留。"), async function () {
+      var clean = eligible && $("deleteBound").checked;
+      try {
+        var d = await api("tokens/" + encodeURIComponent(id), { method: "DELETE" });
+        if (d.ok !== true || !Array.isArray(d.tokens) || d.tokens.some(function (t) { return t.id === id; })) {
+          throw new Error("请刷新核实");
+        }
+        state.tokens = d.tokens;
+        if (Array.isArray(d.profiles)) state.profiles = d.profiles;
+        renderSheet();
+      } catch (e) { return toast("吊销未确认，未执行删除：" + e.message); }
+      if (d.cleanupFailed) return toast("令牌已吊销，任务清理未完成，未删除浏览器环境");
+      if (!clean) return toast("令牌已吊销，浏览器环境已保留");
+      if (!cleanupConfirmed(d, tok)) return toast("令牌已吊销，无法确认解绑，未删除浏览器环境");
+      try {
+        await removeEnvironment(tok.profileId);
+        toast("令牌已吊销，浏览器环境已删除");
+      } catch (e) { toast("令牌已吊销，浏览器环境删除未确认：" + e.message); }
+    }, "确认吊销", eligible);
   }
   var directoryDraft = null, directoryError = "", savingDirectory = false;
   function updateDirectoryStatus() {
@@ -2954,27 +3154,36 @@
     if (!ev.data || ev.data.type !== "fnab:auth-result") return;
     handleAuthResult(ev.data.result);
   });
+  function environmentRow(p, locked) {
+    var label = p.name || "未命名环境";
+    var stamp = p.createdAt ? "创建于 " + fmtTime(p.createdAt, true) : "";
+    return '<div class="user-row token-row"><span>' + escHtml(label) + '</span><span class="uid">' +
+      escHtml(locked ? "待核实" : stamp) + '</span>' +
+      (locked ? "" : '<button class="ghost sm" data-del-profile="' + escHtml(p.id) + '">删除</button>') + '</div>';
+  }
+  function bindDeletes(el) {
+    el.querySelectorAll("[data-del-profile]").forEach(function (b) {
+      b.addEventListener("click", function () { deleteProfile(b.dataset.delProfile); });
+    });
+  }
   function renderProfileList() {
     var el = $("profileList");
     if (!el) return;
-    var profiles = state.profiles || [{ id: "default", name: "Default", isDefault: true }];
-    // H1: profiles bound to a remote token cannot be deleted (the token would
-    // fall back to the default profile); hide the delete button and say why.
-    var bound = {};
-    (state.tokens || []).forEach(function (t) { if (t && t.profileId) bound[t.profileId] = true; });
-    el.innerHTML = profiles.map(function (p) {
-      var locked = !p.isDefault && bound[p.id];
-      return '<div class="user-row"><span>' + escHtml(p.name) + '</span><span class="uid">' + escHtml(p.id) + (p.isDefault ? " · 默认" : "") +
-        (locked ? " · 绑定远程令牌" : "") + '</span>' +
-        (p.isDefault || locked ? "" : '<button class="ghost sm" data-del-profile="' + escHtml(p.id) + '">删除</button>') + '</div>';
-    }).join("");
-    Array.prototype.forEach.call(el.querySelectorAll("[data-del-profile]"), function (b) {
-      b.addEventListener("click", function () { deleteProfile(b.getAttribute("data-del-profile")); });
-    });
+    if (!Array.isArray(state.profiles)) {
+      el.innerHTML = '<div class="user-row"><span>浏览器环境状态待核实</span></div>';
+      return;
+    }
+    var groups = environmentGroups(state);
+    el.innerHTML = groups.local.map(function (p) {
+      if (p.id === "default") return '<div class="user-row">本机默认</div>';
+      if (groups.bound(p.id).length) return '<div class="user-row token-row"><span>' + escHtml(p.name) + '</span><span class="uid">绑定远程令牌</span></div>';
+      return environmentRow(p, false);
+    }).join("") || '<div class="user-row"><span>暂无可确认的本地浏览器环境</span></div>';
+    bindDeletes(el);
   }
   function createProfile() {
     var name = ($("profileName").value || "").trim();
-    if (!name) { toast("先填 Profile 名称"); return; }
+    if (!name) { toast("先填写浏览器环境名称"); return; }
     api("profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name }) })
       .then(function (d) {
         state.profiles = d.profiles || [];
@@ -2983,15 +3192,16 @@
           if ($("profileName")) $("profileName").value = "";
         }
         renderProfileList();
-        toast("已新建 Profile：" + name);
+        toast("已新建浏览器环境");
       })
       .catch(function (e) { toast(e.message); });
   }
   function deleteProfile(id) {
-    var prof = (state.profiles || []).filter(function (p) { return p && p.id === id; })[0];
-    showConfirm("确定删除浏览器 Profile「" + ((prof && prof.name) || id) + "」？其中的 Cookie、登录态与缓存会被删除，无法恢复。", function () {
-      api("profiles/" + encodeURIComponent(id), { method: "DELETE" })
-        .then(function (d) { state.profiles = d.profiles || []; renderProfileList(); toast("已删除 Profile"); })
+    var groups = environmentGroups(state);
+    var prof = (sheetTab === "tokens" ? groups.retained : groups.local).find(function (p) { return p.id === id; });
+    if (!prof || id === "default" || groups.bound(id).length) return toast("绑定状态已变化，请重新核实");
+    showConfirm("确定删除浏览器环境「" + prof.name + "」？其中的 Cookie、登录态与缓存会被删除，无法恢复。", function () {
+      removeEnvironment(id).then(function () { toast("已删除浏览器环境"); })
         .catch(function (e) { toast(e.message); });
     }, "确认删除");
   }

@@ -9,6 +9,7 @@ export function createState({ stateFile }) {
   let nextSpaceId = 1;
   let authorizedUids = [];
   let remoteTokens = [];
+  const deleting = new Set();
   let customProfiles = [];
   let allowLoopback = false;
   let allowUploads = false;
@@ -81,7 +82,7 @@ export function createState({ stateFile }) {
   function profileList() {
     return [
       { ...DEFAULT_PROFILE },
-      ...customProfiles.map((p) => ({ id: p.id, name: p.name, isDefault: false })),
+      ...customProfiles.filter((p) => !deleting.has(p.id)).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, isDefault: false })),
     ];
   }
 
@@ -111,16 +112,28 @@ export function createState({ stateFile }) {
       persist();
       return { id, name: label, isDefault: false };
     },
+    async removeProfileData(id, remove) {
+      // Keep the durable record until cleanup succeeds. Block new bindings while awaiting I/O.
+      if (deleting.has(id) || this.profileTokenBound(id) ||
+          customProfiles.filter((p) => p.id === id).length !== 1) return false;
+      deleting.add(id);
+      try {
+        if (remove) await remove(id);
+        return this.deleteProfile(id);
+      } finally {
+        deleting.delete(id);
+      }
+    },
     deleteProfile(id) {
       if (!id || id === "default") return false;
       // H1: a profile bound to a remote token must never be deleted — falling
       // back to the default profile would hand the token the admin's cookies
       // and saved logins (N2 isolation bypass).
       if (remoteTokens.some((t) => (t.profileId || "default") === id)) return false;
-      const before = customProfiles.length;
+      const before = customProfiles;
       customProfiles = customProfiles.filter((p) => p.id !== id);
-      if (customProfiles.length === before) return false;
-      persist();
+      if (customProfiles.length === before.length) return false;
+      try { persist(); } catch (error) { customProfiles = before; throw error; }
       return true;
     },
     profileTokenBound(id) {
@@ -238,7 +251,7 @@ export function createState({ stateFile }) {
         // N2: a remote token never shares the default profile's login state.
         boundProfile = `token-${id}`;
         customProfiles.push({ id: boundProfile, name: `远程：${label}`.slice(0, 60), createdAt: new Date().toISOString() });
-      } else if (!customProfiles.some((p) => p.id === boundProfile)) {
+      } else if (deleting.has(boundProfile) || !customProfiles.some((p) => p.id === boundProfile)) {
         return null;
       }
       const entry = {
@@ -254,11 +267,12 @@ export function createState({ stateFile }) {
       return { token, id: entry.id, name: entry.name, profileId: entry.profileId };
     },
     revokeToken(id) {
-      const before = remoteTokens.length;
+      const before = remoteTokens;
       remoteTokens = remoteTokens.filter((t) => t.id !== id);
       lastPersistAt.delete(id);
-      if (remoteTokens.length !== before) persist();
-      return remoteTokens.length !== before;
+      if (remoteTokens.length === before.length) return false;
+      try { persist(); } catch (error) { remoteTokens = before; throw error; }
+      return true;
     },
     verifyToken(token) {
       if (typeof token !== "string" || !token) return null;

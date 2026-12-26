@@ -480,18 +480,23 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     if (profileMatch && req.method === "DELETE") {
       const profileId = decodeURIComponent(profileMatch[1]);
       const inUse = state.spaces().some((s) => (s.profileId || "default") === profileId);
-      if (inUse) return sendJson(res, 409, { error: "该 Profile 仍有任务空间在使用，先关闭空间再删除" });
+      if (inUse) return sendJson(res, 409, { error: "该浏览器环境仍有任务空间在使用，先关闭空间再删除" });
       // H1: a profile bound to a remote token cannot be deleted — the token
       // would silently fall back to the default profile (N2 isolation bypass).
       if (state.profileTokenBound(profileId)) {
-        return sendJson(res, 409, { error: "该 Profile 仍绑定远程令牌，先吊销令牌再删除" });
+        return sendJson(res, 409, { error: "该浏览器环境仍绑定远程令牌，先吊销令牌再删除" });
       }
-      const ok = state.deleteProfile(profileId);
-      if (!ok) return sendJson(res, 404, { error: "profile not found or default" });
+      if (!/^(?:p-[0-9a-f]{8}|token-[0-9a-f]{12})$/.test(profileId)) {
+        return sendJson(res, 404, { error: "无法确认浏览器环境，不能删除" });
+      }
+      let ok;
+      try {
+        ok = await state.removeProfileData(profileId, onProfileDeleted);
+      } catch {
+        return sendJson(res, 500, { error: "浏览器环境清理未完成，请检查后重试" });
+      }
+      if (!ok) return sendJson(res, 404, { error: "浏览器环境不存在或无法删除" });
       if (audit) audit.record({ event: "admin.profile.delete", user: String(req.headers["x-trim-userid"] || ""), profileId });
-      if (typeof onProfileDeleted === "function") {
-        Promise.resolve(onProfileDeleted(profileId)).catch(() => {});
-      }
       return sendJson(res, 200, { ok: true, profiles: state.profiles() });
     }
 
@@ -575,7 +580,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       const created = state.createToken(body.name, typeof body.profileId === "string" ? body.profileId : undefined);
       if (!created) return sendJson(res, 400, { error: "profile not found" });
       if (audit) audit.record({ event: "admin.token.create", user: String(req.headers["x-trim-userid"] || ""), tokenId: created.id, name: created.name, profileId: created.profileId });
-      return sendJson(res, 200, { token: created.token, id: created.id, name: created.name, profileId: created.profileId, tokens: state.tokens() });
+      return sendJson(res, 200, { token: created.token, id: created.id, name: created.name, profileId: created.profileId, profiles: state.profiles(), tokens: state.tokens() });
     }
 
     const tokenMatch = /^\/api\/tokens\/([^/]+)$/.exec(pathname);
@@ -585,10 +590,11 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       const ok = state.revokeToken(tokenId);
       if (!ok) return sendJson(res, 404, { error: "token not found" });
       if (audit) audit.record({ event: "admin.token.revoke", user: String(req.headers["x-trim-userid"] || ""), tokenId });
+      let cleanupFailed = false;
       if (revoked && typeof onTokenRevoked === "function") {
-        try { await onTokenRevoked(revoked); } catch { /* token is already revoked; cleanup is best effort */ }
+        try { await onTokenRevoked(revoked); } catch { cleanupFailed = true; }
       }
-      return sendJson(res, 200, { ok: true, tokens: state.tokens() });
+      return sendJson(res, 200, { ok: true, revokedProfileId: revoked.profileId, cleanupFailed, profiles: state.profiles(), tokens: state.tokens() });
     }
 
     const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab|focus|select|nav)$/.exec(pathname);

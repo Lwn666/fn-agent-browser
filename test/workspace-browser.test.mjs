@@ -91,21 +91,25 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
   let spaces = [task(1), task(2)], stateCode = 200, frameCode = 200, holdState, holdFrame, holdInput, holdChange;
   let directory = "/share/original", frameErrors = 0, states = 0, frames = 0, nextImage;
   const images = {}, inputs = [], changes = [], auth = [];
+  const docText = "# 示例\n\n见 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) 与 [外部](https://example.invalid)。\n" + "长段落与 **重点** <script>\n".repeat(90) + "\n```sh\necho hi\n```\n";
+  let tokenFixture, tokenRoute;
   const rpc = await launch(t, (route, body, send) => {
     const [path, query] = route.split("?");
     if (path === "state") {
       states++;
       const data = structuredClone({ spaces, users: [{ uid: 1001, name: "本机示例用户" }], authorizedUids: auth,
-        tokens: [{ id: "sample", name: "示例设备" }], downloadDir: directory });
+        tokens: [{ id: "sample", name: "示例设备" }], downloadDir: directory, auditTail: [{ at: "2026-03-20T13:05:00Z", event: "admin.token.revoke", callerName: "示例管理员" }], ...tokenFixture });
       if (holdState) { holdState.push(() => send(data, stateCode)); return; }
       return send(data, stateCode);
     }
+    if (tokenRoute && /^(tokens|profiles)\//.test(path)) return tokenRoute(path, send);
     if (path === "files") {
       if (body.downloadDir === "/share/denied") return send({ error: "请选择已授权的共享目录" }, 403);
       directory = body.downloadDir;
-      return send({ downloadDir: directory });
+      return send({ downloadDir: directory, ...tokenFixture });
     }
     if (path === "authorized") { auth.push(...body.uids); return send({ authorizedUids: auth }); }
+    if (path === "docs/README.md" || path === "docs/PRIVACY.md") return send({ text: path + "\n" + docText });
     if (path === "help") return send({ host: "127.0.0.1", remotePort: 18770 });
     const [, id, action] = path.split("/");
     const s = spaces.find(x => x.id === Number(id));
@@ -566,5 +570,71 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     const [x,y] = await point("#sheetGrip");
     await swipe(x,y,110);
     assert.ok(await ev("!sheet.offsetHeight && document.activeElement===guideRemote"));
+  });
+  await t.test("both documents scroll independently and copy original Markdown", async () => {
+    for (const [w, h, touch] of [[390, 844, true], [844, 390, true], [1280, 800, false]]) {
+      await size(w, h, touch); await load(); await until("empty.offsetHeight");
+      await ev("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}});guideHelp.click()");
+      await until("helpDocReadme.offsetHeight && helpCmd.innerText!=='加载中…'");
+      for (const [button, file] of [["helpDocReadme","README.md"],["helpDocPrivacy","PRIVACY.md"]]) {
+        await ev(`helpBody.scrollTop=helpBody.scrollHeight;window.before=helpBody.scrollTop;${button}.click()`);
+        await until("reader.offsetHeight && !readerCopy.disabled");
+        assert.ok(await ev("helpSheet.inert && readerBox.clientHeight>=innerHeight*.89 && readerBody.scrollTop===0 && readerBody.scrollWidth===readerBody.clientWidth && !readerBody.querySelector('script,a') && !readerBody.innerText.includes('[docs/DISTRIBUTION.md](') && readerBody.innerText.includes('docs/DISTRIBUTION.md') && readerBody.innerText.includes('外部 (https://example.invalid)')"));
+        if (touch) {
+          await ev("window.readerSettled=false;readerBody.addEventListener('scrollend',()=>window.readerSettled=true,{once:true})");
+          await swipe(150, Math.min(550, Math.floor(h * 0.7)), -220);
+          await until("readerBody.scrollTop>0 && window.readerSettled");
+        }
+        await ev("readerBody.scrollTop=readerBody.scrollHeight;readerCopy.click()");
+        assert.equal(await ev("window.copied"), "docs/" + file + "\n" + docText);
+        await until("readerCopy.innerText.includes('已复制')");
+        await (touch ? tap("#readerClose") : click("#readerClose"));
+        assert.deepEqual(await ev(`({w:${w},h:${h},closed:!reader.offsetHeight,before:window.before,after:helpBody.scrollTop,active:document.activeElement&&document.activeElement.id})`),
+          { w, h, closed: true, before: await ev("window.before"), after: await ev("window.before"), active: button });
+      }
+    }
+  });
+  await t.test("token cleanup requires explicit consent and a confirmed exclusive release", async () => {
+    const id = "0123456789ab", profileId = "token-" + id;
+    const name = "X".repeat(60), token = { id, name, profileId };
+    const profiles = [{ id: "default", isDefault: true, name: "Default" },
+      { id: profileId, name: ("远程：" + name).slice(0, 60) },
+      { id: "p-12345678", name: "远程：工作" }, { id: "legacy", name: "远程：工作" }, null];
+    await size(320, 640, true, true);
+    for (const mode of ["keep", "failed", "missing", "shared", "partial", "delete"]) {
+      tokenFixture = { tokens: [token], profiles };
+      const requests = [];
+      tokenRoute = (path, send) => {
+        requests.push(path);
+        if (path.startsWith("profiles/")) {
+          if (mode === "partial") return send({ error: "环境占用" }, 409);
+          tokenFixture.profiles = profiles.filter(p => p && p.id !== profileId);
+          return send({ ok: true, profiles: tokenFixture.profiles });
+        }
+        if (mode === "failed") return send({ error: "模拟失败" }, 500);
+        tokenFixture.tokens = mode === "shared" ? [{ ...token, id: "other" }] : [];
+        return send(mode === "missing" ? { ok: true, tokens: [] } :
+          { ok: true, cleanupFailed: false, revokedProfileId: profileId, ...tokenFixture });
+      };
+      await load(); await until("empty.offsetHeight");
+      await ev("guideSettings.click();extraUids.value='-5';saveAuth.click()");
+      assert.ok(await ev("toast.innerText.includes('非负整数')"));
+      await ev("document.querySelector('[data-tab=audit]').click()");
+      assert.ok(await ev("sheetBody.innerText.includes('吊销令牌') && !sheetBody.innerText.includes('admin.token.revoke')"));
+      await ev("document.querySelector('[data-tab=security]').click()");
+      assert.ok(await ev("profileList.querySelectorAll('button').length===1 && !profileList.innerText.includes('p-12345678') && !sheetBody.innerText.includes('独立浏览器环境 限制') && downloadDir.placeholder==='留空恢复默认'"));
+      await ev("document.querySelector('[data-tab=tokens]').click()");
+      assert.ok(await ev("sheetBody.scrollWidth===sheetBody.clientWidth && !sheetBody.querySelector('[data-del-profile]') && sheetBody.innerText.includes('关联待核实') && sheetBody.innerText.includes('异常记录') && sheetBody.querySelectorAll('.settings-card').length>=2"));
+      await ev("document.querySelector('[data-revoke]').click();deleteBound.click();confirmCancel.click();document.querySelector('[data-revoke]').click()");
+      assert.ok(await ev("!cleanupOption.hidden && !deleteBound.checked"));
+      if (mode !== "keep") await ev("deleteBound.click()");
+      await ev("confirmOk.click()");
+      const message = { keep: "已保留", failed: "吊销未确认", missing: "无法确认解绑", shared: "无法确认解绑", partial: "环境占用", delete: "环境已删除" }[mode];
+      await until(`toast.innerText.includes('${message}')`);
+      const expected = ["tokens/" + id];
+      if (["partial", "delete"].includes(mode)) expected.push("profiles/" + profileId);
+      assert.deepEqual(requests, expected);
+      if (mode === "partial" || mode === "keep") assert.equal(await ev("document.querySelector('[data-del-profile]').dataset.delProfile"), profileId);
+    }
   });
 });
