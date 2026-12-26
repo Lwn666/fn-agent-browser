@@ -508,6 +508,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await size(1280,800,false); await load(); await ready("1-1");
     const base = inputs.length;
     await ev("settingsBtn.focus()"); await key("Enter");
+    assert.ok(await ev("sheetBox.offsetHeight===720 && sheetBox.getBoundingClientRect().top===40"));
     for (let i=0; i<16; i++) {
       await key("Tab",i>10);
       assert.ok(await ev("sheet.contains(document.activeElement) && document.activeElement !== ime"), `Tab ${i}: ${await ev("document.activeElement.id")}`);
@@ -537,14 +538,33 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await until("guideSettings.getBoundingClientRect().bottom<=innerHeight");
     if (w === 360) await shot("guide-360");
     await tap("#guideSettings"); await until("sheet.offsetHeight && document.activeElement===sheetClose");
+    const geometry = () => ev("[sheetBox.offsetHeight, sheetBox.getBoundingClientRect().top, sheetTabs.offsetTop]");
+    const start = await geometry();
+    assert.ok(Math.abs(start[0] - h * .85) < 1);
+    await ev("extraUids.value='2345'; extraUids.dispatchEvent(new Event('input',{bubbles:true}))");
     for (const tab of ["tokens","security","audit","auth","about"]) {
       await tap(`[data-tab=${tab}]`);
+      assert.deepEqual(await geometry(), start);
+      assert.ok(await ev("sheetBody.scrollTop===0 && sheetBody.scrollWidth===sheetBody.clientWidth"));
+      if (tab === "auth") assert.ok(await ev("extraUids.value==='2345' && saveAuth.offsetHeight>=44"));
+      if (tab === "tokens") assert.ok(await ev("document.querySelector('summary') && copyExample.textContent"));
+      if (tab === "security") {
+        assert.equal(await ev("sheetBody.querySelectorAll('[role=switch]').length"), 7);
+        // A tap during inertial scrolling only stops the fling in Chromium.
+        await ev("window.settled=false; sheetBody.addEventListener('scrollend',()=>window.settled=true,{once:true})");
+        await swipe(w/2,h-45,-170);
+        await until("window.settled");
+        assert.ok(await ev("sheetBody.scrollTop>0"));
+        assert.deepEqual(await geometry(), start);
+      }
       assert.ok(await ev(`sheet.offsetHeight && document.querySelector('[data-tab=${tab}]').classList.contains('active')`));
     }
     if (w === 320) await shot("settings-320");
     await tap("[data-tab=about]",12); assert.ok(await ev("sheet.offsetHeight"));
     await tap("#sheetClose",-16); assert.ok(await ev("!sheet.offsetHeight"));
     await tap("#guideRemote"); assert.ok(await ev("sheet.offsetHeight && tokenCreate.offsetHeight"));
-    await tap("#sheetClose");
+    const [x,y] = await point("#sheetGrip");
+    await swipe(x,y,110);
+    assert.ok(await ev("!sheet.offsetHeight && document.activeElement===guideRemote"));
   });
 });

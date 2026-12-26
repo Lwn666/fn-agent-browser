@@ -204,13 +204,6 @@
   #sheet.open, #helpSheet.open { display: flex; }
   #sheetBox, #helpBox { position: relative; width: min(540px, 100%); max-height: 88vh; max-height: 88dvh; background: var(--panel); border: 1px solid var(--line-2); border-bottom: 0; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 -10px 40px rgba(0, 0, 0, .5); }
   .sheet-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--raise); border: 1px solid var(--line); color: var(--muted); font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; }
-  .sheet-head { flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
-  #sheetClose { position: static; flex: none; height: 40px; width: 40px; margin: 4px; }
-  #sheetTabs { flex: 1; min-width: 0; display: flex; padding: 0 0 0 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
-  #sheetTabs::-webkit-scrollbar { display: none; }
-  #sheetTabs button { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--faint); font-size: 13px; padding: 12px 8px; min-height: 46px; white-space: nowrap; }
-  #sheetTabs button.active { color: var(--blue); border-bottom-color: var(--blue); }
-  @media (max-width: 374px) { #sheetTabs button { padding-inline: 4px; font-size: 12px; } }
   #sheetBody #dirStatus { overflow-wrap: anywhere; }
   #sheetBody #dirStatus.draft { color: var(--warn-text); }
   #sheetBody, #helpBody { padding: 4px 16px calc(18px + env(safe-area-inset-bottom, 0px)); overflow: auto; }
@@ -327,6 +320,85 @@
     }
   }
   #toast { pointer-events: none; position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--toast-bg); border: 1px solid var(--line-2); color: var(--text); padding: 9px 15px; border-radius: 11px; font-size: 13px; display: none; z-index: 40; max-width: 86vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+  /* Settings chrome stays outside the scrolling page. */
+  #sheet { align-items: center; overflow: hidden; }
+  #sheetBox {
+    width: min(600px, 96%); height: 720px; max-height: 94%; border-radius: 24px;
+    background: var(--ink); font-size: 15px; overflow-wrap: anywhere;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .sheet-head { flex: none; position: relative; text-align: center; background: var(--panel); }
+  .sheet-head h1 { font-size: 18px; line-height: 48px; margin: 0; }
+  #sheetBox #sheetClose { width: 44px; height: 44px; top: 2px; right: 8px; background: transparent; border: none; font-size: 24px; }
+  #sheetGrip { display: none; }
+  #sheetTabs { display: flex; padding: 0 8px; border-bottom: 1px solid var(--line); }
+  #sheetTabs button { flex: 1 1 0; padding: 0; min-height: 44px; background: transparent; border: none; border-radius: 0; color: var(--muted); font-size: 15px; }
+  #sheetTabs button.active { color: var(--blue); box-shadow: inset 0 -3px var(--blue); font-weight: 600; }
+  #sheetBody { min-height: 0; flex: 1; padding: 16px; scroll-padding-block: 8px; overscroll-behavior: contain; }
+  #sheetBody h2 { font-size: 15px; margin: 0 0 8px; }
+  #sheetBody p, #sheetBody p.warn, #sheetBody .uid, #sheetBody .field-label, #sheetBody pre { font-size: 13px; }
+  #sheetBody [data-uid] ~ .uid { flex: none; }
+  #sheetBody .uid { white-space: normal; text-align: right; color: var(--muted); }
+  #sheetBody .user-row, #sheetBody .about-kv > div { min-height: 52px; font-size: 15px; align-items: center; }
+  #sheetBody .about-kv > div { justify-content: space-between; line-height: 1.5; border-bottom: 1px solid var(--line); }
+  #sheetBody .about-kv span { color: var(--muted); font-size: 13px; }
+  #sheetBody .shared-row { flex-wrap: wrap; }
+  #sheetBody .shared-info { min-width: min(160px, 100%); }
+  #sheetBody .field, #sheetBox button { min-height: 44px; font-size: 15px; max-width: 100%; }
+  #sheetBody .field { background: var(--panel); }
+  #sheetBody .settings-card .field { background: var(--ink); }
+  #sheetBody .field.grow { flex-basis: 130px; }
+  #sheetBody button { white-space: normal; }
+  #sheetBox button.primary { background: var(--action); color: white; }
+  #sheetBox :focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+  #sheetActions { flex: none; background: var(--panel); padding: 8px 16px; border-top: 1px solid var(--line); }
+  #sheetActions:empty { display: none; }
+  #saveAuth { width: 100%; }
+  .settings-card { border-radius: 12px; background: var(--panel); padding: 12px 16px; margin-bottom: 16px; }
+  .settings-card > :first-child { margin-top: 0; }
+  .settings-card > :last-child { margin-bottom: 0; border-bottom: none; }
+  #sheetBody input[type=checkbox] { accent-color: var(--action); }
+  #sheetBody input[role=switch] {
+    appearance: none; order: 1; width: 46px; height: 28px; border-radius: 16px;
+    background: var(--line-2); padding: 3px; cursor: pointer;
+  }
+  #sheetBody input[role=switch]::before { content: ""; display: block; background: white; width: 22px; height: 22px; border-radius: 50%; }
+  #sheetBody input[role=switch]:checked { background: var(--action); }
+  #sheetBody input[role=switch]:checked::before { transform: translateX(18px); }
+  #sheetBody summary { line-height: 44px; cursor: pointer; color: var(--blue); }
+  #sheetBody .token-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+  #sheetBody .token-row .uid { margin: 0; text-align: left; }
+  .token-row button { grid-area: 1 / 2 / 3; }
+  #sheetBody #tokenNew:not(:empty) { margin-top: 16px; }
+  .settings-hero { text-align: center; padding: 16px 0; }
+  .settings-hero .ico { display: block; width: 52px; height: 52px; margin: 0 auto 8px; color: var(--blue); }
+  #sheetBody .settings-hero h2 { font-size: 18px; }
+  .settings-empty { display: grid; align-content: center; min-height: 85%; color: var(--muted); }
+  .timeline { list-style: none; }
+  .timeline li { position: relative; border-left: 1px solid var(--line-2); margin-left: 4px; padding: 0 0 16px 16px; }
+  .timeline li::before { content: ""; position: absolute; top: 7px; left: -4px; width: 7px; height: 7px; background: var(--blue); border-radius: 50%; }
+  .timeline time { display: block; color: var(--muted); font-size: 13px; }
+  @supports (backdrop-filter: blur(1px)) {
+    .sheet-head, #sheetActions { background: var(--glass-2); backdrop-filter: blur(16px); }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .sheet-head, #sheetActions { background: var(--panel); backdrop-filter: none; }
+  }
+  @media (forced-colors: active) {
+    #sheetBody input[role=switch] { appearance: auto; }
+    #sheetBody input[role=switch]::before { display: none; }
+    #sheetTabs button.active { text-decoration: underline; }
+  }
+  @media (max-width: 680px), (pointer: coarse) and (max-height: 560px) {
+    #sheet { align-items: flex-end; }
+    #sheetBox {
+      width: 100%; height: 85vh; height: 85dvh; max-height: 100%; border-radius: 24px 24px 0 0;
+      padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    #sheetGrip { display: grid; place-items: center; height: 22px; touch-action: none; cursor: grab; }
+    #sheetGrip::before { content: ""; width: 38px; height: 5px; background: var(--faint); border-radius: 4px; }
+    #sheetBox #sheetClose { top: 24px; }
+  }
 </style>
 </head>
 <body>
@@ -441,16 +513,19 @@
 <div id="sheet" role="dialog" aria-modal="true" aria-label="设置">
   <div id="sheetBox">
     <div class="sheet-head">
-    <div id="sheetTabs">
-      <button data-tab="auth" class="active">本机授权</button>
-      <button data-tab="tokens">远程令牌</button>
-      <button data-tab="security">安全</button>
-      <button data-tab="audit">操作日志</button>
-      <button data-tab="about">关于</button>
-    </div>
-    <button class="sheet-close" id="sheetClose" aria-label="关闭">×</button>
+      <div id="sheetGrip" aria-hidden="true"></div>
+      <h1>设置</h1>
+      <button class="sheet-close" id="sheetClose" aria-label="关闭">×</button>
+      <div id="sheetTabs" role="group" aria-label="设置页面">
+        <button data-tab="auth" class="active">授权</button>
+        <button data-tab="tokens">令牌</button>
+        <button data-tab="security">安全</button>
+        <button data-tab="audit">日志</button>
+        <button data-tab="about">关于</button>
+      </div>
     </div>
     <div id="sheetBody"></div>
+    <div id="sheetActions"></div>
   </div>
 </div>
 <div id="helpSheet" role="dialog" aria-modal="true" aria-label="帮助">
@@ -625,7 +700,7 @@
   document.addEventListener("keydown", function (e) {
     var dialog = topDialog();
     if (!dialog || e.key !== "Tab") return;
-    var controls = Array.from(dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")).filter(function (el) {
+    var controls = Array.from(dialog.querySelectorAll("button, input, select, textarea, summary, a[href], [tabindex]")).filter(function (el) {
       return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length;
     });
     var i = controls.indexOf(document.activeElement);
@@ -2173,14 +2248,16 @@
     closeMore();
     sheetTab = tab || "auth";
     showDialog("sheet", "sheetClose");
+    fitSheet();
     $("sheetMask").classList.add("open");
     Array.prototype.forEach.call(document.querySelectorAll("#sheetTabs button"), function (b) {
       b.classList.toggle("active", b.getAttribute("data-tab") === sheetTab);
     });
     renderSheet();
-    revealTab($("sheetTabs").querySelector(".active"));
   }
   function closeSheet() {
+    drag = null;
+    $("sheetBox").style.transform = "";
     hideDialog("sheet");
     if (!$("morePanel").classList.contains("open")) $("sheetMask").classList.remove("open");
   }
@@ -2292,7 +2369,7 @@
   $("sheet").addEventListener("click", function (e) { if (e.target === $("sheet")) closeSheet(); });
   Array.prototype.forEach.call(document.querySelectorAll("#sheetTabs button"), function (b) {
     b.addEventListener("click", function () {
-      revealTab(b);
+      if (sheetTab === b.dataset.tab) return;
       sheetTab = b.getAttribute("data-tab");
       Array.prototype.forEach.call(document.querySelectorAll("#sheetTabs button"), function (x) { x.classList.toggle("active", x === b); });
       renderSheet();
@@ -2301,7 +2378,71 @@
   function escHtml(v) {
     return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]; });
   }
+  // Only the grip captures a drag. Content keeps native touch scrolling.
+  var grip = $("sheetGrip"), drag = null;
+  grip.addEventListener("pointerdown", function (e) {
+    if (!e.isPrimary || e.button !== 0) return;
+    grip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, y: e.clientY };
+  });
+  grip.addEventListener("pointermove", function (e) {
+    if (drag && drag.id === e.pointerId) $("sheetBox").style.transform = "translateY(" + Math.max(0, e.clientY - drag.y) + "px)";
+  });
+  function stopDrag(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var dismiss = e.type === "pointerup" && e.clientY - drag.y > 72;
+    drag = null;
+    $("sheetBox").style.transform = "";
+    if (dismiss) closeSheet();
+  }
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (name) { grip.addEventListener(name, stopDrag); });
+
+  function fitSheet() {
+    var vv = window.visualViewport;
+    if (!vv || !$("sheet").classList.contains("open")) return;
+    var fit = vv.scale === 1;
+    $("sheet").style.top = fit ? vv.offsetTop + "px" : "";
+    $("sheet").style.height = fit ? vv.height + "px" : "";
+    var focused = document.activeElement;
+    if ($("sheetBody").contains(focused)) focused.scrollIntoView({ block: "nearest" });
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitSheet);
+    window.visualViewport.addEventListener("scroll", fitSheet);
+  }
+
+  // Keep only edited fields. Permission switches commit immediately.
+  var drafts = new Map();
+  function draftKey(el) {
+    if (el.hasAttribute("data-uid")) return "uid:" + el.dataset.uid;
+    if (el.id === "uaProfile") return "ua:" + el.dataset.space;
+    if (["extraUids", "tokenName", "profileName", "mcpPort"].includes(el.id)) return el.id;
+  }
+  $("sheetBody").addEventListener("input", function (e) {
+    var key = draftKey(e.target);
+    if (key) drafts.set(key, e.target.type === "checkbox" ? e.target.checked : e.target.value);
+  });
   function renderSheet() {
+    var box = $("sheetBody"), same = box.dataset.page === sheetTab;
+    var scroll = same ? box.scrollTop : 0;
+    var focus = same && $("sheetBox").contains(document.activeElement) && document.activeElement.id;
+    box.dataset.page = sheetTab;
+    $("sheetActions").replaceChildren();
+    renderSheetPage();
+    if ($("uaProfile")) $("uaProfile").dataset.space = selectedId;
+    box.querySelectorAll("input, select").forEach(function (el) {
+      var key = draftKey(el);
+      if (!drafts.has(key) || el.disabled) return;
+      if (el.type === "checkbox") el.checked = drafts.get(key);
+      else el.value = drafts.get(key);
+    });
+    box.scrollTop = scroll;
+    if (focus && $(focus)) $(focus).focus({ preventScroll: true });
+    $("sheetTabs").querySelectorAll("button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.dataset.tab === sheetTab));
+    });
+  }
+  function renderSheetPage() {
     var box = $("sheetBody");
     if (sheetTab === "auth") {
       var rows = (state.users || []).filter(function (u) { return u.uid !== 0; }).map(function (u) {
@@ -2311,14 +2452,15 @@
           (u.uid === state.packageUid ? "（应用用户，始终允许）" : "") + '</span><span class="uid">uid ' + u.uid + "</span></label>";
       }).join("");
       box.innerHTML = "<h2>本机授权</h2><p>勾选的系统用户可以在 NAS 上用 <code>fn-agent-browser</code> 命令行驱动浏览器。应用自身用户和 root 始终允许。</p>" +
-        rows + '<p class="field-label">其他系统用户 uid（逗号分隔）</p><input class="field" id="extraUids" value="' + escHtml(extraUids()) + '">' +
-        '<div class="btn-row"><button class="primary" id="saveAuth">保存授权</button></div>';
+        (rows ? '<div class="settings-card">' + rows + '</div>' : '') +
+        '<label class="field-label" for="extraUids">其他系统用户 UID（逗号分隔）</label><input class="field" id="extraUids" value="' + escHtml(extraUids()) + '">';
+      $("sheetActions").innerHTML = '<button class="primary" id="saveAuth">保存授权</button>';
       $("saveAuth").addEventListener("click", saveAuth);
       return;
     }
     if (sheetTab === "tokens") {
       var list = (state.tokens || []).map(function (t) {
-        return '<div class="user-row"><span>' + escHtml(t.name) + '</span><span class="uid">' +
+        return '<div class="user-row token-row settings-card"><span>' + escHtml(t.name) + '</span><span class="uid">' +
           (t.profileName ? "Profile: " + escHtml(t.profileName) + " · " : "") +
           (t.lastUsedAt ? "最近 " + escHtml(fmtTime(t.lastUsedAt, true)) : "未使用") +
           '</span><button class="ghost sm" data-revoke="' + escHtml(t.id) + '">吊销</button></div>';
@@ -2326,12 +2468,14 @@
       var port = state.remotePort || 18770;
       var host = (location.host || "NAS").split(":")[0];
       box.innerHTML = "<h2>远程 Agent 令牌</h2><p>远程机器用令牌通过端口 " + port + " 驱动浏览器。令牌只在创建时显示一次，服务端只存哈希。</p>" +
-        '<p class="warn">注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份运行；远程脚本在独立网络命名空间与 Node 权限模型下运行，不能直连网络、读不到应用私有数据与浏览器 Profile），请只发给可信的 Agent，不用时及时吊销。每个令牌绑定独立的浏览器 Profile，看不到本机默认 Profile 的登录态；吊销令牌会关闭对应 Chrome，但保留 Profile 目录与登录态，需要彻底删除请到「安全 → 浏览器 Profile」删除。</p>' +
+        '<p class="warn">令牌允许远程执行任意 Node 脚本。只交给可信的 Agent，不用时及时吊销。</p><details class="settings-card"><summary>风险与隔离详情</summary><p>注意：持有令牌的远程 Agent 可以运行任意 Node 脚本（以 fn-agent-browser 用户身份运行；远程脚本在独立网络命名空间与 Node 权限模型下运行，不能直连网络、读不到应用私有数据与浏览器 Profile），请只发给可信的 Agent，不用时及时吊销。每个令牌绑定独立的浏览器 Profile，看不到本机默认 Profile 的登录态；吊销令牌会关闭对应 Chrome，但保留 Profile 目录与登录态，需要彻底删除请到「安全 → 浏览器 Profile」删除。</p></details>' +
         (list || '<p class="muted">还没有令牌</p>') +
         '<div class="btn-row"><input class="field grow" id="tokenName" placeholder="令牌名称，如 laptop-agent"><button class="primary" id="tokenCreate">创建</button></div>' +
         '<div id="tokenNew"></div>' +
-        '<pre>fn-agent-browser nodejs --remote ' + escHtml(host) + ":" + port + " --token &lt;令牌&gt; &lt;&lt;'JS'\n" +
-        "console.log(await listTaskSpaces());\nJS</pre>";
+        '<div class="settings-card"><pre id="tokenExample">fn-agent-browser nodejs --remote ' + escHtml(host) + ":" + port + " --token &lt;令牌&gt; &lt;&lt;'JS'\n" +
+        "console.log(await listTaskSpaces());\nJS</pre>" +
+        '<button class="ghost" id="copyExample">复制示例命令</button></div>';
+      $("copyExample").onclick = function () { copyText($("tokenExample").textContent, "示例命令已复制", this); };
       $("tokenCreate").addEventListener("click", createToken);
       Array.prototype.forEach.call(box.querySelectorAll("[data-revoke]"), function (b) {
         b.addEventListener("click", function () { revokeToken(b.getAttribute("data-revoke")); });
@@ -2339,19 +2483,21 @@
       return;
     }
     if (sheetTab === "security") {
-      box.innerHTML = "<h2>安全</h2>" +
+      box.innerHTML = '<h2>网络</h2><section class="settings-card">' +
         '<label class="user-row"><input type="checkbox" role="switch" aria-checked="' + (state.allowLoopback ? "true" : "false") + '" id="allowLoopback"' + (state.allowLoopback ? " checked" : "") + "><span>允许浏览器访问本机回环地址（127.0.0.1 等）</span></label>" +
         "<p>默认关闭，避免 Agent 访问 NAS 上的本机服务。需要时临时打开，用完关掉。</p>" +
-        '<label class="user-row"><input type="checkbox" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
+        '</section><h2>文件</h2><section class="settings-card">' +
+        '<label class="user-row"><input type="checkbox" role="switch" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
         '<label class="field-label" for="downloadDir">下载目录</label>' +
         '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="已授权共享目录（清空恢复默认）"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
         '<p id="dirStatus" role="status"></p><button class="ghost sm" id="restoreDir" hidden>恢复生效值</button>' +
         '<div class="btn-row"><button class="primary" id="pickSharedFolder">选择文件夹授权…</button><button class="ghost" id="refreshSharedPaths">刷新授权列表</button></div>' +
         '<div class="shared-list" id="sharedPathList"></div>' +
         "<p>用飞牛官方目录选择器（应用共享授权路径）由管理员选择要授权给本应用的文件夹；授权后应用可读写该文件夹，并可一键设为下载目录。默认下载目录是应用文件目录「应用文件/fn-agent-browser」，在飞牛「文件」里可见。也可以在飞牛「应用设置 → 可访问文件」里添加或移除授权，再手动填写路径。</p>" +
-        '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
         "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
         "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 优先启用沙箱，系统不支持时可能降级，详见应用日志。</p>" +
+        '</section><h2>浏览器</h2><section class="settings-card">' +
         '<p class="field-label">User-Agent / 视口切换（按当前任务空间）</p>' +
         (function () {
           var presets = state.userAgentPresets || [];
@@ -2365,7 +2511,10 @@
             '</select><button class="primary" id="saveUa">应用 UA / 视口</button></div>' +
             '<p>默认联动切换视口与触控（Android 412×915、iPhone 390×844、iPad 820×1180；默认预设恢复 Chrome 默认并清除视口/触控模拟），切完可刷新页面；不影响 Cookie/登录态。Agent 也可用 page.setUserAgent(...) / page.resetUserAgent() 或 MCP 的 set_user_agent / reset_user_agent 操作同一空间。</p>';
         })() +
-        "<p class=\"field-label\">远程脚本隔离</p>" +
+        '<p class="field-label">浏览器 Profile（独立 Cookie / 登录态）</p>' +
+        '<div id="profileList"></div>' +
+        '<div class="btn-row"><input class="field grow" id="profileName" placeholder="新 Profile 名称，如 工作账号"><button class="ghost" id="profileCreate">新建</button></div>' +
+        '</section><h2>远程脚本隔离</h2><section class="settings-card">' +
         "<p>" + (state.networkIsolated === false
           ? "⚠ unshare -rn 不可用：远程宿主未被隔离在网络命名空间（仍受 Node 权限模型与独立 Profile 限制），请勿把令牌发给不可信 Agent。"
           : state.networkIsolated === true
@@ -2374,16 +2523,14 @@
         '<label class="user-row"><input type="checkbox" role="switch" aria-checked="' + (state.allowRemoteLan ? "true" : "false") + '" id="allowRemoteLan"' + (state.allowRemoteLan ? " checked" : "") + "><span>允许局域网其他设备访问远程端口（" + (state.remotePort || 18770) + "，明文 TCP）</span></label>" +
         "<p>默认只监听本机 127.0.0.1。需要从局域网其他机器用令牌接入时再打开；外网访问请用 SSH 隧道或 VPN，不要直接映射端口。</p>" +
         '<p class="field-label">MCP 服务（Streamable HTTP）</p>' +
-        '<label class="user-row"><input type="checkbox" id="mcpEnabled"' + (state.mcp && state.mcp.enabled ? " checked" : "") + "><span>启用 MCP 服务（POST /mcp，Bearer 令牌鉴权）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" id="mcpEnabled"' + (state.mcp && state.mcp.enabled ? " checked" : "") + "><span>启用 MCP 服务（POST /mcp，Bearer 令牌鉴权）</span></label>" +
         '<div class="btn-row"><input class="field grow" id="mcpPort" type="number" min="1" max="65535" value="' + escHtml(String((state.mcp && state.mcp.port) || 18771)) + '" placeholder="端口"><button class="ghost" id="saveMcp">保存</button></div>' +
-        '<label class="user-row"><input type="checkbox" id="mcpLan"' + (state.mcp && state.mcp.lan ? " checked" : "") + "><span>允许局域网访问 MCP 端口（默认仅本机 127.0.0.1）</span></label>" +
-        '<label class="user-row"><input type="checkbox" id="mcpSensitive"' + (state.mcp && state.mcp.sensitive ? " checked" : "") + "><span>允许敏感工具（evaluate / cdp / Cookie / Storage / route / 视口 / PDF）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" id="mcpLan"' + (state.mcp && state.mcp.lan ? " checked" : "") + "><span>允许局域网访问 MCP 端口（默认仅本机 127.0.0.1）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" id="mcpSensitive"' + (state.mcp && state.mcp.sensitive ? " checked" : "") + "><span>允许敏感工具（evaluate / cdp / Cookie / Storage / route / 视口 / PDF）</span></label>" +
         '<p>MCP 让 Claude Code、Codex、Cursor 等客户端用类型化工具驱动浏览器（比脚本更小的暴露面）。远程客户端把令牌作为 <code>Authorization: Bearer fnab_...</code> 发给本端口；MCP 服务只监听本机，需要远程机器接入时再打开局域网开关。敏感工具默认不注册在 tools/list 中。</p>' +
-        '<pre>claude mcp add --transport http fn-agent-browser http://' + escHtml((location.host || "NAS").split(":")[0]) + ':' + escHtml(String((state.mcp && state.mcp.port) || 18771)) + '/mcp --header "Authorization: Bearer &lt;令牌&gt;"</pre>' +
-        '<p class="field-label">浏览器 Profile（独立 Cookie / 登录态）</p>' +
-        '<div id="profileList"></div>' +
-        '<div class="btn-row"><input class="field grow" id="profileName" placeholder="新 Profile 名称，如 工作账号"><button class="ghost" id="profileCreate">新建</button></div>' +
-        '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div>';
+        '<pre id="mcpExample">claude mcp add --transport http fn-agent-browser http://' + escHtml((location.host || "NAS").split(":")[0]) + ':' + escHtml(String((state.mcp && state.mcp.port) || 18771)) + '/mcp --header "Authorization: Bearer &lt;令牌&gt;"</pre>' +
+        '<button class="ghost" id="copyMcpExample">复制 MCP 示例命令</button>' +
+        '<div class="btn-row"><button class="ghost" id="openAudit">查看操作日志</button></div></section>';
       $("allowLoopback").addEventListener("change", toggleLoopback);
       $("allowRemoteLan").addEventListener("change", toggleRemoteLan);
       $("mcpEnabled").addEventListener("change", function () { saveMcp({ enabled: this.checked }, this); });
@@ -2401,12 +2548,13 @@
         api("space/" + sp.id + "/user-agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: profile }) })
           .then(function (d) {
             if (epoch !== inputEpoch || !selectedSpace()) { saveUaBtn.disabled = false; return; }
+            drafts.delete("ua:" + uaSpaceId);
             selectedSpace().userAgent = d.userAgent;
             state.userAgentPresets = d.userAgentPresets || state.userAgentPresets;
             var label = (d.userAgent && d.userAgent.label) || profile;
             var vp = d.userAgent && d.userAgent.viewport;
             toast("已应用：" + label + (vp ? "（" + vp.width + "×" + vp.height + "）" : ""));
-            renderSheet();
+            if (sheetTab === "security") renderSheet();
             reconnect();
           })
           .catch(function (e) { if (saveUaBtn) saveUaBtn.disabled = false; toast(e.message); });
@@ -2431,6 +2579,7 @@
       $("saveDownloadDir").addEventListener("click", function () { saveFiles({ downloadDir: $("downloadDir").value }, null); });
       $("pickSharedFolder").addEventListener("click", function () { pickSharedFolder(this); });
       $("refreshSharedPaths").addEventListener("click", function () { loadSharedPaths(true); });
+      $("copyMcpExample").onclick = function () { copyText($("mcpExample").textContent, "示例命令已复制", this); };
       $("openAudit").addEventListener("click", function () { openSheet("audit"); });
       loadSharedPaths(false);
       renderSharedPathList();
@@ -2445,18 +2594,17 @@
         if (e.spaceName) what += " [" + e.spaceName + "]";
         else if (e.name) what += " [" + e.name + "]";
         if (e.ok === false && e.code) what += " → " + e.code;
-        return fmtTime(e.at, true) + "  " + (who || "—") + "  " + what;
-      }).join("\n");
-      box.innerHTML = "<h2>操作日志</h2><p>最近的接入、空间与接管操作。</p><pre>" + escHtml(lines || "（暂无）") + "</pre>";
+        return "<li><time>" + escHtml(fmtTime(e.at, true)) + "</time>" + escHtml((who || "—") + " · " + what) + "</li>";
+      }).join("");
+      box.innerHTML = lines ? '<h2>操作日志</h2><p>最近的接入、空间与接管操作。</p><ol class="timeline settings-card">' + lines + '</ol>' :
+        '<div class="settings-hero settings-empty"><svg class="ico" aria-hidden="true"><use href="#i-reload"/></svg>暂无操作日志<p>接入、空间与接管操作将显示在这里。</p></div>';
       return;
     }
     if (sheetTab === "about") {
-      box.innerHTML = '<h2>关于</h2><div class="about-kv">' +
-        "<div><span>应用</span>Agent 浏览器</div>" +
-        "<div><span>版本</span>" + escHtml(state.version || "读取中（桥接未连接）") + "</div>" +
+      box.innerHTML = '<div class="settings-hero"><svg class="ico" aria-hidden="true"><use href="#i-browser"/></svg><h2>Agent 浏览器</h2><p>版本 ' + escHtml(state.version || "读取中（桥接未连接）") + '</p></div><div class="about-kv settings-card">' +
         "<div><span>远程端口</span>" + escHtml(String(state.remotePort || "未启用")) + "</div>" +
         "<div><span>授权用户</span>" + escHtml((state.authorizedUids || []).join(", ") || "无") + "</div>" +
-        "<div><span>浏览器</span>Chrome for Testing 159（内嵌）</div>" +
+        "</div><div class=\"about-kv settings-card\"><div><span>浏览器</span>Chrome for Testing 159（内嵌）</div>" +
         "<div><span>驱动</span>ego-lite（锁定提交，MIT）</div>" +
         "<div><span>隐私说明</span>docs/PRIVACY.md（随包 docs/）</div>" +
         (function () { var sp = selectedSpace(); var u = sp && sp.userAgent; return "<div><span>User-Agent</span>" + escHtml(u ? u.label : "默认") + "</div>"; })() +
@@ -2474,13 +2622,22 @@
       if (cb.checked) uids.push(Number(cb.getAttribute("data-uid")));
     });
     String($("extraUids").value || "").split(/[^0-9]+/).forEach(function (part) { if (part !== "") uids.push(Number(part)); });
+    var submitted = new Map(drafts);
     api("authorized", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uids: uids }) })
-      .then(function (d) { state.authorizedUids = d.authorizedUids; toast("授权已保存"); })
+      .then(function (d) {
+        state.authorizedUids = d.authorizedUids;
+        submitted.forEach(function (value, key) {
+          if ((key === "extraUids" || key.startsWith("uid:")) && drafts.get(key) === value) drafts.delete(key);
+        });
+        toast("授权已保存");
+      })
       .catch(function (e) { toast(e.message); });
   }
   function createToken() {
-    api("tokens", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("tokenName").value }) })
+    var name = $("tokenName").value;
+    api("tokens", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name }) })
       .then(function (d) {
+        if (drafts.get("tokenName") === name) drafts.delete("tokenName");
         state.tokens = d.tokens;
         renderSheet();
         var box = $("tokenNew");
@@ -2497,6 +2654,7 @@
             '<p class="field-label">MCP 快速接入（含令牌）</p>' +
             "<pre>" + escHtml(httpCmd) + "</pre>" +
             '<div class="btn-row"><button class="ghost sm" id="copyMcpHttpTok">复制 HTTP MCP 命令</button><button class="ghost sm" id="copyMcpJsonTok">复制 JSON 配置</button><button class="ghost sm" id="copyMcpStdioTok">复制 stdio MCP 命令</button><button class="ghost sm" id="copyMcpCodexTok">复制 Codex 配置</button></div>';
+          box.scrollIntoView({ block: "start" });
           $("copyToken").addEventListener("click", function () {
             copyText("fn-agent-browser nodejs --remote " + host + ":" + port + " --token " + d.token + " <<'JS'\nconsole.log(await listTaskSpaces());\nJS", "接入命令已复制", this);
           });
@@ -2728,7 +2886,7 @@
             return;
           }
           toast("已移除授权：" + path);
-          renderSheet();
+          if (sheetTab === "security") renderSheet();
         })
         .catch(function (e) { if (btn) btn.disabled = false; toast((e && e.message) || "移除授权失败"); });
     }, "确认移除");
@@ -2820,7 +2978,10 @@
     api("profiles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name }) })
       .then(function (d) {
         state.profiles = d.profiles || [];
-        if ($("profileName")) $("profileName").value = "";
+        if ((drafts.get("profileName") || "").trim() === name) {
+          drafts.delete("profileName");
+          if ($("profileName")) $("profileName").value = "";
+        }
         renderProfileList();
         toast("已新建 Profile：" + name);
       })
@@ -2842,10 +3003,11 @@
     }
     api("mcp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
       .then(function (d) {
+        if ("port" in patch && Number(drafts.get("mcpPort")) === patch.port) drafts.delete("mcpPort");
         state.mcp = d.mcp;
         state.mcpRunning = d.mcpRunning;
         toast(d.mcp && d.mcp.enabled ? (d.mcpRunning ? "MCP 服务已启用" : "MCP 设置已保存") : "MCP 服务已关闭");
-        renderSheet();
+        if (sheetTab === "security") renderSheet();
         if (typeof done === "function") done(d);
       })
       .catch(function (e) {
