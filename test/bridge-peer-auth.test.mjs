@@ -208,16 +208,10 @@ test(
     assert.ok(client, "public socket was not created");
     const reply = await new Promise((resolve, reject) => {
       createJsonLineReader(client, (msg) => resolve(msg));
-      client.on("error", (error) => {
-        // The proxy may close right after sending fatal, before our ping is
-        // written; EPIPE/ECONNRESET here is expected, not a test failure.
-        if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
-      });
-      try {
-        writeJsonLine(client, { type: "ping" });
-      } catch {
-        // proxy already closed the connection
-      }
+      // UID rejection happens on connect. Writing after the proxy closes can
+      // destroy the client before it reads the fatal message.
+      client.once("error", reject);
+      client.once("close", () => reject(new Error("proxy closed without a rejection")));
     });
     assert.equal(reply.type, "fatal");
     assert.match(reply.message, /not available to the application user/);
