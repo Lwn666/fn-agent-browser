@@ -699,11 +699,11 @@ test("tap hit-test prefetches editable target for synchronous IME focus on point
   assert.equal(drag.hit.editable, true);
 
   // Out-of-frame taps do not send a probe; non-editable responses are false.
-  const noHit = { isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ inside: false }), api: () => { throw new Error("should not call"); } };
+  const noHit = { session: ctx.session, isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ inside: false }), api: () => { throw new Error("should not call"); } };
   vm.createContext(noHit); vm.runInContext(src, noHit);
   const d2 = {}; noHit.probeTapEditable(d2, 0, 0); assert.equal(d2.hit, undefined);
 
-  const notEdit = { isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ x: 0, y: 0, inside: true }), api: () => Promise.resolve({ ok: true, editable: false }) };
+  const notEdit = { session: ctx.session, isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }), remotePoint: () => ({ x: 0, y: 0, inside: true }), api: () => Promise.resolve({ ok: true, editable: false }) };
   vm.createContext(notEdit); vm.runInContext(src, notEdit);
   const d3 = {}; notEdit.probeTapEditable(d3, 1, 1);
   await new Promise((r) => setTimeout(r, 0));
