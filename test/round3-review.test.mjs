@@ -109,10 +109,31 @@ test("C1/C2/C3/C4: compliance assets and manifest release hygiene are present", 
     assert.ok(!seen.has(m[1]), `duplicate changelog version ${m[1]}`);
     seen.add(m[1]);
   }
-  for (const rel of ["LICENSE", "docs/PRIVACY.md", "vendor/ego-sdk/LICENSE", "vendor/chromium/ABOUT"]) {
+  for (const rel of ["LICENSE", "licenses/acorn-AUTHORS", "docs/PRIVACY.md", "docs/DISTRIBUTION.md", "vendor/ego-sdk/LICENSE", "vendor/ego-sdk/PATCHES.txt", "vendor/chromium/ABOUT"]) {
     await access(path.join(root, rel));
   }
   const build = await (await import("node:fs/promises")).readFile(path.join(root, "scripts/build-fpk.mjs"), "utf8");
   assert.match(build, /THIRD-PARTY\.md/);
+  assert.match(build, /acorn-AUTHORS/);
+  assert.match(build, /ego-lite-PATCHES\.txt/);
+  assert.match(build, /WidevineCdm/);
+  assert.match(build, /CHROME_SHA256/);
   assert.match(build, /documents|app, "docs"|docsDir/);
+
+  const fetchSrc = await (await import("node:fs/promises")).readFile(path.join(root, "scripts/fetch-chromium.mjs"), "utf8");
+  assert.match(fetchSrc, /export const CHROME_SHA256/);
+
+  const sdkSrc = await (await import("node:fs/promises")).readFile(path.join(root, "scripts/build-sdk.mjs"), "utf8");
+  assert.match(sdkSrc, /acorn-AUTHORS/);
+  assert.match(sdkSrc, /acorn-LICENSE/);
+  assert.match(sdkSrc, /sha256:/);
+
+  const { spawnSync } = await import("node:child_process");
+  const blocked = spawnSync(process.execPath, [path.join(root, "scripts/build-fpk.mjs")], {
+    env: { ...process.env, FNAB_STORE_CHECK: "1" },
+    encoding: "utf8",
+  });
+  assert.notEqual(blocked.status, 0, "FNAB_STORE_CHECK=1 must block packaging while licenses are unverified");
+  assert.match(blocked.stderr + blocked.stdout, /Chrome for Testing/);
+  assert.match(blocked.stderr + blocked.stdout, /@trimjs\/web-app/);
 });

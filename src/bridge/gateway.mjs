@@ -1,3 +1,4 @@
+import { allowedFolder } from "./file-access.mjs";
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -144,6 +145,11 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     return ok;
   }
 
+  function fileUid(req) {
+    const value = req.headers["x-trim-userid"];
+    return /^\d+$/.test(value || "") ? Number(value) : null;
+  }
+
   function isAdmin(req) {
     if (!requireAdmin) return true;
     const value = String(req.headers["x-trim-isadmin"] || "").trim().toLowerCase();
@@ -246,7 +252,8 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         allowRemoteLan: state.allowRemoteLan(),
         mcp: state.mcp(),
         mcpRunning: !!(mcp && mcp.running),
-        downloadDir: effectiveDownloadDir(),
+        downloadDir: requireAdmin && state.downloadDir() &&
+          !await allowedFolder(trimApi, fileUid(req), state.downloadDir()) ? "" : effectiveDownloadDir(),
         profiles: state.profiles(),
         version,
         networkIsolated: typeof networkIsolated === "function" ? !!networkIsolated() : networkIsolated === null ? null : !!networkIsolated,
@@ -363,26 +370,29 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
           if (!path.isAbsolute(dir)) {
             return sendJson(res, 400, { error: "downloadDir must be an absolute path" });
           }
-          try {
-            mkdirSync(dir, { recursive: true, mode: 0o700 });
-          } catch (error) {
-            return sendJson(res, 400, { error: `cannot use downloadDir: ${error.message}` });
+          if (requireAdmin && !await allowedFolder(trimApi, fileUid(req), dir)) {
+            return sendJson(res, 403, { error: "请选择已授权且当前用户可读写的共享目录" });
           }
-          state.setDownloadDir(dir);
+          state.setDownloadDir(dir, fileUid(req));
         } else {
           // Empty string resets to the default directory (应用文件/fn-agent-browser).
           state.setDownloadDir("");
         }
       }
+      if (requireAdmin && typeof body.downloadDir !== "string" && (body.allowDownloads || body.allowUploads)
+          && state.downloadDir() && !await allowedFolder(trimApi, fileUid(req), state.downloadDir())) {
+        return sendJson(res, 403, { error: "共享目录授权失效，请重新选择或清空目录" });
+      }
       if (body.allowUploads !== undefined) state.setAllowUploads(!!body.allowUploads);
       if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);
-      if (state.allowDownloads()) {
+      if (state.allowDownloads() && (!requireAdmin || !state.downloadDir())) {
         try { mkdirSync(effectiveDownloadDir(), { recursive: true, mode: 0o700 }); } catch { /* ignore */ }
       }
       const files = {
         allowUploads: state.allowUploads(),
         allowDownloads: state.allowDownloads(),
-        downloadDir: effectiveDownloadDir(),
+        downloadDir: requireAdmin && state.downloadDir() &&
+          !await allowedFolder(trimApi, fileUid(req), state.downloadDir()) ? "" : effectiveDownloadDir(),
       };
       if (audit) audit.record({ event: "admin.files", user: String(req.headers["x-trim-userid"] || ""), ...files });
       try { viewer.refreshDownloadPolicy(); } catch { /* best effort */ }
@@ -396,7 +406,10 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (!listed.ok) {
         return { ok: false, paths: [], error: listed.error || "读取授权目录失败", code: listed.code };
       }
-      const paths = Array.isArray(listed.paths) ? listed.paths : [];
+      const paths = [];
+      for (const dir of listed.paths || []) {
+        if (!requireAdmin || await allowedFolder(trimApi, fileUid(req), dir, listed)) paths.push(dir);
+      }
       let display = {};
       if (paths.length) {
         const accept = String(req.headers["accept-language"] || "");
@@ -431,9 +444,16 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         return sendJson(res, 400, { error: "path must be an absolute path" });
       }
       if (!trimApi) return sendJson(res, 503, { ok: false, error: "飞牛开放平台接口未初始化" });
+      if (requireAdmin && !await allowedFolder(trimApi, fileUid(req), target)) {
+        return sendJson(res, 403, { error: "当前用户无权操作此授权目录" });
+      }
       const removed = await trimApi.deleteSharedFolder(target);
       if (!removed.ok) {
         return sendJson(res, 502, { ok: false, error: removed.error || "移除授权失败", code: removed.code });
+      }
+      if (removed.suc && state.downloadDir() === target) {
+        state.setDownloadDir("");
+        viewer.refreshDownloadPolicy();
       }
       if (audit) audit.record({ event: "admin.shared.remove", user: String(req.headers["x-trim-userid"] || ""), path: target });
       const payload = await sharedPathsPayload(req);

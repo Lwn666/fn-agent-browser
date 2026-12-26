@@ -1,7 +1,8 @@
 {
   "api-scope": [
     "trim.file.sharedAccess",
-    "trim.file.path"
+    "trim.file.path",
+    "trim.file.userAcl"
   ],
   "usr-local-linker": {
     "bin": [

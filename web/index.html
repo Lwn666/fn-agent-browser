@@ -2344,14 +2344,14 @@
         "<p>默认关闭，避免 Agent 访问 NAS 上的本机服务。需要时临时打开，用完关掉。</p>" +
         '<label class="user-row"><input type="checkbox" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
         '<label class="field-label" for="downloadDir">下载目录</label>' +
-        '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="下载目录（绝对路径）"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
+        '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="已授权共享目录（清空恢复默认）"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
         '<p id="dirStatus" role="status"></p><button class="ghost sm" id="restoreDir" hidden>恢复生效值</button>' +
         '<div class="btn-row"><button class="primary" id="pickSharedFolder">选择文件夹授权…</button><button class="ghost" id="refreshSharedPaths">刷新授权列表</button></div>' +
         '<div class="shared-list" id="sharedPathList"></div>' +
         "<p>用飞牛官方目录选择器（应用共享授权路径）由管理员选择要授权给本应用的文件夹；授权后应用可读写该文件夹，并可一键设为下载目录。默认下载目录是应用文件目录「应用文件/fn-agent-browser」，在飞牛「文件」里可见。也可以在飞牛「应用设置 → 可访问文件」里添加或移除授权，再手动填写路径。</p>" +
         '<label class="user-row"><input type="checkbox" id="allowUploads"' + (state.allowUploads ? " checked" : "") + "><span>允许 Agent 上传文件（setInputFiles / waitForFileChooser）</span></label>" +
         "<p>文件传输默认关闭。开启下载后，page.waitForEvent(\"download\") 可用，文件只能写入下载目录白名单。开启上传后，远程令牌只能上传自己目录里的文件。</p>" +
-        "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 以应用用户身份无沙箱运行。</p>" +
+        "<p>回环、链路本地元数据地址以及 file://、chrome://、view-source: 等本地协议默认拦截；Chrome 优先启用沙箱，系统不支持时可能降级，详见应用日志。</p>" +
         '<p class="field-label">User-Agent / 视口切换（按当前任务空间）</p>' +
         (function () {
           var presets = state.userAgentPresets || [];

@@ -20,7 +20,8 @@ test("bridge rejects peers whose uid is not authorized", async (t) => {
     socketPath,
     hostScript: path.join(root, "src/host/main.mjs"),
     handleEgoCall: async () => ({ ok: true, value: null }),
-    authorizePeer: (uid) => uid === 4242,
+    authorizePeer: (uid) => uid === 4242 || uid === 0,
+    gatewayRequest: async () => ({ status: 200, body: {} }),
   });
   await bridge.listen();
   t.after(() => bridge.close());
@@ -31,7 +32,7 @@ test("bridge rejects peers whose uid is not authorized", async (t) => {
       const messages = [];
       createJsonLineReader(socket, (msg) => {
         messages.push(msg);
-        if (msg.type === "fatal" || msg.type === "pong") {
+        if (msg.type === "fatal" || msg.type === "pong" || msg.type === "gatewayResult") {
           socket.end();
           resolve(messages);
         }
@@ -50,6 +51,10 @@ test("bridge rejects peers whose uid is not authorized", async (t) => {
 
   const allowed = await exchange(4242, { type: "ping" });
   assert.equal(allowed[0].type, "pong");
+
+  const management = { type: "gateway", method: "GET", path: "/api/tokens" };
+  assert.equal((await exchange(4242, management))[0].status, 403);
+  assert.equal((await exchange(0, management))[0].status, 200);
 
   // A peer that does not identify itself is not trusted.
   const anonymous = await new Promise((resolve, reject) => {

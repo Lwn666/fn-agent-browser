@@ -49,9 +49,14 @@ case "$TRIM_PKGVAR" in
         ;;
 esac
 
+if [ ! -d "$TRIM_PKGVAR" ]; then exit 0; fi
+if [ "$(realpath -e -- "$TRIM_PKGVAR")" != "$TRIM_PKGVAR" ]; then
+    echo "数据目录含链接或路径异常，跳过删除" >&2
+    exit 1
+fi
 echo "正在删除应用数据目录：${TRIM_PKGVAR}"
-rm -rf "${TRIM_PKGVAR:?}/"* 2>/dev/null || true
-rm -rf "${TRIM_PKGVAR:?}/".[!.]* 2>/dev/null || true
-rm -rf "${TRIM_PKGVAR:?}/"..?* 2>/dev/null || true
+rm -rf "${TRIM_PKGVAR:?}/"* || exit 1
+rm -rf "${TRIM_PKGVAR:?}/".[!.]* || exit 1
+rm -rf "${TRIM_PKGVAR:?}/"..?* || exit 1
 echo "应用数据已删除"
 exit 0

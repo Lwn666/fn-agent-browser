@@ -16,6 +16,7 @@ export function createState({ stateFile }) {
   let allowRemoteLan = false;
   let mcp = { enabled: false, port: 18771, lan: false, sensitive: false };
   let downloadDir = "";
+  let downloadUid = null;
   const lastPersistAt = new Map();
 
   if (stateFile && existsSync(stateFile)) {
@@ -39,6 +40,7 @@ export function createState({ stateFile }) {
           sensitive: data.mcp.sensitive === true,
         };
       }
+      if (Number.isSafeInteger(data.downloadUid)) downloadUid = data.downloadUid;
       if (typeof data.downloadDir === "string") downloadDir = data.downloadDir;
       if (Array.isArray(data.profiles)) {
         customProfiles = data.profiles.filter(
@@ -86,7 +88,7 @@ export function createState({ stateFile }) {
   function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -209,7 +211,9 @@ export function createState({ stateFile }) {
     downloadDir() {
       return downloadDir;
     },
-    setDownloadDir(value) {
+    downloadUid() { return downloadUid; },
+    setDownloadDir(value, uid = null) {
+      downloadUid = value ? uid : null;
       downloadDir = typeof value === "string" ? value : "";
       persist();
       return downloadDir;

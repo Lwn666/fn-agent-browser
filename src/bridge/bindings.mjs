@@ -104,7 +104,7 @@ const AUDITED_METHODS = new Set([
   "resetUserAgent",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
+export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // S-H5: single URL policy used by every target creation/navigation entry.
   async function checkTargetUrl(url) {
@@ -788,7 +788,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
   function downloadRootsForCtx(ctx) {
     const caller = ctx && ctx.caller;
-    if (caller && caller.kind === "remote" && typeof downloadRootsFor === "function") {
+    if (caller && (caller.kind === "remote" || caller.uid > 0) && typeof downloadRootsFor === "function") {
       return downloadRootsFor(ctx) || [];
     }
     return downloadRoots() || [];
@@ -800,7 +800,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     }
     const behavior = params && params.behavior;
     const caller = ctx && ctx.caller;
-    const remote = !!(caller && caller.kind === "remote");
+    const remote = !!(caller && (caller.kind === "remote" || caller.uid > 0));
     if (behavior === "default") {
       // Z5: "default" writes to Chrome's own download folder, outside the
       // whitelist. Remote callers may only use an explicit whitelisted path;
@@ -826,7 +826,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       return "file uploads are disabled (enable them in 设置 → 安全)";
     }
     const caller = ctx && ctx.caller;
-    if (!caller || caller.kind !== "remote") return null;
+    if (!caller || (caller.kind !== "remote" && !(caller.uid > 0))) return null;
     const files = params && Array.isArray(params.files) ? params.files : [];
     const roots = uploadRootsFor ? uploadRootsFor(callerKey(ctx)) || [] : [];
     for (const file of files) {
@@ -848,6 +848,10 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     };
     const method = String(msg.method);
 
+    if (DOWNLOAD_POLICY_METHODS.has(method) && checkCustomDownload && state.downloadDir() &&
+        ctx?.caller?.kind === "local" && ctx.caller.uid === 0 && !await checkCustomDownload()) {
+      return "Download folder authorization expired";
+    }
     if (msg.sessionId) {
       const targetId = sessionToTarget.get(msg.sessionId);
       if (!targetId) {

@@ -2,14 +2,22 @@
 // Build the installable fn-agent-browser fpk (unsigned, local install).
 // Staging layout mirrors the installed app directory:
 //   app/{bin,cmd? no,ui,www,src,vendor}
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHROMIUM_VERSION, CHROME_SHA256 } from "./fetch-chromium.mjs";
+import { EGO_LITE_COMMIT } from "./build-sdk.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const stage = path.join(root, ".build", "fpk");
 const dist = path.join(root, "dist");
+const TRIM_WEB_APP_SHA256 = "589e8d1dd5ffce5ac033b9aab54d61f72d39acab3373fc63eeef6d4ef89b65fd";
+const STORE_BLOCKERS = [
+  `Chrome for Testing ${CHROMIUM_VERSION} linux64 (Google LLC): redistribution permission for FPK bundling unverified; Google ToS restricts software distribution and chrome://credits notices are not bundled offline.`,
+  "@trimjs/web-app 0.7.0 (fnOS/Trim): no license field, no LICENSE file, repository github.com/fygonas-labs/web-app inaccessible/private; redistribution terms unconfirmed.",
+];
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
@@ -51,6 +59,11 @@ function dirSize(dir) {
 }
 
 function main() {
+  if (process.env.FNAB_STORE_CHECK === "1") {
+    throw new Error(
+      `Store packaging blocked (${STORE_BLOCKERS.length} unresolved items):\n- ${STORE_BLOCKERS.join("\n- ")}\nSee docs/DISTRIBUTION.md`,
+    );
+  }
   const manifest = readFileSync(path.join(root, "fpk/manifest"), "utf8");
   const version = (manifest.match(/^version\s*=\s*(\S+)/m) || [])[1] || "0.0.0";
   // C8: release hygiene — the changelog must start with this version and must
@@ -78,6 +91,8 @@ function main() {
   }
   cpSync(path.join(root, "fpk/config"), path.join(stage, "config"), { recursive: true });
   cpSync(path.join(root, "fpk/cmd"), path.join(stage, "cmd"), { recursive: true });
+  // uninstall_init and the watchdog execute cmd/main directly.
+  run("chmod", ["-R", "755", path.join(stage, "cmd")]);
 
   const app = path.join(stage, "app");
   mkdirSync(app, { recursive: true });
@@ -94,37 +109,67 @@ function main() {
   if (!existsSync(path.join(root, "vendor/chromium/chrome"))) {
     throw new Error("vendor/chromium/chrome missing; run npm run fetch-chromium first");
   }
+  const sourceChromeSha = createHash("sha256").update(readFileSync(path.join(root, "vendor/chromium/chrome"))).digest("hex");
+  if (sourceChromeSha !== CHROME_SHA256) {
+    throw new Error(`Unreviewed vendor/chromium/chrome sha256: ${sourceChromeSha}, expected ${CHROME_SHA256}`);
+  }
   copyDir(path.join(root, "vendor/chromium"), path.join(app, "vendor/chromium"), { hardlink: true });
   trimChromium(path.join(app, "vendor/chromium"));
+  if (existsSync(path.join(app, "vendor/chromium/WidevineCdm"))) {
+    throw new Error("WidevineCdm must not be packaged in FPK (proprietary non-redistributable module)");
+  }
 
   // C3/C4/D15: ship the project license, third-party notices, README and the
   // user-facing docs inside the package (the in-app help page references them).
   const licensesDir = path.join(app, "licenses");
   mkdirSync(licensesDir, { recursive: true });
-  cpSync(path.join(root, "LICENSE"), path.join(licensesDir, "LICENSE"));
-  if (existsSync(path.join(root, "vendor/ego-sdk/LICENSE"))) {
-    cpSync(path.join(root, "vendor/ego-sdk/LICENSE"), path.join(licensesDir, "ego-lite-LICENSE"));
-  }
-  if (existsSync(path.join(root, "vendor/chromium/ABOUT"))) {
-    cpSync(path.join(root, "vendor/chromium/ABOUT"), path.join(licensesDir, "CHROMIUM-ABOUT"));
+  const copyRequired = (src, dst, label) => {
+    if (!existsSync(src)) throw new Error(`Missing required compliance file (${label}): ${src}`);
+    cpSync(src, dst);
+  };
+  copyRequired(path.join(root, "LICENSE"), path.join(licensesDir, "LICENSE"), "project LICENSE");
+  copyRequired(path.join(root, "vendor/ego-sdk/LICENSE"), path.join(licensesDir, "ego-lite-LICENSE"), "ego-lite LICENSE");
+  copyRequired(path.join(root, "vendor/ego-sdk/PATCHES.txt"), path.join(licensesDir, "ego-lite-PATCHES.txt"), "ego-lite PATCHES.txt");
+  copyRequired(path.join(root, "vendor/chromium/ABOUT"), path.join(licensesDir, "CHROMIUM-ABOUT"), "Chromium ABOUT");
+  const acorn = path.join(root, "vendor/ego-lite/package/ego-browser/node_modules/acorn");
+  copyRequired(path.join(acorn, "LICENSE"), path.join(licensesDir, "acorn-LICENSE"), "Acorn LICENSE");
+  copyRequired(path.join(root, "licenses/acorn-AUTHORS"), path.join(licensesDir, "acorn-AUTHORS"), "Acorn AUTHORS");
+  const acornVersion = JSON.parse(readFileSync(path.join(acorn, "package.json"), "utf8")).version;
+  const patchCount = readdirSync(path.join(root, "patches")).filter((f) => f.endsWith(".patch")).length;
+  const sha = (file) => createHash("sha256").update(readFileSync(path.join(app, file))).digest("hex");
+  const chromeSha = sha("vendor/chromium/chrome");
+  const sdkSha = sha("vendor/ego-sdk/index.js");
+  const trimHash = sha("www/vendor/trim-web-app.js");
+  if (trimHash !== TRIM_WEB_APP_SHA256) {
+    throw new Error("Unreviewed trim-web-app.js: verify version and terms before packaging");
   }
   writeFileSync(
     path.join(licensesDir, "THIRD-PARTY.md"),
     [
       "# Third-party components",
       "",
-      "- **ego-lite** — MIT, Copyright (c) 2026 CitroLabs; pinned commit `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`, local patches in `patches/`. License: `ego-lite-LICENSE`.",
-      "- **Chrome for Testing 159.0.8154.112** — Google Chrome for Testing build, governed by its bundled Chromium/Chrome licenses (see `CHROMIUM-ABOUT` in this package).",
-      "- **@trimjs/web-app** — fnOS official web-app bridge, vendored as `www/vendor/trim-web-app.js` (the minified file carries no version metadata; snapshot vendored 2025-12-19).",
+      `- **ego-lite** (\`citrolabs/ego-lite\`) — MIT, Copyright (c) 2026 CitroLabs; pinned commit \`${EGO_LITE_COMMIT}\` (v2.3.0 release PR #892); ${patchCount} local patches listed in \`ego-lite-PATCHES.txt\` (and \`vendor/ego-sdk/PATCHES.txt\`). License: \`ego-lite-LICENSE\`.`,
+      `  - SDK bundle \`vendor/ego-sdk/index.js\` SHA256: \`${sdkSha}\`.`,
+      "  - Note: Rollup omits an ego-lite copyright banner inside `index.js`; always distribute `index.js` together with `ego-lite-LICENSE`, `ego-lite-PATCHES.txt`, `acorn-LICENSE`, and `acorn-AUTHORS`.",
+      "  - Note: `vendor/ego-sdk/agent-skills/ego-browser/` retains upstream CitroLabs assets (`logo.png`, `composer-icon.png`) and desktop installer scripts (macOS/Windows, unused on fnOS). The separate closed-source ego lite desktop browser binary is NOT bundled and is NOT MIT-licensed.",
+      `- **Acorn ${acornVersion}** (bundled in \`vendor/ego-sdk/index.js\`) — MIT, Copyright (C) 2012-2022 by various contributors (see \`acorn-AUTHORS\`). License: \`acorn-LICENSE\`. npm integrity: \`sha512-xRQbDb9BnwDafYNn6Vwl839DYVjqXYb1XVGtWAZ1kcDc6iwAL4hg3B1dZlRiuENFeO2H53gFG3in621AdERVAg==\`.`,
+      `- **Google Chrome for Testing ${CHROMIUM_VERSION} (linux64)** — Google LLC. \`vendor/chromium/chrome\` SHA256: \`${chromeSha}\`.`,
+      "  - `WidevineCdm/` is stripped before packaging; `product_logo_48.png` and `CHROMIUM-ABOUT` remain.",
+      "  - Governed by Google Terms of Service (https://policies.google.com/terms) and Google Chrome and ChromeOS Additional Terms of Service (https://www.google.com/chrome/terms/, including AVC patent notice). Underlying open-source notices are at `chrome://credits` (not bundled offline in this candidate).",
+      "  - **Status:** Redistribution permission has NOT been established. Local evaluation only.",
+      `- **@trimjs/web-app 0.7.0** (\`www/vendor/trim-web-app.js\`) — fnOS/Trim web-app bridge. SHA256: \`${trimHash}\`; npm integrity: \`sha512-Kdn6g3tQU7oZK1Q6lUWcWuc5rMaRjCb+dkzyfXmhfx0GixheONt30+H+/H1XM6KN/eyZ2U1kJo+HI9CVdhoRSA==\`.`,
+      "  - Package metadata declares no `license` field, ships no LICENSE file, and references inaccessible repository `github.com/fygonas-labs/web-app`.",
+      "  - **Status:** Redistribution terms unconfirmed; confirm with fnOS before publication.",
       "",
-      "The application's own code is MIT-licensed; see `LICENSE`.",
+      "The application's own code is MIT-licensed (Copyright (c) 2026 Lwn666); see `LICENSE`.",
+      "See `docs/DISTRIBUTION.md` for full evidence, clause excerpts, uncertainties, and store blockers.",
       "",
     ].join("\n"),
   );
   const docsDir = path.join(app, "docs");
   mkdirSync(docsDir, { recursive: true });
   cpSync(path.join(root, "README.md"), path.join(docsDir, "README.md"));
-  for (const name of ["BETA.md", "QA.md", "RELEASE.md", "6-mcp.md", "PRIVACY.md"]) {
+  for (const name of ["BETA.md", "QA.md", "RELEASE.md", "DISTRIBUTION.md", "6-mcp.md", "PRIVACY.md"]) {
     const src = path.join(root, "docs", name);
     if (existsSync(src)) cpSync(src, path.join(docsDir, name));
   }

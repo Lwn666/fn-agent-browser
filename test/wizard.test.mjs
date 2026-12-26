@@ -81,3 +81,20 @@ test("uninstall_init stops the app via cmd/main before files are removed", async
   assert.equal(r.status, 0, r.stderr);
   assert.equal(await readFile(marker, "utf8"), "stop\n");
 });
+
+test("uninstall refuses a linked data directory", async (t) => {
+  const { symlink } = await import("node:fs/promises");
+  const base = await mkdtemp(path.join(os.tmpdir(), "fnab-link-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const target = path.join(base, "shared");
+  const dir = path.join(base, "@appdata", "fn-agent-browser");
+  await mkdir(target);
+  await mkdir(path.dirname(dir));
+  await writeFile(path.join(target, "keep"), "shared");
+  await symlink(target, dir);
+  const result = spawnSync("bash", [UNINSTALL_CALLBACK], {
+    env: { PATH: process.env.PATH, TRIM_PKGVAR: dir, wizard_data_action: "delete" },
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(await readdir(target), ["keep"]);
+});

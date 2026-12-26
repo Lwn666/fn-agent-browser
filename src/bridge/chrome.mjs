@@ -50,7 +50,7 @@ export async function clearStaleProfileState(userDataDir) {
   await rm(path.join(userDataDir, "SingletonSocket"), { force: true });
 }
 
-export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }) {
+export async function launchChromium({ binaryPath, userDataDir, extraArgs = [], sandbox = true }) {
   await mkdir(userDataDir, { recursive: true });
   await clearStaleProfileState(userDataDir);
   const args = [
@@ -64,7 +64,7 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
     // port for another local process to find and drive directly.
     "--remote-debugging-pipe",
     `--user-data-dir=${userDataDir}`,
-    "--no-sandbox",
+    ...(sandbox ? [] : ["--no-sandbox"]),
     "--disable-gpu",
     "--disable-dev-shm-usage",
     "--no-first-run",
@@ -167,6 +167,11 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
       proc.kill("SIGKILL");
     } catch {
       // already gone
+    }
+    if (sandbox && /No usable sandbox|Failed to move to new namespace|Running as root without --no-sandbox|Failed to unshare.*[Nn]amespace/i.test(stderr)
+        && process.env.FNAB_REQUIRE_CHROME_SANDBOX !== "1") {
+      process.stderr.write("[chrome] OS sandbox unavailable, continuing without Chrome sandbox\n");
+      return launchChromium({ binaryPath, userDataDir, extraArgs, sandbox: false });
     }
     throw new Error(`Chromium did not start (exit=${proc.exitCode})\n${stderr}`);
   }

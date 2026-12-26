@@ -20,7 +20,7 @@ npm run fetch-chromium   # 下载 Chrome for Testing 159.0.8154.112 到 vendor/c
 npm run build-sdk        # 克隆 ego-lite 锁定提交 aa6659cf86bb3e0e16625baa1d5785bbad0e38f5，
                          # 依次应用 patches/ 下全部补丁并构建到 vendor/ego-sdk
 npm run build-fpk        # 打包为 dist/fn-agent-browser-<version>.fpk
-npm test                 # 216 项单元/集成测试（需要本机有 Chrome 二进制，已在 vendor/chromium）
+npm test                 # 219 项单元/集成测试（需要本机有 Chrome 二进制，已在 vendor/chromium）
 ```
 
 ## 可核对的构建输入
@@ -34,4 +34,8 @@ npm test                 # 216 项单元/集成测试（需要本机有 Chrome �
 ## 与发布包核对
 
 对同一个提交执行 `npm run build-fpk` 后，对比 `dist/fn-agent-browser-<版本>.fpk` 的 SHA-256 与发布方给出的值。
-注意：`fnpack build --nosign` 的 zip 元数据里可能带构建时间戳，若哈希不一致，可比较解包后的文件树（`unzip -l` 或解包后逐文件 `sha256sum`）；代码与资源应完全一致。
+注意：`fnpack build --nosign` 的 归档元数据里可能带构建时间戳，若哈希不一致，可比较解包后的文件树（`tar tzf` 或解包后逐文件 `sha256sum`）；代码与资源应完全一致。
+
+## 商店候选检查
+
+本地构建仅供测试。使用 `FNAB_STORE_CHECK=1 npm run build-fpk` 检查分发阻断项。当前包包含 Google Chrome for Testing 和飞牛前端 SDK，许可未确认时检查应失败。不得直接把本地包作为商店包。见 docs/DISTRIBUTION.md。

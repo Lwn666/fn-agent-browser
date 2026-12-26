@@ -11,13 +11,14 @@
 3. 安装后在应用中心启动「Agent 浏览器」，桌面/手机打开即可。
 
 > 仅管理员可见。升级会保留已授权的 uid 与远程令牌（`state.json`），但进行中的任务空间会随重启清空。
+> 从 1.2.29 或 1.2.30 升级前，请先结束任务并备份应用数据。旧版自定义下载目录若缺少授权用户 UID，或未通过共享目录及读写权限校验，升级后将重置目录并关闭下载。请由管理员重新授权、选择目录并开启下载。已授权的普通本机用户只能运行隔离任务，不能再通过本机接口管理应用。
 >
 > 安装时会显示「安装 Agent 浏览器」引导页（用途、首次使用步骤、默认安全设置与数据位置）；卸载时会显示「卸载 Agent 浏览器」向导，可选择**保留数据（默认）**或**删除全部数据**（应用数据目录 `@appdata/fn-agent-browser`：授权、令牌、浏览器登录态、日志、截图；共享目录里的下载文件不受影响）。
 
 ## 首次设置
 
-1. 打开应用 → 底部「授权」面板。
-2. **本机 Agent**：勾选要允许运行命令行的系统用户（例如你的管理员账号），保存。应用自身用户和 root 始终允许。
+1. 打开应用 → 底部「更多」→「设置」→「本机授权」。
+2. **本机 Agent**：勾选要允许运行命令行的系统用户（例如你的管理员账号），保存。普通授权 UID 仅可运行任务，命令行管理限 root，也可使用管理员面板。
 3. **远程 Agent**：在「远程 Agent 令牌」输入名称 → 创建令牌，复制只显示一次的 `fnab_...` 令牌和连接命令。可随时吊销。
 4. 安全开关：「允许浏览器访问本机回环地址」默认关闭；只在需要访问 NAS 本机服务时临时打开。
 
@@ -103,7 +104,8 @@ npm run build-fpk        # 生成 dist/fn-agent-browser-<version>.fpk（未签�
 
 ## 许可
 
-本仓库代码以 MIT 许可发布（见 `LICENSE`）。内嵌/依赖的第三方组件：
-- ego-lite SDK（构建时按锁定提交拉取并打补丁）：MIT，Copyright (c) 2026 CitroLabs，补丁见 `patches/`
-- Chrome for Testing：由 `scripts/fetch-chromium.mjs` 从 Google 官方源下载，遵循其自带许可
-- `web/vendor/trim-web-app.js`：飞牛官方 `@trimjs/web-app`（npm 公开发布）
+本仓库自有代码以 MIT 许可发布（见 `LICENSE`，`Copyright (c) 2026 Lwn666`）。内嵌/依赖的第三方组件及分发核查结论详见 [`docs/DISTRIBUTION.md`](docs/DISTRIBUTION.md)：
+- **ego-lite SDK**（`citrolabs/ego-lite`，锁定提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`，应用本地补丁 `patches/001`–`024`）：MIT，`Copyright (c) 2026 CitroLabs`；随包附 `ego-lite-LICENSE` 与 `ego-lite-PATCHES.txt`（不含其闭源桌面浏览器安装包）。
+- **Acorn 8.17.0**（捆绑在 `vendor/ego-sdk/index.js` 中）：MIT，`Copyright (C) 2012-2022 by various contributors (see AUTHORS)`；随包附 `acorn-LICENSE` 与 `acorn-AUTHORS`。
+- **Chrome for Testing 159.0.8154.112 linux64**：由 `scripts/fetch-chromium.mjs` 从 Google 官方源下载，打包时已移除 `WidevineCdm`；但二进制再分发许可**尚未取得**，当前候选包仅限本地验证。
+- **`web/vendor/trim-web-app.js`（`@trimjs/web-app@0.7.0`）**：来自 npm 公开包，但包内未声明 `license` 且无 LICENSE 文件，随包再分发条件**待向飞牛确认**。

@@ -15,8 +15,7 @@ const appRoot = path.resolve(here, "../..");
  * the Chrome profile with its cookies and saved logins) and from spawning
  * processes, which is what the K1-K3 findings exploited.
  *
- * Local (uid-authorized) callers keep the full runtime: they are real NAS users
- * the administrator has explicitly trusted.
+ * Non-root local task callers get the same restrictions as remote callers.
  */
 export function remoteSandboxArgs(stateBase, shotsDir, callerKey, downloadsDir = "") {
   const safeKey = String(callerKey || "remote").replace(/[^a-zA-Z0-9._-]/g, "_");

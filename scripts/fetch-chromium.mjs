@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, readFileSync } from "node:fs";
 import { chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -9,12 +10,17 @@ import { fileURLToPath } from "node:url";
 
 export const CHROMIUM_VERSION = "159.0.8154.112";
 export const ZIP_BYTES = 209036698;
+export const CHROME_SHA256 = "24768d3628534b47574b567b2c08b74ccf8ee00a13c60bc1ad5937a47e609467";
 const ZIP_URL = `https://storage.googleapis.com/chrome-for-testing-public/${CHROMIUM_VERSION}/linux64/chrome-linux64.zip`;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const vendorDir = path.resolve(here, "../vendor");
 const chromiumDir = path.join(vendorDir, "chromium");
 const binaryPath = path.join(chromiumDir, "chrome");
+
+function fileSha256(filePath) {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
 
 function binaryVersion() {
   try {
@@ -26,7 +32,11 @@ function binaryVersion() {
 
 async function main() {
   if (binaryVersion().includes(CHROMIUM_VERSION)) {
-    console.log(`${binaryPath} — ${binaryVersion().trim()}`);
+    const actualSha = fileSha256(binaryPath);
+    if (actualSha !== CHROME_SHA256) {
+      throw new Error(`chrome sha256 mismatch: ${actualSha}, expected ${CHROME_SHA256}`);
+    }
+    console.log(`${binaryPath} — ${binaryVersion().trim()} (sha256 ok)`);
     return;
   }
 
@@ -51,7 +61,11 @@ async function main() {
   if (!version.includes(CHROMIUM_VERSION)) {
     throw new Error(`version check failed, got: ${JSON.stringify(version)}`);
   }
-  console.log(`${binaryPath} — ${version.trim()}`);
+  const actualSha = fileSha256(binaryPath);
+  if (actualSha !== CHROME_SHA256) {
+    throw new Error(`chrome sha256 mismatch: ${actualSha}, expected ${CHROME_SHA256}`);
+  }
+  console.log(`${binaryPath} — ${version.trim()} (sha256 ok)`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

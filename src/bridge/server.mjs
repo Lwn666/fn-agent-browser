@@ -298,15 +298,15 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
         }
         if (msg.type === "gateway") {
           // Local CLI management calls (token list/create/revoke) are proxied to
-          // the gateway HTTP handler. Only local (kernel-authenticated) callers
+          // the gateway HTTP handler. Only root on the packaged peer socket
           // may use this path; the admin header is set here, never taken from
           // the client, so a remote token cannot manage tokens.
-          if (caller.kind !== "local" || !gatewayRequest) {
+          if (caller.kind !== "local" || (authorizePeer && caller.uid !== 0) || !gatewayRequest) {
             writeJsonLine(socket, {
               type: "gatewayResult",
               id: msg.id,
               status: 403,
-              body: { error: "gateway management is only available to local callers" },
+              body: { error: "management requires root or the fnOS administrator panel" },
             });
             return;
           }
@@ -364,6 +364,12 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                       resolve();
                       return;
                     }
+                  }
+                  if (mode === "local" && authorizePeer && !authorizePeer(queuedCaller.uid)) {
+                    writeJsonLine(socket, { type: "fatal", message: "local authorization revoked" });
+                    socket.end();
+                    resolve();
+                    return;
                   }
                   cancelHostIdle(entry);
                   entry.paused = false;
@@ -452,7 +458,7 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     entry.host.send({
                       type: "round",
                       id,
-                      sdkPath: caller.kind === "remote" ? null : typeof msg.sdkPath === "string" ? msg.sdkPath : null,
+                      sdkPath: caller.kind === "remote" || (authorizePeer && queuedCaller.uid !== 0) ? null : typeof msg.sdkPath === "string" ? msg.sdkPath : null,
                       script: msg.script,
                       caller: queuedCaller,
                       files: filePolicy ? filePolicy(queuedCaller) : null,

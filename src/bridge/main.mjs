@@ -16,6 +16,7 @@ import { createGateway } from "./gateway.mjs";
 import { createMcpSupervisor } from "./mcp-server.mjs";
 import { createBridge } from "./server.mjs";
 import { createState } from "./state.mjs";
+import { allowedFolder, canonicalFolder } from "./file-access.mjs";
 import { createTrimApi } from "./trim-api.mjs";
 import { createViewer } from "./viewer.mjs";
 
@@ -226,9 +227,12 @@ async function main() {
     return path.join(path.dirname(path.dirname(home)), "@appshare", path.basename(home));
   })();
   const defaultDownloadDir = () => (existsSync(appShareDir) ? appShareDir : path.join(fnbHome(), "downloads"));
+  const trimApi = createTrimApi();
+  const restricted = (key) => key.startsWith("token:") || (key.startsWith("uid:") && key !== "uid:0");
   const downloadDirPath = () => {
     try {
       const custom = stateRef && stateRef.downloadDir ? stateRef.downloadDir() : "";
+      if (custom && publicSocket && !canonicalFolder(custom)) return defaultDownloadDir();
       return path.resolve(custom || defaultDownloadDir());
     } catch {
       return defaultDownloadDir();
@@ -242,10 +246,11 @@ async function main() {
   const safeKeyOf = (key) => String(key || "remote").replace(/[^a-zA-Z0-9._-]/g, "_");
   const remoteDownloadDirFor = (key) => path.join(remoteDownloadsBase, safeKeyOf(key));
   const callerDownloadDir = (caller) =>
-    caller && caller.kind === "remote" ? remoteDownloadDirFor(`token:${caller.tokenId || "remote"}`) : downloadDirPath();
+    caller?.kind === "remote" ? remoteDownloadDirFor(`token:${caller.tokenId}`) :
+      caller?.uid > 0 ? remoteDownloadDirFor(`uid:${caller.uid}`) : downloadDirPath();
   // Z2: Node's permission model does not resolve symlinks, so a link planted in
   // a remote-readable directory could point at state.json. Local callers are
-  // already fully privileged (same app user), but scrub them anyway before
+  // restricted like remote callers except root. Scrub these directories before
   // every remote round.
   // Z13: recursive — a link in a subdirectory (own/sub, stage/sub,
   // stage/waiters/sub, shots/sub) would otherwise still resolve state.json.
@@ -272,13 +277,14 @@ async function main() {
     if (caller && caller.kind === "remote") {
       return [remoteDownloadDirFor(`token:${caller.tokenId || "remote"}`)];
     }
+    if (caller?.uid > 0) return [remoteDownloadDirFor(`uid:${caller.uid}`)];
     return [downloadDirPath(), egoStateBase];
   };
   const uploadRootsFor = (key) => {
     const safeKey = safeKeyOf(key);
     const roots = [path.join(egoStateBase, safeKey), path.join(shotsDir, safeKey)];
     // Remote callers may only upload from their own directories (Z2).
-    if (!key.startsWith("token:")) roots.push(downloadDirPath());
+    if (!restricted(key)) roots.push(downloadDirPath());
     else roots.push(remoteDownloadDirFor(key));
     return roots;
   };
@@ -348,12 +354,17 @@ async function main() {
     const audit = createAuditLog({ file: process.env.FNAB_AUDIT_FILE || path.join(fnbHome(), "audit.log") });
     const appVersion = await readVersion();
     stateRef = state;
+    const validDownload = () => allowedFolder(trimApi, state.downloadUid(), state.downloadDir());
+    if (publicSocket && state.downloadDir() && !await validDownload()) {
+      state.setDownloadDir("");
+      state.setAllowDownloads(false);
+    }
     // D6: bind the remote token port to loopback by default; LAN exposure is an
     // explicit admin opt-in (设置 → 安全) or FNAB_REMOTE_HOST.
     const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
     // R3: bridgeInfo().remote.host must follow a live LAN switch rebind.
     const currentRemoteHost = () => (bridge && bridge.remoteAddress && bridge.remoteAddress() && bridge.remoteAddress().host) || remoteHost;
-    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
+    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -379,8 +390,8 @@ async function main() {
       authorizePeer,
       peerSecret,
       filePolicy: (caller) => {
-        if (caller && caller.kind === "remote") {
-          const key = `token:${caller.tokenId || "remote"}`;
+        if (caller?.kind === "remote" || caller?.uid > 0) {
+          const key = caller.tokenId ? `token:${caller.tokenId}` : `uid:${caller.uid}`;
           scrubSymlinks(path.join(egoStateBase, safeKeyOf(key)));
           scrubSymlinks(path.join(shotsDir, safeKeyOf(key)));
           scrubSymlinks(remoteDownloadDirFor(key));
@@ -391,7 +402,7 @@ async function main() {
       gatewayRequest: (request) => (gateway ? gateway.request(request) : Promise.resolve({ status: 503, body: { error: "gateway unavailable" } })),
       remote: { verifyToken: (token) => state.verifyToken(token) },
       nodeArgsForCaller: (key) => {
-        if (!key.startsWith("token:")) return [];
+        if (!restricted(key)) return [];
         const downloads = remoteDownloadDirFor(key);
         // Pre-create the staging dirs: the host may read downloads but only
         // write its own waiters/ marker directory (no symlink creation).
@@ -399,14 +410,14 @@ async function main() {
         mkdirSync(path.join(downloads, "waiters"), { recursive: true, mode: 0o700 });
         return remoteSandboxArgs(egoStateBase, shotsDir, key, downloads);
       },
-      spawnForCaller: (key) => (key.startsWith("token:") ? remoteSandboxNetwork() : null),
+      spawnForCaller: (key) => (restricted(key) ? remoteSandboxNetwork() : null),
       audit,
       stateDirForCaller: (key) => {
         const safeKey = key.replace(/[^a-zA-Z0-9._-]/g, "_");
         const stateDir = path.join(egoStateBase, safeKey);
         const env = { EGO_BROWSER_STATE_DIR: stateDir };
         // Remote callers write screenshots into their own directory only.
-        if (key.startsWith("token:")) {
+        if (restricted(key)) {
           env.FNAB_SHOTS_DIR = path.join(shotsDir, safeKey);
           // Node's permission model only allows paths that already exist.
           mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -499,20 +510,20 @@ async function main() {
     }
 
     if (gatewaySocket || gatewayPort) {
-      const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed, downloadDir: downloadDirPath });
+      const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed, downloadDir: publicSocket ? defaultDownloadDir : downloadDirPath });
       viewerRef = viewer;
       gateway = createGateway({
         state,
         bindings,
         viewer,
         wwwDir,
-        requireAdmin: process.env.FNAB_GATEWAY_DEV !== "1",
+        requireAdmin: !!gatewaySocket || process.env.FNAB_GATEWAY_DEV !== "1",
         remotePort,
         audit,
         version: appVersion,
         secret: gatewaySocket ? gatewaySecret : null,
         downloadDir: downloadDirPath,
-        trimApi: createTrimApi(),
+        trimApi,
         mcp,
         onProfileDeleted: async (profileId) => {
           // C-6: close that profile's Chrome/hub before removing its data.

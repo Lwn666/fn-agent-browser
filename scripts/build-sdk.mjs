@@ -1,7 +1,7 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { cpSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,11 +9,47 @@ export const EGO_LITE_COMMIT = "aa6659cf86bb3e0e16625baa1d5785bbad0e38f5";
 export const EGO_LITE_URL = "https://github.com/citrolabs/ego-lite.git";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(here, "..");
 const vendorDir = path.resolve(here, "../vendor");
 const cloneDir = path.join(vendorDir, "ego-lite");
 const pkgDir = path.join(cloneDir, "package", "ego-browser");
 const outDir = path.join(vendorDir, "ego-sdk");
 const git = existsSync("/usr/bin/git") ? "/usr/bin/git" : "git";
+
+function sha256File(filePath) {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function writeSdkNotices({ targetDir, patchesDir, patchFiles, pkgRoot, repoRoot }) {
+  const license = path.join(cloneDir, "LICENSE");
+  if (!existsSync(license)) throw new Error(`ego-lite LICENSE missing: ${license}`);
+  cpSync(license, path.join(targetDir, "LICENSE"));
+
+  const acornDir = path.join(pkgRoot, "node_modules", "acorn");
+  const acornPkgPath = path.join(acornDir, "package.json");
+  const acornLicense = path.join(acornDir, "LICENSE");
+  const acornAuthors = path.join(repoRoot, "licenses", "acorn-AUTHORS");
+  if (!existsSync(acornPkgPath)) throw new Error(`acorn package.json missing: ${acornPkgPath}`);
+  if (!existsSync(acornLicense)) throw new Error(`acorn LICENSE missing: ${acornLicense}`);
+  if (!existsSync(acornAuthors)) throw new Error(`acorn AUTHORS missing: ${acornAuthors}`);
+  const acornVersion = JSON.parse(readFileSync(acornPkgPath, "utf8")).version;
+  cpSync(acornLicense, path.join(targetDir, "acorn-LICENSE"));
+  cpSync(acornAuthors, path.join(targetDir, "acorn-AUTHORS"));
+
+  const lines = [
+    `Upstream: ${EGO_LITE_URL}`,
+    `Pinned commit: ${EGO_LITE_COMMIT} (v2.3.0 release PR #892)`,
+    `Upstream license: MIT — Copyright (c) 2026 CitroLabs (see LICENSE)`,
+    `Modifications: Modified by fn-agent-browser (Lwn666) via local patches applied by scripts/build-sdk.mjs.`,
+    `Bundled runtime dependency: acorn ${acornVersion} — MIT, Copyright (C) 2012-2022 by various contributors (see acorn-LICENSE and acorn-AUTHORS).`,
+    `Notice: index.js is rolled up without an ego-lite top-level banner; always distribute index.js together with LICENSE, PATCHES.txt, acorn-LICENSE, and acorn-AUTHORS.`,
+    ``,
+    `Applied patches (${patchFiles.length}):`,
+    ...patchFiles.map((f) => `- patches/${f} (sha256: ${sha256File(path.join(patchesDir, f))})`),
+    ``,
+  ];
+  writeFileSync(path.join(targetDir, "PATCHES.txt"), lines.join("\n"));
+}
 
 function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { stdio: "inherit", ...opts });
@@ -55,15 +91,7 @@ async function main() {
   const built = path.join(pkgDir, "dist", "out");
   rmSync(outDir, { recursive: true, force: true });
   cpSync(built, outDir, { recursive: true });
-  const license = path.join(cloneDir, "LICENSE");
-  if (!existsSync(license)) throw new Error(`ego-lite LICENSE missing: ${license}`);
-  cpSync(license, path.join(outDir, "LICENSE"));
-  if (patchFiles.length > 0) {
-    writeFileSync(
-      path.join(outDir, "PATCHES.txt"),
-      `ego-lite ${EGO_LITE_COMMIT} with local patches applied by scripts/build-sdk.mjs:\n${patchFiles.map((f) => `- patches/${f}`).join("\n")}\n`,
-    );
-  }
+  writeSdkNotices({ targetDir: outDir, patchesDir, patchFiles, pkgRoot: pkgDir, repoRoot: rootDir });
 
   const bundle = path.join(outDir, "index.js");
   const guide = path.join(outDir, "ego-browser", "SKILL.md");
@@ -75,8 +103,17 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(error.message || String(error));
-    process.exit(1);
-  });
+  if (process.argv.includes("--notices-only")) {
+    const patchesDir = path.resolve(here, "../patches");
+    const patchFiles = existsSync(patchesDir)
+      ? readdirSync(patchesDir).filter((f) => f.endsWith(".patch")).sort()
+      : [];
+    writeSdkNotices({ targetDir: outDir, patchesDir, patchFiles, pkgRoot: pkgDir, repoRoot: rootDir });
+    console.log(`ego-sdk notices updated: ${outDir}`);
+  } else {
+    main().catch((error) => {
+      console.error(error.message || String(error));
+      process.exit(1);
+    });
+  }
 }
