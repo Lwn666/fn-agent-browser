@@ -572,23 +572,59 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     assert.ok(await ev("!sheet.offsetHeight && document.activeElement===guideRemote"));
   });
   await t.test("both documents scroll independently and copy original Markdown", async () => {
-    for (const [w, h, touch] of [[390, 844, true], [844, 390, true], [1280, 800, false]]) {
-      await size(w, h, touch); await load(); await until("empty.offsetHeight");
+    for (const [w, h, isTouch, minRatio, maxRatio, minTop] of [
+      [320, 568, true, 0.56, 0.66, 110],
+      [390, 844, true, 0.56, 0.66, 110],
+      [844, 390, true, 0.60, 0.80, 80],
+      [1280, 800, false, 0.72, 0.88, 60],
+    ]) {
+      await size(w, h, isTouch); await load(); await until("empty.offsetHeight");
       await ev("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}});guideHelp.click()");
       await until("helpDocReadme.offsetHeight && helpCmd.innerText!=='加载中…'");
       for (const [button, file] of [["helpDocReadme","README.md"],["helpDocPrivacy","PRIVACY.md"]]) {
         await ev(`helpBody.scrollTop=helpBody.scrollHeight;window.before=helpBody.scrollTop;${button}.click()`);
         await until("reader.offsetHeight && !readerCopy.disabled");
-        assert.ok(await ev("helpSheet.inert && readerBox.clientHeight>=innerHeight*.89 && readerBody.scrollTop===0 && readerBody.scrollWidth===readerBody.clientWidth && !readerBody.querySelector('script,a') && !readerBody.innerText.includes('[docs/DISTRIBUTION.md](') && readerBody.innerText.includes('docs/DISTRIBUTION.md') && readerBody.innerText.includes('外部 (https://example.invalid)')"));
-        if (touch) {
+        const layout = await ev(`(() => {
+          const box = readerBox.getBoundingClientRect();
+          const close = readerClose.getBoundingClientRect();
+          const copy = readerCopy.getBoundingClientRect();
+          return {
+            inert: helpSheet.inert,
+            height: box.height,
+            top: box.top,
+            bottom: box.bottom,
+            copyOk: copy.width >= 44 && copy.height >= 44 && copy.top >= box.top && copy.right <= close.left && copy.top >= ${minTop},
+            closeOk: close.width >= 44 && close.height >= 44 && close.top >= box.top && close.right <= innerWidth && close.top >= ${minTop},
+            scrollOk: readerBody.scrollTop === 0 && readerBody.scrollWidth === readerBody.clientWidth,
+            safeMd: !readerBody.querySelector('script,a') && !readerBody.innerText.includes('[docs/DISTRIBUTION.md](') && readerBody.innerText.includes('docs/DISTRIBUTION.md') && readerBody.innerText.includes('外部 (https://example.invalid)'),
+            swipeY: Math.floor(readerBody.getBoundingClientRect().top + readerBody.getBoundingClientRect().height * 0.7),
+          };
+        })()`);
+        assert.ok(layout.inert && layout.copyOk && layout.closeOk && layout.scrollOk && layout.safeMd, JSON.stringify({ w, h, button, layout }));
+        assert.ok(layout.height >= h * minRatio && layout.height <= h * maxRatio && layout.top >= minTop, JSON.stringify({ w, h, button, layout }));
+        if (isTouch) {
           await ev("window.readerSettled=false;readerBody.addEventListener('scrollend',()=>window.readerSettled=true,{once:true})");
-          await swipe(150, Math.min(550, Math.floor(h * 0.7)), -220);
+          await swipe(150, layout.swipeY, -160);
           await until("readerBody.scrollTop>0 && window.readerSettled");
         }
         await ev("readerBody.scrollTop=readerBody.scrollHeight;readerCopy.click()");
         assert.equal(await ev("window.copied"), "docs/" + file + "\n" + docText);
         await until("readerCopy.innerText.includes('已复制')");
-        await (touch ? tap("#readerClose") : click("#readerClose"));
+        if (file === "PRIVACY.md") {
+          const maskY = Math.max(20, Math.floor(layout.top / 2));
+          if (isTouch) {
+            await touch("touchStart", [Math.floor(w / 2), maskY]);
+            await touch("touchEnd");
+            await wait(85);
+          } else {
+            for (const type of ["mousePressed", "mouseReleased"]) {
+              await rpc("Input.dispatchMouseEvent", { type, x: Math.floor(w / 2), y: maskY, button: "left", clickCount: 1 });
+            }
+            await wait(45);
+          }
+        } else {
+          await (isTouch ? tap("#readerClose") : click("#readerClose"));
+        }
         assert.deepEqual(await ev(`({w:${w},h:${h},closed:!reader.offsetHeight,before:window.before,after:helpBody.scrollTop,active:document.activeElement&&document.activeElement.id})`),
           { w, h, closed: true, before: await ev("window.before"), after: await ev("window.before"), active: button });
       }

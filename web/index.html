@@ -405,17 +405,22 @@
   }
   #reader { position: fixed; inset: 0; z-index: 35; background: var(--mask); display: none; align-items: center; justify-content: center; }
   #reader.open { display: flex; }
-  #readerBox { display: flex; flex-direction: column; width: min(840px, 96vw); height: 90vh; height: 90dvh; background: var(--panel); border-radius: 20px; overflow: hidden; }
-  #readerBar { display: flex; flex: none; gap: 8px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  #readerBox { display: flex; flex-direction: column; width: min(840px, 96vw); height: min(80vh, calc(100vh - 104px)); height: min(80dvh, calc(100dvh - 104px)); background: var(--panel); border: 1px solid var(--line-2); border-radius: 20px; overflow: hidden; box-shadow: 0 14px 40px rgba(0, 0, 0, .45); }
+  #readerBar { display: flex; flex: none; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
   #readerBar h2 { margin: 0 auto 0 4px; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #readerBar button { flex: none; min-height: 44px; min-width: 44px; white-space: nowrap; }
-  #readerClose { font-size: 24px; padding: 0; border: none; background: transparent; }
-  #readerBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; padding: 20px clamp(18px, 5vw, 56px) 32px; font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+  #readerClose { width: 44px; height: 44px; border-radius: 50%; font-size: 24px; line-height: 1; padding: 0; border: 1px solid var(--line); background: var(--raise); color: var(--text); display: inline-flex; align-items: center; justify-content: center; }
+  #readerBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; padding: 16px clamp(18px, 5vw, 56px) 28px; font-size: 15.5px; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
   #readerBody h3 { margin: 0; font-size: 19px; line-height: 1.55; }
   #readerBody code { font: .9em var(--mono); background: var(--ink); border-radius: 4px; padding: 1px 3px; }
   #readerBody pre { padding: 12px; background: var(--ink); font: 14px/1.65 var(--mono); white-space: pre-wrap; border-radius: 10px; margin: 0; }
-  @media (max-width: 640px), (max-height: 500px) {
-    #readerBox { width: 100%; height: 100%; border-radius: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  @media (max-width: 640px) {
+    #reader { align-items: flex-end; }
+    #readerBox { width: 100%; height: 62vh; height: 62dvh; max-height: calc(100vh - 110px); max-height: calc(100dvh - 110px); border-bottom: 0; border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, .45); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  }
+  @media (max-height: 500px) {
+    #reader { align-items: flex-end; }
+    #readerBox { width: 100%; height: min(74vh, calc(100vh - 80px)); height: min(74dvh, calc(100dvh - 80px)); border-bottom: 0; border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, .45); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
   }
 </style>
 </head>
