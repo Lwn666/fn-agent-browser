@@ -540,8 +540,76 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
   await ev("document.getElementById('mouseBtn').click()");
   await wait(80);
   assert.equal(await ev("cursor.classList.contains('on')"), true);
+  assert.match(await ev("toast.innerText"), /触摸板模式/);
   await shot("ios-mouse-mode");
   await ev("document.getElementById('mouseBtn').click()");
   await wait(80);
   assert.equal(await ev("cursor.classList.contains('on')"), false);
+  assert.match(await ev("toast.innerText"), /已切回触屏模式/);
+
+  // 6. Early lostpointercapture before pointerup must NOT swallow a single-finger tap
+  inputs.length = 0;
+  await ev(`(() => {
+    const f = frame.getBoundingClientRect();
+    const x = f.left + f.width * 0.4, y = f.top + f.height * 0.6;
+    stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 201, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    stage.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 201, pointerType: 'touch', bubbles: true }));
+    stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 201, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  })()`);
+  await wait(80);
+  const lpcClicks = inputs.filter((e) => e.type === "click");
+  assert.equal(lpcClicks.length, 1, "early lostpointercapture before pointerup must not swallow tap click");
+  assert.ok(Math.abs(lpcClicks[0].x - 0.4) < 0.01 && Math.abs(lpcClicks[0].y - 0.6) < 0.01);
+
+  // 7. Orphan lostpointercapture without pointerup cleans up with no phantom click
+  inputs.length = 0;
+  await ev(`(() => {
+    const f = frame.getBoundingClientRect();
+    const x = f.left + f.width * 0.5, y = f.top + f.height * 0.5;
+    stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 202, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    stage.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 202, pointerType: 'touch', bubbles: true }));
+  })()`);
+  await wait(60);
+  assert.equal(inputs.filter((e) => e.type === "click").length, 0, "orphan lostpointercapture must not fire a phantom click");
+
+  // 8. Slight 10px thumb wobble during tap (within TOUCH_SLOP=12) still emits click
+  inputs.length = 0;
+  const wob = await ev(`(() => { const f = frame.getBoundingClientRect(); return { x: f.left + f.width * 0.3, y: f.top + f.height * 0.4 }; })()`);
+  await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: wob.x, y: wob.y, id: 5 }] });
+  await rpc("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: wob.x + 8, y: wob.y + 6, id: 5 }] });
+  await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await wait(80);
+  const wobClicks = inputs.filter((e) => e.type === "click");
+  assert.equal(wobClicks.length, 1, "10px thumb wobble tap must still click");
+  assert.ok(Math.abs(wobClicks[0].x - 0.3) < 0.01 && Math.abs(wobClicks[0].y - 0.4) < 0.01);
+
+  // 9. Ghost pointer cleared by window touchend (touches.length === 0) so next single-finger tap clicks (does not zoom)
+  await ev(`(() => {
+    const f = frame.getBoundingClientRect();
+    stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 303, pointerType: 'touch', isPrimary: true, clientX: f.left + 40, clientY: f.top + 40, bubbles: true, cancelable: true }));
+    const evEnd = new Event('touchend', { bubbles: true });
+    Object.defineProperty(evEnd, 'touches', { value: [] });
+    window.dispatchEvent(evEnd);
+  })()`);
+  await wait(80);
+  inputs.length = 0;
+  const afterGhost = await ev(`(() => { const f = frame.getBoundingClientRect(); return { x: f.left + f.width * 0.7, y: f.top + f.height * 0.3 }; })()`);
+  await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: afterGhost.x, y: afterGhost.y, id: 6 }] });
+  await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await wait(80);
+  const afterGhostClicks = inputs.filter((e) => e.type === "click");
+  assert.equal(afterGhostClicks.length, 1, "single-finger tap after ghost touchend must click");
+
+  // 10. Two-finger pinch zoom followed by zoomed single-finger tap still clicks accurately
+  const zc = await ev(`(() => { const f = frame.getBoundingClientRect(); return { x: f.left + f.width * 0.5, y: f.top + f.height * 0.5 }; })()`);
+  await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: zc.x - 40, y: zc.y, id: 7 }, { x: zc.x + 40, y: zc.y, id: 8 }] });
+  await rpc("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: zc.x - 90, y: zc.y, id: 7 }, { x: zc.x + 90, y: zc.y, id: 8 }] });
+  await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await wait(80);
+  assert.ok(await ev("frame.getBoundingClientRect().width > window.innerWidth"), "pinch zoom must enlarge frame");
+  inputs.length = 0;
+  await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: zc.x, y: zc.y, id: 9 }] });
+  await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await wait(80);
+  assert.equal(inputs.filter((e) => e.type === "click").length, 1, "single-finger tap while zoomed must still click");
 });

@@ -1559,9 +1559,10 @@
   // and through Touch Events as a fallback (some Android WebViews drop
   // pointercancel / a second pointer, which made mouse-mode taps and pinch
   // flaky). A single gesture table keeps both paths consistent.
-  var TOUCH_SLOP = 8;
+  var TOUCH_SLOP = 12;
   var MOUSE_SLOP = 14;
   var TAP_MAX_MS = 1200;
+  var pointerGenSeq = 0;
 
   function gestureStart(id, clientX, clientY, fromTouch) {
     if (selectMode) return;
@@ -1571,7 +1572,8 @@
       try { stage.setPointerCapture(id); } catch (err) {}
     }
     var pt = stagePointXY(clientX, clientY);
-    pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY });
+    var gen = (typeof pointerGenSeq === "number") ? ++pointerGenSeq : 0;
+    pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY, gen: gen });
     if (pointers.size === 1) {
       drag = {
         startX: clientX, startY: clientY, lastX: clientX, lastY: clientY,
@@ -1618,7 +1620,8 @@
     clientX = Math.max(clampRect.left, Math.min(clampRect.right, clientX));
     clientY = Math.max(clampRect.top, Math.min(clampRect.bottom, clientY));
     var pt = stagePointXY(clientX, clientY);
-    pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY });
+    var prevPtr = pointers.get(id);
+    pointers.set(id, { x: pt.x, y: pt.y, cx: clientX, cy: clientY, gen: prevPtr ? prevPtr.gen : 0 });
     if (gesture && pointers.size >= 2) {
       var arr = Array.from(pointers.values());
       var dx = arr[0].cx - arr[1].cx, dy = arr[0].cy - arr[1].cy;
@@ -1849,7 +1852,38 @@
       gestureEnd(ev.pointerId, undefined, undefined, true);
     });
     stage.addEventListener("lostpointercapture", function (ev) {
-      gestureEnd(ev.pointerId, undefined, undefined, true);
+      // On iOS WKWebView, lostpointercapture can fire right before pointerup
+      // on a normal tap. Defer cleanup one tick so pointerup still wins and
+      // delivers the click; if no pointerup arrives, clean up the orphan.
+      var id = ev.pointerId;
+      var entry = pointers.get(id);
+      if (!entry) return;
+      var gen = entry.gen;
+      setTimeout(function () {
+        var cur = pointers.get(id);
+        if (cur && cur.gen === gen) gestureEnd(id, undefined, undefined, true);
+      }, 0);
+    });
+    // Safety nets when a pointer ends outside #stage or WebKit drops pointerup
+    // while zero physical fingers remain on screen.
+    window.addEventListener("pointerup", function (ev) {
+      if (pointers.has(ev.pointerId)) gestureEnd(ev.pointerId, ev.clientX, ev.clientY);
+    });
+    window.addEventListener("pointercancel", function (ev) {
+      if (pointers.has(ev.pointerId)) gestureEnd(ev.pointerId, undefined, undefined, true);
+    });
+    ["touchend", "touchcancel"].forEach(function (type) {
+      window.addEventListener(type, function (ev) {
+        if (!ev.touches || ev.touches.length !== 0 || pointers.size === 0) return;
+        var snap = Array.from(pointers.entries()).map(function (kv) { return [kv[0], kv[1].gen]; });
+        setTimeout(function () {
+          for (var i = 0; i < snap.length; i++) {
+            var sid = snap[i][0], sgen = snap[i][1];
+            var cur = pointers.get(sid);
+            if (cur && cur.gen === sgen) gestureEnd(sid, undefined, undefined, true);
+          }
+        }, 30);
+      });
     });
   } else {
     // Fallback touch path for old WebViews.
@@ -2052,8 +2086,10 @@
   });
   // select-mode drag overrides normal gestures (pointer events for mouse and
   // touch events for touchscreens; the touch path prevents pointer events)
+  var selectGen = 0;
   function selectStart(clientX, clientY) {
     selecting = true;
+    selectGen++;
     selStart = { x: clientX, y: clientY };
     showSelectBox(clientX, clientY, clientX, clientY);
   }
@@ -2085,7 +2121,11 @@
       if (selectMode) selectEnd(ev.clientX, ev.clientY);
     }, true);
     stage.addEventListener("pointercancel", function () { if (selectMode) selectCancel(); }, true);
-    stage.addEventListener("lostpointercapture", function () { if (selectMode) selectCancel(); }, true);
+    stage.addEventListener("lostpointercapture", function () {
+      if (!selectMode || !selecting) return;
+      var gen = selectGen;
+      setTimeout(function () { if (selectMode && selecting && selectGen === gen) selectCancel(); }, 0);
+    }, true);
   } else {
     stage.addEventListener("touchstart", function (ev) {
       if (!selectMode || !stageEventAllowed(ev)) return;

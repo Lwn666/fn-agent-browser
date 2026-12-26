@@ -1,6 +1,15 @@
-# Agent 浏览器 1.2.36 · 内部测试版
+# Agent 浏览器 1.2.37 · 内部测试版
 
 ## 本次更新
+
+- 修复 iOS WKWebView 下「只能缩放、不能点击浏览器页面」的单指轻点丢失问题：
+  - 将 `lostpointercapture` 清理改为 `setTimeout(..., 0)` 延迟并通过 `pointerGenSeq` 代数令牌校验（`selectMode` 同步增加 `selectGen`），避免 `lostpointercapture` 先于 `pointerup` 触发时吞掉单指点击，同时在无 `pointerup` 到达时安全清理孤立指针不产生误点。
+  - 增加 `window` 级 `pointerup` / `pointercancel` 兜底，以及 `window` 级 `touchend` / `touchcancel` 在 `ev.touches.length === 0` 时 30ms 后清理残留指针的保护，防止漏发 `pointerup` 后残留指针将后续单指轻点误判为双指缩放。
+  - 将 `TOUCH_SLOP` 由 `8` 提高至 `12`（仍小于 `MOUSE_SLOP = 14`），降低真机拇指轻点轻微滚动被误判为滑动的概率。
+- 在 `test/ios-viewer-fixes.test.mjs` 补充离线 Chromium 回归（提前/孤立 `lostpointercapture`、10px 轻点抖动、`touchend(touches=[])` 残留恢复、双指缩放后单指点击及触摸板模式切换提示校验）。
+- 从 1.2.36 升级沿用原有图标、SVG「交还」按钮、软键盘默认上调排版、授权、令牌与浏览器环境。请先备份应用数据并结束任务，重启后进行中的任务空间会清空。
+
+## 历史版本（1.2.36）
 
 - 将顶部与底部蓝色「交还 / 接管」按钮中的系统 emoji 箭头（`↩`）替换为与工具栏一致的线条风格内联 SVG 图标（`#i-handback` / `#i-takeover`），并调整图标与文字间距（`gap: 5px`）。
 - 修复远程画面显示排版错乱与软键盘压扁问题：`#frame` 增加 `object-fit: contain` 并始终按解码图像真实像素宽高（`naturalWidth`/`naturalHeight`）保持原始宽高比，避免元数据滞后导致画面被纵向压扁成窄条。
