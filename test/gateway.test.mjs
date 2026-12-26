@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { mkdir, readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,6 +125,73 @@ test("gateway serves spaces, frames, and forwards takeover input", async (t) => 
   });
   assert.equal(check.status, 0, check.stdout + check.stderr);
   assert.match(check.stdout, /VAL=网关输入/);
+});
+
+test("a cold profile honors download policy on a real viewer click after switching tabs", async (t) => {
+  const home = await makeHome();
+  const port = await freePort();
+  const env = { FNAB_HOME: home, FNAB_GATEWAY_PORT: String(port), FNAB_GATEWAY_DEV: "1" };
+  const downloadDir = path.join(home, "viewer-downloads");
+  const payload = Buffer.from("viewer download\n真实落盘\n");
+  let downloads = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/file") {
+      downloads++;
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="viewer.txt"' });
+      return res.end(payload);
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end('<!doctype html><a style="position:fixed;inset:0" href="/file" download>Download</a>');
+  });
+  t.after(async () => { await stopBridge(home); server.close(); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await mkdir(downloadDir);
+  const cli = async (input) => {
+    const r = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  };
+  await cli("await listTaskSpaces()");
+  const files = await api(port, "POST", "/api/files", { allowDownloads: true, downloadDir });
+  assert.equal(files.status, 200);
+  const created = await api(port, "POST", "/api/profiles", { name: "viewer-download" });
+  assert.equal(created.status, 200);
+  // Do not use waitForEvent('download'): the SDK would set its own policy.
+  await cli(`
+    const task = await createTaskSpace("viewer-click", { profileId: ${JSON.stringify(created.data.profile.id)} });
+    const url = "http://127.0.0.1:${server.address().port}/";
+    await task.page("p1").goto(url);
+    await (await task.newPage()).goto(url);
+  `);
+  const { spaces } = (await api(port, "GET", "/api/state")).data;
+  const space = spaces.find((s) => s.name === "viewer-click");
+  assert.equal(space.tabs.length, 2);
+  const call = (action, body) => api(port, body ? "POST" : "GET", `/api/space/${space.id}/${action}`, body);
+  const previous = (await call("frame")).data.targetId;
+  assert.equal(previous, space.activeTargetId);
+  const next = space.tabs.find((t) => t.targetId !== previous).targetId;
+  const click = (targetId) => call("input", { type: "click", x: 0.5, y: 0.5, targetId });
+  assert.equal((await click(previous)).status, 409);
+  assert.equal((await call("hand-off", {})).data.control, "user");
+  assert.equal((await call("activate-tab", { targetId: next })).status, 200);
+  assert.equal((await click(previous)).status, 409);
+  const frame = await call("frame");
+  assert.equal(frame.data.targetId, next);
+  assert.ok(frame.data.jpeg.length > 100);
+  assert.equal((await click(next)).status, 200);
+  const file = path.join(downloadDir, "viewer.txt");
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    try {
+      assert.deepEqual(await readFile(file), payload);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT" || Date.now() >= deadline) throw error;
+      await delay(100);
+    }
+  }
+  assert.equal((await call("hand-back", {})).data.control, "agent");
+  assert.equal((await click(next)).status, 409);
+  assert.equal(downloads, 1);
 });
 
 test("gateway API requires the fnOS admin header", async (t) => {

@@ -49,7 +49,8 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
     hub.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
   }
-  function applyDownloadPolicy() {
+  function applyDownloadPolicy(profileId) {
+    if (profileId) return applyDownloadPolicyTo(hubFor(profileId));
     if (typeof cdp.profiles === "function") {
       const ids = new Set(["default", ...cdp.profiles()]);
       for (const id of ids) applyDownloadPolicyTo(hubFor(id));
@@ -57,9 +58,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
     applyDownloadPolicyTo(cdp);
   }
-  if (typeof cdp.onHubCreated === "function") {
-    cdp.onHubCreated((profileId, hub) => applyDownloadPolicyTo(hub));
-  }
+  // Existing connections here; main refreshes newly attached hubs onHubReady.
   applyDownloadPolicy();
 
   cdp.onEvent((msg) => {
@@ -250,6 +249,9 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
     if (!event || typeof event !== "object") return { error: "invalid input event", status: 400 };
+    if (event.targetId !== undefined && event.targetId !== targetId) {
+      return { error: "active tab changed; wait for the new frame", status: 409 };
+    }
     try {
       const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);

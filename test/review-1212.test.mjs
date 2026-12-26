@@ -34,6 +34,67 @@ test("H1: deleteProfile refuses a profile bound to a remote token and never rebi
   assert.equal(state.deleteProfile(q.id), true);
 });
 
+test("C-6: revoking a token removes only its task spaces before profile deletion", async () => {
+  const state = createState({ stateFile: null });
+  const remote = createSpace({ id: 1, name: "remote", profileId: "p1", profileName: "P1", tabs: ["remote-tab"] });
+  remote.caller = "token:t1";
+  const local = createSpace({ id: 2, name: "local", profileId: "p1", profileName: "P1", tabs: ["local-tab"] });
+  local.caller = "uid:0";
+  state.addSpace(remote);
+  state.addSpace(local);
+  const closed = [];
+  const cdp = {
+    onEvent() {}, onSdkMessage() {}, onSdkSendError() {}, onSdkResponse() {},
+    async send(method, params) {
+      if (method === "Target.closeTarget") closed.push(params.targetId);
+      return { targetInfos: [{ targetId: "remote-tab" }, { targetId: "local-tab" }] };
+    },
+  };
+  const bindings = createBindings({ state, cdp, allowLoopback: true });
+  await bindings.cleanupSpacesForCaller("token:t1");
+  assert.deepEqual(closed, ["remote-tab"]);
+  assert.equal(state.getSpace(1), undefined);
+  assert.ok(state.getSpace(2), "a shared profile's local space must survive");
+});
+
+for (const shared of [false, true]) {
+  test(`BUG-02: profile deletion after revoking ${shared ? "two tokens in order" : "the only token"}`, async () => {
+    const { createGateway } = await import("../src/bridge/gateway.mjs");
+    const { readFile } = await import("node:fs/promises");
+    const { runInNewContext } = await import("node:vm");
+    const state = createState({});
+    const first = state.createToken("first");
+    const profileId = first.profileId;
+    const second = shared && state.createToken("second", profileId);
+    const removed = [];
+    const cdp = {
+      onEvent() {}, onSdkMessage() {}, onSdkSendError() {}, onSdkResponse() {},
+      send: async () => ({}), remove: async (id) => { removed.push(id); },
+    };
+    const bindings = createBindings({ state, cdp });
+    for (const [i, token] of [first, second].filter(Boolean).entries()) {
+      const space = createSpace({ id: i + 1, name: token.name, profileId, tabs: [`tab-${i}`] });
+      space.caller = `token:${token.id}`;
+      state.addSpace(space);
+    }
+    // Run the actual callback without booting the daemon or touching profile directories.
+    const main = await readFile(path.join(root, "src/bridge/main.mjs"), "utf8");
+    const callback = /onTokenRevoked: (async \(token\) => \{[\s\S]*?\n        \}),/.exec(main)[1];
+    const onTokenRevoked = runInNewContext(callback, { state, cdp, bindingsRef: bindings, bridge: { forgetCaller() {} } });
+    const gateway = createGateway({ state, bindings, onTokenRevoked, requireAdmin: false });
+    const del = async (route) => (await gateway.request({ method: "DELETE", path: `/api/${route}` })).status;
+    assert.equal(await del(`tokens/${first.id}`), 200);
+    if (shared) {
+      assert.equal(await del(`profiles/${profileId}`), 409);
+      assert.deepEqual(removed, []);
+      assert.ok(state.getSpace(2));
+      assert.equal(await del(`tokens/${second.id}`), 200);
+    }
+    assert.equal(await del(`profiles/${profileId}`), 200);
+    assert.deepEqual(removed, [profileId]);
+  });
+}
+
 test("M6: IPv6 link-local / expanded IPv4-mapped / trailing-dot localhost are blocked", async () => {
   for (const addr of ["fe80::1", "fe90::1", "febf::1", "0:0:0:0:0:ffff:127.0.0.1", "0:0:0:0:0:ffff:7f00:1", "::ffff:127.0.0.1"]) {
     assert.equal(isBlockedAddress(addr), true, addr);

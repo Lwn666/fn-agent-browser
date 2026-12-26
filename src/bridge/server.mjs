@@ -581,6 +581,16 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
     forgetCaller(key) {
       if (!key) return;
       pendingNoticesByCaller.delete(key);
+      const entry = entries.get(key);
+      if (!entry) return;
+      // Revocation can race an active round. End it before its next call can
+      // recreate a space; queued rounds still revalidate at dispatch.
+      entry.conn?.destroy();
+      for (const pending of entry.pendingRounds.values()) pending.resolve();
+      cancelHostIdle(entry);
+      entry.host.kill();
+      entries.delete(key);
+      dropPendingForCaller(key);
     },
     notifyControl(space, control, reason) {
       // Push a takeover notice to the caller currently connected for this space

@@ -644,7 +644,7 @@ test("queued input and delayed focus from an older view are dropped even on retu
   let finish;
   const ctx = {
     inputEpoch: 1, focusTicket: 0, stateStatus: "ok", paused: false,
-    session: { ready: true, control: "user" }, selectedSpace: () => ({ id: 1 }),
+    session: { target: "tab1", ready: true, control: "user" }, selectedSpace: () => ({ id: 1 }),
     inputChain: new Promise(resolve => { finish = resolve; }),
     api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); },
     document: { hidden: false }, setTimeout: fn => fn(), toast() {},
@@ -670,14 +670,14 @@ test("queued input and delayed focus from an older view are dropped even on retu
   await ctx.sendInput({ type: "text" });
   ctx.stateStatus = "ok";
   await ctx.sendInput({ type: "key", key: "Enter" });
-  assert.deepEqual(sent, [["space/1/input", { type: "key", key: "Enter" }]]);
+  assert.deepEqual(sent, [["space/1/input", { type: "key", key: "Enter", targetId: "tab1" }]]);
 });
 
 test("tap hit-test prefetches editable target for synchronous IME focus on pointerup", async () => {
   const src = extractFunction(indexHtml, "probeTapEditable");
   let posted;
   const ctx = {
-    isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }),
+    session: { target: "tab5" }, isUserControl: () => true, inputEpoch: 1, focusTicket: 0, selectedSpace: () => ({ id: 5, control: "user" }),
     remotePoint: () => ({ x: 0.5, y: 0.25, inside: true }),
     api: (url, opts) => {
       assert.equal(url, "space/5/input");
@@ -692,6 +692,7 @@ test("tap hit-test prefetches editable target for synchronous IME focus on point
   assert.equal(drag.hit.known, false);
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(posted.type, "hitEditable");
+  assert.equal(posted.targetId, "tab5");
   assert.equal(posted.x, 0.5);
   assert.equal(posted.y, 0.25);
   assert.equal(drag.hit.known, true);

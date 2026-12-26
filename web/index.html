@@ -1200,7 +1200,7 @@
     api("space/" + space.id + "/input", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "hitEditable", x: pt.x, y: pt.y })
+      body: JSON.stringify({ type: "hitEditable", x: pt.x, y: pt.y, targetId: session.target })
     }).then(function (data) {
       if (epoch !== inputEpoch) return;
       hit.known = true;
@@ -1222,7 +1222,7 @@
     // Serialize: the remote page must see text before the Enter that submits it.
     // No automatic retry: a click that reached the page before a 502 must not
     // be delivered twice; a failure is reported once instead.
-    var body = JSON.stringify(event);
+    var body = JSON.stringify(Object.assign({}, event, { targetId: session.target }));
     var spaceId = space.id;
     inputChain = inputChain.then(function () {
       if (epoch !== inputEpoch || !isUserControl()) return;

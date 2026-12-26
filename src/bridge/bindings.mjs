@@ -685,7 +685,8 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     if (profileId) {
       const hub = hubFor(profileId);
       const result = await hub.send("Target.getTargets");
-      return result.targetInfos || [];
+      if (!Array.isArray(result?.targetInfos)) throw new Error("Invalid Target.getTargets response");
+      return result.targetInfos;
     }
     // Aggregate across every profile that currently has a browser running.
     const ids = new Set(["default", ...state.spaces().map((s) => s.profileId || "default")]);
@@ -704,6 +705,26 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       }
     }
     return all;
+  }
+
+  // A popup is owned through its opener even if listTabs has never run.
+  // Follow nested openers, but never claim a tab assigned to another space.
+  function reconcileTabs(space, infos) {
+    const byId = new Map(infos.map((t) => [t.targetId, t]));
+    const known = new Set(space.tabs);
+    const reserved = new Set(state.spaces().filter((s) => s !== space).flatMap((s) => s.tabs));
+    let previousSize;
+    do {
+      previousSize = known.size;
+      for (const info of infos) {
+        if (info.type === "page" && info.openerId && known.has(info.openerId) && !reserved.has(info.targetId)) {
+          known.add(info.targetId);
+        }
+      }
+    } while (known.size !== previousSize);
+    space.tabs = [...known].filter((id) => byId.has(id));
+    if (!space.tabs.includes(space.activeTargetId)) space.activeTargetId = space.tabs[0] || null;
+    return byId;
   }
 
   // Browser-wide domains that are never valid on a page session, and methods
@@ -1270,11 +1291,11 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
 
       case "closeTaskSpace": {
         const infos = await targetInfos(space.profileId);
-        const live = new Set(infos.map((t) => t.targetId));
+        ctx?.signal?.throwIfAborted();
+        reconcileTabs(space, infos);
         const failed = new Set();
         for (const targetId of space.tabs) {
           ctx?.signal?.throwIfAborted();
-          if (!live.has(targetId)) continue;
           try {
             const result = await hubFor(space.profileId).send("Target.closeTarget", { targetId });
             if (result?.success === false) failed.add(targetId);
@@ -1295,11 +1316,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
           }
         }
         const id = space.id;
-        state.removeSpace(id);
-        routesBySpace.delete(id);
-        uaBySpace.delete(id);
-        manualViewportBySpace.delete(id);
-        manualTouchBySpace.delete(id);
+        removeSpace(id);
         refreshNetworkPolicy();
         return { ok: true, value: `${id} task space closed.` };
       }
@@ -1343,24 +1360,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
       case "listTabs": {
         const infos = await targetInfos(space.profileId);
         ctx?.signal?.throwIfAborted();
-        const byId = new Map(infos.map((t) => [t.targetId, t]));
-        space.tabs = space.tabs.filter((id) => byId.has(id));
-        let grown = true;
-        while (grown) {
-          grown = false;
-          const known = new Set(space.tabs);
-          for (const info of infos) {
-            if (info.type !== "page" || known.has(info.targetId)) continue;
-            if (info.openerId && known.has(info.openerId)) {
-              space.tabs.push(info.targetId);
-              known.add(info.targetId);
-              grown = true;
-            }
-          }
-        }
-        if (!space.tabs.includes(space.activeTargetId)) {
-          space.activeTargetId = space.tabs[0] || null;
-        }
+        const byId = reconcileTabs(space, infos);
         return {
           ok: true,
           value: {
@@ -1408,15 +1408,22 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   }
 
   async function describeSpaces() {
-    let byId = new Map();
-    try {
-      const infos = await targetInfos();
-      byId = new Map(infos.map((t) => [t.targetId, t]));
-    } catch {
-      // show what state knows even if the browser is briefly unavailable
+    // A failed profile enumeration must not look like a successful empty list.
+    const pending = new Map();
+    const descriptions = new Map();
+    for (const space of state.spaces()) {
+      const id = space.profileId || "default";
+      if (!pending.has(id)) pending.set(id, targetInfos(id).catch(() => null));
+      descriptions.set(space, { tabs: [...space.tabs], active: space.activeTargetId });
     }
+    const results = new Map(await Promise.all([...pending].map(async ([id, task]) => [id, await task])));
     return state.spaces().map((space) => {
-      const live = space.tabs.filter((id) => byId.has(id));
+      const infos = results.get(space.profileId || "default");
+      const before = descriptions.get(space);
+      // Don't overwrite a newer tab selection or creation with an old poll.
+      const unchanged = before && before.active === space.activeTargetId && before.tabs.length === space.tabs.length
+        && before.tabs.every((id, i) => id === space.tabs[i]);
+      const byId = infos && unchanged ? reconcileTabs(space, infos) : new Map();
       return {
         id: space.id,
         name: space.name,
@@ -1428,18 +1435,48 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         callerClient: space.callerClient || "",
         lastActiveAt: space.lastActiveAt || null,
         userAgent: uaConfigSummary(spaceUaConfig(space.id)),
-        activeTargetId: live.includes(space.activeTargetId) ? space.activeTargetId : live[0] || null,
-        tabs: live.map((targetId) => {
+        activeTargetId: space.activeTargetId,
+        tabs: space.tabs.map((targetId) => {
           const info = byId.get(targetId);
           return {
             targetId,
             url: info?.url || "",
             title: info?.title || "",
-            active: targetId === (space.activeTargetId || live[0]),
+            active: targetId === space.activeTargetId,
           };
         }),
       };
     });
+  }
+
+  function removeSpace(id) {
+    state.removeSpace(id);
+    routesBySpace.delete(id);
+    uaBySpace.delete(id);
+    manualViewportBySpace.delete(id);
+    manualTouchBySpace.delete(id);
+  }
+
+  async function cleanupSpacesForCaller(key) {
+    if (!key) return;
+    const owned = state.spaces().filter((s) => s.caller === key);
+    await Promise.all(owned.map(async (space) => {
+      // An exclusive profile will be stopped wholesale. In a shared browser
+      // close only the departing caller's pages, including known popups.
+      const shared = state.profileTokenBound(space.profileId) ||
+        state.spaces().some((s) => s.profileId === space.profileId && s.caller !== key);
+      try {
+        if (!shared) return;
+        const hub = hubFor(space.profileId);
+        const result = await hub.send("Target.getTargets", {}, undefined, 2000).catch(() => null);
+        if (Array.isArray(result?.targetInfos)) reconcileTabs(space, result.targetInfos);
+        await Promise.all(space.tabs.map((targetId) =>
+          hub.send("Target.closeTarget", { targetId }, undefined, 2000).catch(() => {})));
+      } finally {
+        removeSpace(space.id);
+      }
+    }));
+    if (owned.length) refreshNetworkPolicy();
   }
 
   // Z11: reset only the sessions that belong to one profile's spaces. A new
@@ -1485,6 +1522,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
     refreshNetworkPolicy,
     resolveEventOwner,
     resetSessions,
+    cleanupSpacesForCaller,
     forgetSender,
     setUserAgentForSpace,
     async resetUserAgentForSpace(spaceId, { reload = false } = {}) {

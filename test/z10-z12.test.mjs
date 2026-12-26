@@ -138,18 +138,29 @@ test("Z11: a new profile's Chrome cold start does not interrupt another caller's
   const tok = await api(gatewayPort, "POST", "/api/tokens", { name: "z11" });
   assert.equal(tok.status, 200);
 
+  // Use a local page so this concurrency check doesn't depend on Internet access.
+  const http = await import("node:http");
+  const page = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<!doctype html><title>Z11</title>");
+  });
+  await new Promise((resolve) => page.listen(0, "127.0.0.1", resolve));
+  t.after(() => page.close());
+
   // Local caller: long-running round (about 8s of ticks) on the default profile.
   const local = spawn(path.join(root, "bin/fn-agent-browser"), ["nodejs", "--sdk-path", SDK_PATH], {
     env: { ...process.env, FNAB_HOME: home, FNAB_ALLOW_LOOPBACK: "1" },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  // Register before any await: a failed round may close before the remote one starts.
+  const localClosed = new Promise((resolve) => local.once("close", resolve));
   let localOut = "";
   local.stdout.on("data", (c) => (localOut += c));
   local.stderr.on("data", (c) => (localOut += c));
   local.stdin.end(`
     const task = await createTaskSpace("z11-local");
     const p = task.page("p1");
-    await p.goto("https://example.com/");
+    await p.goto("http://127.0.0.1:${page.address().port}/");
     for (let i = 0; i < 8; i++) {
       await p.title();
       await new Promise((r) => setTimeout(r, 1000));
@@ -164,7 +175,7 @@ test("Z11: a new profile's Chrome cold start does not interrupt another caller's
   );
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
   assert.match(remote.stdout, /REMOTE_OK/);
-  const localCode = await new Promise((resolve) => local.once("close", resolve));
+  const localCode = await localClosed;
   assert.equal(localCode, 0, localOut);
   assert.match(localOut, /TICK=7/, localOut);
 });

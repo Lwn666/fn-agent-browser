@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { makeHome, runCli, stopBridge, SDK_PATH } from "./helpers.mjs";
+
+test("CLI reports a failed bridge startup without waiting for the cold-start deadline", async (t) => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  // A regular file cannot serve as the new bridge's home.
+  const invalidHome = `${home}/not-a-directory`;
+  await writeFile(invalidHome, "");
+  const r = await runCli(["nodejs", "-e", "await listTaskSpaces()"], {
+    env: { FNAB_HOME: invalidHome }, timeoutMs: 10000,
+  });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /bridge exited before startup .*exit=1/);
+});
 
 test("thin CLI talks to the bridge and runs SDK scripts", async (t) => {
   const home = await makeHome();

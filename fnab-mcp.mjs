@@ -1350,9 +1350,13 @@ async function runHttp(options) {
     }
   });
   await new Promise((resolve, reject) => {
-    server.once("error", reject);
+    server.once("error", (error) => {
+      if (process.connected) process.send({ type: "listenError", message: error.message });
+      reject(error);
+    });
     server.listen(options.port, options.host, resolve);
   });
+  if (process.connected) process.send({ type: "listening" });
   process.stderr.write(`[fnab-mcp] listening on http://${options.host}:${options.port}/mcp -> ${target.host}:${target.port}${options.sensitive ? " (sensitive tools on)" : ""}\n`);
   const shutdown = () => {
     pool.close();

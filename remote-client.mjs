@@ -5,6 +5,7 @@
 //        node fnab-remote.mjs --remote host:port --token fnab_xxx --repl  (one script per line)
 import net from "node:net";
 import readline from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", (error) => { if (error && error.code === "EPIPE") process.exit(0); });
@@ -41,8 +42,10 @@ if (!repl) {
 }
 
 const socket = net.createConnection({ host, port });
+const decoder = new StringDecoder("utf8");
 let buf = "";
 let settled = false;
+let completed = false;
 let authed = false;
 let roundResolve = null;
 let replClosed = false;
@@ -95,6 +98,7 @@ function onLine(line) {
     return;
   }
   if (msg.type === "done") {
+    completed = true;
     clearRoundTimer();
     if (repl) {
       if (roundResolve) { const r = roundResolve; roundResolve = null; r(msg.code || 0); }
@@ -123,7 +127,7 @@ socket.on("connect", () => {
   }
 });
 socket.on("data", (chunk) => {
-  buf += chunk.toString("utf8");
+  buf += decoder.write(chunk);
   let i;
   while ((i = buf.indexOf("\n")) >= 0) {
     onLine(buf.slice(0, i));
@@ -139,7 +143,7 @@ socket.on("error", (error) => {
 socket.on("close", () => {
   clearTimeout(timer);
   clearRoundTimer();
-  if (!settled && !process.exitCode) process.exitCode = 1;
+  if ((!settled || (authed && !completed && !repl)) && !process.exitCode) process.exitCode = 1;
   replClosed = true;
   if (roundResolve) { const r = roundResolve; roundResolve = null; r(1); }
 });

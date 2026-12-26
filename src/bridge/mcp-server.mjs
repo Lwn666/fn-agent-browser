@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import path from "node:path";
 import { sanitizedEnv } from "../shared/env.mjs";
 
 /**
@@ -14,15 +13,19 @@ import { sanitizedEnv } from "../shared/env.mjs";
 export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = "" }) {
   let child = null;
   let current = null;
-  let stopping = false;
+  let generation = 0;
   let stopPromise = Promise.resolve();
 
   function stop() {
-    stopping = true;
+    generation++; // invalidate even a start queued before it has spawned
+    return stopChild();
+  }
+
+  function stopChild() {
     const proc = child;
     child = null;
     current = null;
-    if (proc && proc.exitCode === null) {
+    if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
       // R4: wait for the old process to really exit so its port is free before
       // a restart spawns the new server (otherwise listen gets EADDRINUSE).
       stopPromise = new Promise((resolve) => {
@@ -47,14 +50,11 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
     return stopPromise;
   }
 
-  async function start(config) {
-    await stop();
-    stopping = false;
-    if (!config || !config.enabled) return null;
-    if (!existsSync(scriptPath)) {
-      process.stderr.write(`[mcp] server file missing: ${scriptPath}\n`);
-      return null;
-    }
+  async function start(config, requested) {
+    if (requested !== generation) return null;
+    await stopChild();
+    if (requested !== generation || !config?.enabled) return null;
+    if (!existsSync(scriptPath)) throw new Error(`server file missing: ${scriptPath}`);
     const args = [
       scriptPath,
       "--http",
@@ -67,20 +67,11 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
     // the MCP child.
     const childEnv = sanitizedEnv({ FNAB_MCP_SENSITIVE: config.sensitive ? "1" : "0", FNAB_MCP_PARENT_PID: String(process.pid) });
     const proc = spawn(process.execPath, args, {
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
       env: childEnv,
       // Z12: if the bridge dies abnormally (crash / SIGKILL) the MCP child must
       // not keep the port as an orphan serving stale code.
       detached: false,
-    });
-    // Best-effort watchdog on our own pid: the child polls it and exits when
-    // the parent disappears (Linux has no parent-death signal by default here).
-    proc.on("spawn", () => {
-      try {
-        proc.stdin?.end?.();
-      } catch {
-        // ignore
-      }
     });
     proc.stderr.on("data", (chunk) => {
       const text = String(chunk);
@@ -99,17 +90,49 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
       // generation. A child from an earlier stop()/start() must not clear or
       // log against the new process.
       const wasCurrent = child === proc;
-      if (wasCurrent) child = null;
-      if (wasCurrent && !stopping) process.stderr.write(`[mcp] server exited (code=${code}, signal=${signal})\n`);
+      if (wasCurrent) {
+        child = null;
+        current = null;
+        process.stderr.write(`[mcp] server exited (code=${code}, signal=${signal})\n`);
+      }
     });
     child = proc;
+    // A spawn event does not mean listen() succeeded. Only this child's
+    // readiness message can confirm the port belongs to the new server.
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error("MCP listen timed out")), 10000);
+        const onExit = (code, signal) => finish(new Error(`MCP exited before listening (${signal || code})`));
+        const onMessage = (msg) => {
+          if (msg?.type === "listening") finish();
+          if (msg?.type === "listenError") finish(new Error(msg.message));
+        };
+        function finish(error) {
+          clearTimeout(timer);
+          proc.off("message", onMessage);
+          proc.off("exit", onExit);
+          proc.off("error", finish);
+          if (error) reject(error);
+          else resolve();
+        }
+        proc.on("message", onMessage);
+        proc.once("error", finish);
+        proc.once("exit", onExit);
+      });
+    } catch (error) {
+      if (requested !== generation) return null;
+      if (child === proc) await stopChild();
+      throw error;
+    }
+    if (requested !== generation || child !== proc) return null;
     current = { ...config };
     return proc;
   }
 
   let startChain = Promise.resolve();
   function serializedStart(config) {
-    const next = startChain.then(() => start(config));
+    const requested = generation;
+    const next = startChain.then(() => start(config, requested));
     startChain = next.catch(() => {});
     return next;
   }
@@ -118,7 +141,7 @@ export function createMcpSupervisor({ scriptPath, bridgePort = 18770, logFile = 
     start: serializedStart,
     stop,
     get running() {
-      return !!(child && child.exitCode === null);
+      return !!(current && child && child.exitCode === null);
     },
     get config() {
       return current ? { ...current } : null;

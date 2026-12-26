@@ -7,6 +7,12 @@ import { CHROMIUM_BIN } from "./helpers.mjs";
 import { launchChromium } from "../src/bridge/chrome.mjs";
 import { CdpConnection } from "../src/bridge/cdp.mjs";
 
+test("a missing Chromium binary rejects launch with the spawn error", async (t) => {
+  const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-no-chrome-"));
+  t.after(() => rm(userDataDir, { recursive: true, force: true }));
+  await assert.rejects(launchChromium({ binaryPath: path.join(userDataDir, "missing"), userDataDir }), { code: "ENOENT" });
+});
+
 test("launches headless shell, speaks CDP, and restores SDK message ids", async (t) => {
   const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-chrome-"));
   const chrome = await launchChromium({ binaryPath: CHROMIUM_BIN, userDataDir });

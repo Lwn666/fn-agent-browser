@@ -71,6 +71,8 @@ async function ensureBridge() {
     stdio: "ignore",
     env: process.env,
   });
+  let spawnError;
+  child.once("error", (error) => { spawnError = error; });
   child.unref();
   // D1: cold-starting the bridge can include launching Chrome on a busy NAS;
   // wait up to 30s before giving up.
@@ -79,7 +81,12 @@ async function ensureBridge() {
     try {
       return await connectOnce();
     } catch {
-      // keep waiting
+      if (spawnError) throw spawnError;
+      // A concurrent starter may lose the lock and exit 0 while the winner
+      // is still booting. Only stop waiting for an actual startup failure.
+      if (child.signalCode || (child.exitCode !== null && child.exitCode !== 0)) {
+        throw new Error(`bridge exited before startup (exit=${child.exitCode ?? child.signalCode}); check the bridge logs and Chromium installation`);
+      }
     }
   }
   throw new Error(`bridge did not start at ${socketPath()}`);

@@ -241,6 +241,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await click("#frame");
     await until(() => inputs.some(x => x.action === "focus"));
     const hit = inputs.find(x => x.type === "click");
+    assert.equal(hit.targetId, "1-1");
     assert.ok(Math.abs(hit.x - .5) < .002 && Math.abs(hit.y - .5) < .002);
   });
   await t.test("switch with repeated 502, retry and recovery never replays input", async () => {
@@ -259,6 +260,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await shot("recovered");
     await tap("#frame"); await wait(220);
     assert.deepEqual(inputs.slice(count).map(x => x.id), [2,2,2]);
+    assert.deepEqual(inputs.slice(count).filter(x => x.action === "input").map(x => x.targetId), ["2-1", "2-1"]);
   });
   await t.test("A/B/A: stale state, JPEG, delayed decode, pending click and composition", async () => {
     await ev("window.ignoreAbort=true");

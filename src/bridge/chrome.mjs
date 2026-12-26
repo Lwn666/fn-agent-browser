@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, readFile, readlink, rm } from "node:fs/promises";
 import path from "node:path";
 import { sanitizedEnv } from "../shared/env.mjs";
@@ -98,6 +99,9 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [] }
       LC_ALL: process.env.LC_ALL || "C.UTF-8",
     },
   });
+  // A failed exec emits 'error', not 'exit'. Reject with the original
+  // ENOENT/EACCES rather than letting the bridge's uncaught handler see it.
+  await once(proc, "spawn");
   let stderr = "";
   proc.stderr.on("data", (chunk) => {
     stderr = (stderr + chunk).slice(-4000);

@@ -307,6 +307,9 @@ async function main() {
         userDataDir: profileDirFor(profileId),
       });
     },
+    onHubReady: (profileId) => {
+      viewerRef?.refreshDownloadPolicy(profileId);
+    },
     onHubClose: (profileId) => {
       try { bindingsRef?.resetSessions(profileId); } catch { /* best effort */ }
     },
@@ -522,13 +525,13 @@ async function main() {
           // token uses it. Keep its directory so a new token can reuse it.
           const profileId = token && token.profileId;
           if (!profileId || profileId === "default") return;
-          if (state.tokens().some((t) => (t.profileId || "default") === profileId)) return;
-          try { if (bridge && typeof bridge.forgetCaller === "function") bridge.forgetCaller(`token:${token.id}`); } catch { /* ignore */ }
-          // Do not interrupt a local caller that is still using this Profile in
-          // an existing task space (only the revoked token's own spaces are ignored).
           const revokedKey = `token:${token.id}`;
-          const busy = state.spaces().some((s) => (s.profileId || "default") === profileId && s.caller !== revokedKey);
-          if (busy) return;
+          try { if (bridge && typeof bridge.forgetCaller === "function") bridge.forgetCaller(revokedKey); } catch { /* ignore */ }
+          // Remove only the revoked token's task spaces. A profile may be shared
+          // with a local caller, so never delete spaces owned by someone else.
+          await bindingsRef.cleanupSpacesForCaller(revokedKey);
+          if (state.profileTokenBound(profileId)) return;
+          if (state.spaces().some((s) => s.profileId === profileId)) return;
           await cdp.remove(profileId).catch(() => {});
         },
         networkIsolated: () => networkIsolationAvailable(),

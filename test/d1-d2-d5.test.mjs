@@ -123,6 +123,82 @@ test("D1: CLI and standalone remote client time out when the bridge never answer
   assert.match(client.stderr, /round timed out after 300ms/);
 });
 
+test("remote client exits nonzero when an authenticated one-shot round closes without done", async (t) => {
+  const server = net.createServer((socket) => {
+    let buf = "";
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg.type === "auth") socket.write(`${JSON.stringify({ type: "authed", name: "fake", id: "t1" })}\n`);
+        else if (msg.type === "run") socket.end();
+      }
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const child = spawn(process.execPath, [REMOTE_CLIENT, "--remote", `127.0.0.1:${server.address().port}`, "--token", "fnab_x"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  child.stdin.end("console.log(1)");
+  const code = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`remote client timed out: ${stderr}`)); }, 5000);
+    child.on("close", (value) => { clearTimeout(timer); resolve(value); });
+  });
+  assert.equal(code, 1);
+});
+
+test("remote client preserves UTF-8 when a response frame splits a multibyte character", async (t) => {
+  const server = net.createServer((socket) => {
+    let buf = "";
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg.type === "auth") {
+          socket.write(`${JSON.stringify({ type: "authed", name: "fake", id: "t1" })}\n`);
+        } else if (msg.type === "run") {
+          const wire = Buffer.from(JSON.stringify({ type: "out", stream: "stdout", chunk: "你好吗\n" }) + "\n");
+          const split = wire.indexOf(Buffer.from("好")) + 1;
+          socket.write(wire.subarray(0, split));
+          // Separate the writes so loopback TCP does not coalesce the split.
+          setTimeout(() => {
+            socket.write(wire.subarray(split));
+            socket.write(`${JSON.stringify({ type: "done", code: 0 })}\n`);
+          }, 50);
+        }
+      }
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const child = spawn(process.execPath, [REMOTE_CLIENT, "--remote", `127.0.0.1:${server.address().port}`, "--token", "fnab_x"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "", stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  child.stdin.end("console.log(1)");
+  const code = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`remote client timed out: ${stderr}`)); }, 5000);
+    child.on("close", (value) => { clearTimeout(timer); resolve(value); });
+  });
+  assert.equal(code, 0, stderr);
+  assert.equal(stdout, "你好吗\n");
+});
+
 test("D2: a synchronous failure during round setup does not poison the caller's queue", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-d2-"));
   const socketPath = path.join(dir, "bridge.sock");

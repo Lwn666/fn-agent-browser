@@ -566,7 +566,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       if (!ok) return sendJson(res, 404, { error: "token not found" });
       if (audit) audit.record({ event: "admin.token.revoke", user: String(req.headers["x-trim-userid"] || ""), tokenId });
       if (revoked && typeof onTokenRevoked === "function") {
-        Promise.resolve(onTokenRevoked(revoked)).catch(() => {});
+        try { await onTokenRevoked(revoked); } catch { /* token is already revoked; cleanup is best effort */ }
       }
       return sendJson(res, 200, { ok: true, tokens: state.tokens() });
     }

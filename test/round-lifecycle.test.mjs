@@ -101,6 +101,32 @@ test("a queued round is denied if its token was revoked before dispatch", { time
   assert.deepEqual(calls, ["first"]);
 });
 
+test("BUG-02: forgetting a revoked caller cancels in-flight space creation", { timeout }, async (t) => {
+  const state = createState({});
+  const token = state.createToken("pending");
+  const started = Promise.withResolvers(), proceed = Promise.withResolvers(), finished = Promise.withResolvers();
+  const { bridge } = await startBridge(t, {
+    remote: state,
+    async handleEgoCall(msg, ctx) {
+      started.resolve();
+      await proceed.promise;
+      if (!ctx.signal.aborted) state.addSpace({ id: 1, profileId: token.profileId });
+      finished.resolve();
+      return { ok: true };
+    },
+  });
+  const client = connect(await remotePort(bridge));
+  client.send({ type: "auth", token: token.token });
+  assert.equal((await client.read()).type, "authed");
+  client.send({ type: "run", script: "pending" });
+  await started.promise;
+  state.revokeToken(token.id);
+  bridge.forgetCaller(`token:${token.id}`);
+  proceed.resolve();
+  await finished.promise;
+  assert.deepEqual(state.spaces(), []);
+});
+
 test("remote rebind closes idle remote sockets and keeps the local listener usable", { timeout }, async (t) => {
   const { bridge, socketPath } = await startBridge(t, { remote: { verifyToken: () => ({ id: "x" }) } });
   const address = await remotePort(bridge);
