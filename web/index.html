@@ -77,8 +77,11 @@
   .badge.agent { color: var(--agent); background: var(--green-bg); }
   .badge.user { color: var(--you); background: var(--warm-bg); }
   @media (min-width: 960px) { .badge.user::after { content: " · Agent 已暂停"; } }
-  #controlBtn { flex: none; min-width: 94px; min-height: 38px; padding: 0 12px; font-size: 14px; white-space: nowrap; background: var(--action); color: #fff; border-color: transparent; }
+  #controlBtn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 94px; min-height: 38px; padding: 0 12px; font-size: 14px; white-space: nowrap; background: var(--action); color: #fff; border-color: transparent; }
+  #controlBtn .ico { width: 15px; height: 15px; flex: none; }
   #controlBtn[aria-busy="true"] { opacity: 1; cursor: wait; }
+  #controlBtn[aria-busy="true"] .ico { display: none; }
+  button svg.ico, button use { pointer-events: none; }
   #settingsBtn, #chromeToggleBtn, #fsExit { flex: none; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--muted); height: 38px; padding: 0 8px; border-color: transparent; }
   #settingsBtn:hover, #chromeToggleBtn:hover, #fsExit:hover, .picker:hover { background: var(--raise); }
   #tabRow { display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 12px; color: var(--muted); background: var(--raise); border-bottom: 1px solid var(--line); }
@@ -92,7 +95,7 @@
 
   /* ---- stage ---- */
   #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--stage); touch-action: none; overscroll-behavior: contain; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  #frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; touch-action: none; -webkit-touch-callout: none; background: var(--frame-bg); }
+  #frame { position: absolute; left: 0; top: 0; max-width: none; max-height: none; display: block; object-fit: contain; transform-origin: 0 0; pointer-events: none; -webkit-user-drag: none; touch-action: none; -webkit-touch-callout: none; background: var(--frame-bg); }
   #cursor { position: absolute; left: 0; top: 0; width: 17px; height: 17px; margin: 0; pointer-events: none; display: none; z-index: 6; transform: translate3d(0, 0, 0); will-change: transform; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
   #cursor.on { display: block; }
   #selectBox { position: absolute; border: 1.5px solid var(--you); background: var(--you-wash-3); pointer-events: none; display: none; z-index: 7; border-radius: 2px; }
@@ -259,11 +262,14 @@
     body.fnapp .logo, body.immersive .logo { display: none; }
   }
   @media (max-width: 480px) {
-    body.immersive #settingsBtn, body.immersive .brand { display: none; }
+    body.immersive #settingsBtn, body.immersive .brand, body.fnapp.kb-open #settingsBtn { display: none; }
     body.immersive header { gap: 3px; }
     body.immersive #controlBtn, #chromeToggleBtn, #fsExit { min-width: 0; padding-inline: 5px; font-size: 12px; }
-    body.immersive header, body.fnapp.kb-open header { flex-wrap: wrap; }
-    body.immersive .picker, body.fnapp.kb-open .picker { min-width: 90px; }
+    body.immersive header { flex-wrap: wrap; }
+    body.fnapp.kb-open header { flex-wrap: nowrap; gap: 4px; }
+    body.fnapp.kb-open #controlBtn { min-width: 0; padding-inline: 10px; font-size: 13px; }
+    body.immersive .picker { min-width: 90px; }
+    body.fnapp.kb-open .picker { min-width: 0; }
     #keys { gap: 0; }
     #empty { padding: 16px; }
   }
@@ -284,10 +290,7 @@
   /* Local glass only. The remote image and the backgrounds used while it
      is unavailable are always opaque; unsupported WebViews keep solid UI. */
   #controlBtn, #chromeToggleBtn, #fsExit, .tab { border-radius: 999px; }
-  #controlBtn::before { content: ""; width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; background: radial-gradient(circle, currentColor 0 2px, transparent 3px); }
-  body[data-control="user"] #controlBtn::before { content: "↩"; background: none; box-shadow: none; font: 600 17px/14px system-ui; }
-  #controlBtn[aria-busy="true"]::before { display: none; }
-  @media (max-width: 374px) { #controlBtn::before { display: none; } }
+  @media (max-width: 374px) { #controlBtn .ico { display: none; } }
   #controlBtn { box-shadow: inset 0 1px rgba(255,255,255,.3), 0 3px 9px rgba(25,83,199,.16); }
   #sheetBox, #helpBox, #morePanel { border-radius: 24px 24px 0 0; }
   @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
@@ -443,6 +446,8 @@
   <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+  <symbol id="i-takeover" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-handback" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a5 5 0 0 1 0 10h-2"/></symbol>
 </svg>
 <div id="app">
   <div id="topChrome">
@@ -454,7 +459,7 @@
       <svg class="chev" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
     </div>
     <span class="badge" id="modeBadge" role="status">连接中</span>
-    <button class="primary" id="controlBtn" disabled hidden>接管</button>
+    <button class="primary" id="controlBtn" disabled hidden><svg class="ico" aria-hidden="true"><use id="controlIcon" href="#i-takeover"/></svg><span id="controlLabel">接管</span></button>
     <button id="settingsBtn" aria-label="设置" title="设置"><svg class="ico"><use href="#i-settings"/></svg></button>
     <div id="chromeToggle"><button id="chromeToggleBtn" aria-controls="tabRow tools">工具栏</button></div>
     <button id="fsExit" hidden>退出全屏</button>
@@ -586,6 +591,8 @@
   var state = { spaces: [], users: [], authorizedUids: [], packageUid: null, sharedPaths: null, sharedPathsError: "", sharedPathsLoading: false };
   var selectedId = null;
   var frameInfo = { width: 1280, height: 800 };
+  var imageInfo = { width: 0, height: 0 };
+  var lastKbOpen = false;
   var view = { zoom: 1, panX: 0, panY: 0, fitW: 0, fitH: 0, baseX: 0, baseY: 0 };
   var pointers = new Map();
   var gesture = null;
@@ -812,6 +819,20 @@
     // document.activeElement === ime (e.g. async focus) is not enough.
     return keyboardHeight() > 100;
   }
+  function kbTopAlign() {
+    if (!document.body || !document.body.classList || !document.body.classList.contains("kb-open")) return false;
+    var w = window.innerWidth || 0;
+    var h = window.innerHeight || 0;
+    return w <= h;
+  }
+  function visibleStageHeight(stageR) {
+    if (!kbTopAlign()) return stageR.height;
+    var vv = window.visualViewport;
+    if (!vv || !vv.height || (vv.scale && vv.scale > 1.05)) return stageR.height;
+    var vvTop = typeof vv.offsetTop === "number" ? vv.offsetTop : 0;
+    var visBottom = vvTop + vv.height;
+    return Math.max(1, Math.min(stageR.height, visBottom - stageR.top));
+  }
   function updateViewportBox() {
     var vv = window.visualViewport;
     var w = window.innerWidth || (vv && vv.width) || 0;
@@ -831,14 +852,32 @@
         h = cached.h;
       }
     }
+    var kbChanged = typeof lastKbOpen === "boolean" && kb !== lastKbOpen;
+    if (typeof lastKbOpen === "boolean") lastKbOpen = kb;
     document.body.classList.toggle("kb-open", kb);
     positionControl();
-    app.style.left = "0px";
-    app.style.top = "0px";
+    var vvScaleOk = !vv || !vv.scale || vv.scale <= 1.05;
+    var vvTop = (kb && vvScaleOk && vv && typeof vv.offsetTop === "number" && vv.offsetTop > 0) ? vv.offsetTop : 0;
+    var vvLeft = (kb && vvScaleOk && vv && typeof vv.offsetLeft === "number" && vv.offsetLeft > 0) ? vv.offsetLeft : 0;
+    app.style.left = vvLeft + "px";
+    app.style.top = vvTop + "px";
     app.style.width = w ? w + "px" : "100%";
     app.style.height = h ? h + "px" : "100%";
     app.style.right = "auto";
     app.style.bottom = "auto";
+    var compose = typeof $ === "function" ? $("composeBar") : null;
+    var topChromeEl = typeof $ === "function" ? $("topChrome") : null;
+    if (compose) {
+      if (kb && topChromeEl && topChromeEl.getBoundingClientRect) {
+        var tr = topChromeEl.getBoundingClientRect();
+        compose.style.top = Math.max(0, Math.round(tr.bottom + 8)) + "px";
+      } else {
+        compose.style.top = "";
+      }
+    }
+    if (kbChanged && typeof view === "object" && view && view.zoom <= 1.01) {
+      view.panY = 0;
+    }
     layoutFrame();
   }
   var lastOrientationLandscape = isLandscape();
@@ -887,12 +926,22 @@
   // ---- frame layout and transforms ----
   function layoutFrame() {
     var r = stage.getBoundingClientRect();
-    var iw = frameInfo.width || 1280, ih = frameInfo.height || 800;
+    if (!r.width || !r.height) return;
+    // Always fit using the decoded image's true pixel aspect ratio so a stale
+    // deviceWidth/deviceHeight metadata pair can never stretch or squash it.
+    var nw = (frame && frame.naturalWidth) || (typeof imageInfo === "object" && imageInfo && imageInfo.width) || 0;
+    var nh = (frame && frame.naturalHeight) || (typeof imageInfo === "object" && imageInfo && imageInfo.height) || 0;
+    var iw = (nw > 0 && nh > 0) ? nw : (frameInfo.width || 1280);
+    var ih = (nw > 0 && nh > 0) ? nh : (frameInfo.height || 800);
     var fit = Math.min(r.width / iw, r.height / ih);
     view.fitW = Math.max(1, iw * fit);
     view.fitH = Math.max(1, ih * fit);
     view.baseX = (r.width - view.fitW) / 2;
-    view.baseY = (r.height - view.fitH) / 2;
+    // When the soft keyboard is up in portrait, default to top-aligning the
+    // remote image right under the header to avoid a huge blank gap above it
+    // and keep the upper viewport / focused input visible above the IME.
+    var kbTop = typeof kbTopAlign === "function" && kbTopAlign();
+    view.baseY = kbTop ? 0 : (r.height - view.fitH) / 2;
     // The stage resizes when the bars appear or the phone rotates; an old pan
     // offset can point the picture off-screen, so re-clamp it here.
     if (typeof clampView === "function") clampView();
@@ -918,13 +967,15 @@
     // (portrait: the 1280×657 page is ~200px tall until zoom > ~3):
     //   left ∈ [min(0, r.width - sw), max(0, r.width - sw)]
     //   top  ∈ [min(0, r.height - sh), max(0, r.height - sh)]
-    // The old symmetric ±(sw - r.width)/2 range was off-centre for origin 0 0:
-    // it hid half the zoomed image on one side and exposed blank space on the
-    // other (vertical panning was also pinned at maxY=0 while sh < stage).
+    // When the soft keyboard is open in portrait, use the visible height above
+    // the keyboard so tall mobile pages can be panned up into view while keeping
+    // the default top edge aligned right under the header (top = 0).
+    var kbTop = typeof kbTopAlign === "function" && kbTopAlign();
+    var vh = (kbTop && typeof visibleStageHeight === "function") ? visibleStageHeight(r) : r.height;
     var minLeft = Math.min(0, r.width - sw);
     var maxLeft = Math.max(0, r.width - sw);
-    var minTop = Math.min(0, r.height - sh);
-    var maxTop = Math.max(0, r.height - sh);
+    var minTop = Math.min(0, vh - sh);
+    var maxTop = Math.max(0, vh - sh);
     view.panX = Math.max(minLeft - view.baseX, Math.min(maxLeft - view.baseX, view.panX));
     view.panY = Math.max(minTop - view.baseY, Math.min(maxTop - view.baseY, view.panY));
   }
@@ -980,6 +1031,7 @@
     }
     stage.hidden = true;
     frame.removeAttribute("src");
+    imageInfo = { width: 0, height: 0 };
     resetInput();
     resetView();
   }
@@ -1136,7 +1188,9 @@
     btn.hidden = !showSpace;
     btn.disabled = !ok || !space || !!op || (!user && !ready);
     btn.setAttribute("aria-busy", String(!!handing));
-    setText(btn, handing ? op.label + "中…" : failedReturns.has(selectedId) ? "重试交还" : user ? "交还" : "接管");
+    var ctlIcon = $("controlIcon");
+    if (ctlIcon) ctlIcon.setAttribute("href", user ? "#i-handback" : "#i-takeover");
+    setText($("controlLabel") || btn, handing ? op.label + "中…" : failedReturns.has(selectedId) ? "重试交还" : user ? "交还" : "接管");
     btn.title = handing ? "正在确认控制权" : user ? "交还给 Agent" : "暂停 Agent 调用并接管";
     $("settingsBtn").disabled = !ok;
     $("tools").hidden = !showSpace;
@@ -1244,12 +1298,15 @@
     withDeadline(work, 23000, ctrl).then(function (result) {
       if (session !== owner || document.hidden) return;
       var data = result.data;
-      var resize = frameInfo.width !== data.width || frameInfo.height !== data.height;
+      var nw = (result.img && result.img.naturalWidth) || (frame && frame.naturalWidth) || data.width;
+      var nh = (result.img && result.img.naturalHeight) || (frame && frame.naturalHeight) || data.height;
+      var resize = frameInfo.width !== data.width || frameInfo.height !== data.height || imageInfo.width !== nw || imageInfo.height !== nh;
       if (result.img) {
         stage.replaceChild(result.img, frame);
         frame = result.img;
       }
       frameInfo = { width: data.width, height: data.height };
+      imageInfo = { width: nw, height: nh };
       owner.seq = data.seq;
       owner.jpeg = data.jpeg;
       if (!owner.ready) {
@@ -1298,8 +1355,29 @@
   });
 
   // ---- pointer / touch gestures on the remote page ----
-  function remotePoint(clientX, clientY) {
+  // Return the actual painted image rectangle inside #frame, accounting for
+  // object-fit: contain letterboxing if the box and image ratios ever diverge.
+  function imageRect() {
     var r = frame.getBoundingClientRect();
+    if (!r.width || !r.height) return r;
+    var nw = frame.naturalWidth || 0;
+    var nh = frame.naturalHeight || 0;
+    if (!nw || !nh) return r;
+    var boxRatio = r.width / r.height;
+    var imgRatio = nw / nh;
+    if (Math.abs(boxRatio - imgRatio) < 0.002) return r;
+    var w = r.width, h = r.height, left = r.left, top = r.top;
+    if (boxRatio > imgRatio) {
+      w = r.height * imgRatio;
+      left = r.left + (r.width - w) / 2;
+    } else {
+      h = r.width / imgRatio;
+      top = r.top + (r.height - h) / 2;
+    }
+    return { left: left, top: top, width: w, height: h, right: left + w, bottom: top + h };
+  }
+  function remotePoint(clientX, clientY) {
+    var r = imageRect();
     if (!r.width || !r.height) return null;
     return { x: (clientX - r.left) / r.width, y: (clientY - r.top) / r.height, inside: clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom };
   }
@@ -1394,7 +1472,7 @@
   var cursorPos = null;
   var CURSOR_SPEED = 1.7;
   function stageRect() { return stage.getBoundingClientRect(); }
-  function frameRect() { return frame.getBoundingClientRect(); }
+  function frameRect() { return imageRect(); }
   function clampCursor(x, y) {
     var r = stageRect(), f = frameRect();
     var left = Math.max(r.left, f.left), top = Math.max(r.top, f.top);
@@ -1498,7 +1576,8 @@
       drag = {
         startX: clientX, startY: clientY, lastX: clientX, lastY: clientY,
         moved: false, at: Date.now(), panX: view.panX, panY: view.panY,
-        mouse: mouseMode, touch: !!fromTouch, multi: false
+        mouse: mouseMode, touch: !!fromTouch, multi: false,
+        cursorStart: (mouseMode && cursorPos) ? { x: cursorPos.x, y: cursorPos.y } : null
       };
       gesture = null;
       if (mouseMode && !cursorPos) centerCursor();
@@ -1618,7 +1697,7 @@
       if (now - lastWheelAt > 40) {
         drag.lastX = clientX; drag.lastY = clientY;
         lastWheelAt = now;
-        var r = frame.getBoundingClientRect();
+        var r = frameRect();
         var scale = (r.width ? (frameInfo.width / r.width) : 1);
         sendInput({ type: "wheel", dx: -dxm0 * scale, dy: -dym0 * scale });
       }
@@ -1687,7 +1766,7 @@
         if (isUserControl() && view.zoom <= 1.01) {
           var now = Date.now();
           if (now - lastWheelAt > 40) {
-            var f = frame.getBoundingClientRect();
+            var f = frameRect();
             var sc = f.width ? frameInfo.width / f.width : 1;
             var rdx = (clientX === undefined ? d.lastX : clientX) - d.lastX;
             var rdy = (clientY === undefined ? d.lastY : clientY) - d.lastY;
@@ -1707,7 +1786,15 @@
         if (d.hit && d.hit.known && d.hit.editable && document.activeElement !== ime) {
           try { ime.focus(); } catch (e) {}
         }
-        if (d.mouse) { clickAtCursor(); checkFocusAfterClick(); }
+        if (d.mouse) {
+          // If the finger rolled slightly within MOUSE_SLOP during a tap, click
+          // where the cursor stood at pointerdown rather than the drifted spot.
+          if (d.cursorStart && typeof placeCursor === "function") {
+            placeCursor(d.cursorStart.x, d.cursorStart.y, false);
+          }
+          clickAtCursor();
+          checkFocusAfterClick();
+        }
         else {
           var pt = remotePoint(d.startX, d.startY);
           if (pt && pt.inside) { sendInput({ type: "click", x: pt.x, y: pt.y }); checkFocusAfterClick(); }
@@ -1743,6 +1830,12 @@
       if (ev.pointerType === "mouse" && ev.button !== 0) return;
       if (!stageEventAllowed(ev)) return;
       if (ev.cancelable) ev.preventDefault();
+      // Self-heal if a previous pointer missed pointerup/pointercancel (e.g.,
+      // during an OS interrupt or IME animation on iOS WKWebView): a primary
+      // touch or mouse pointerdown always starts a fresh single-pointer gesture.
+      if (pointers.size > 0 && (ev.pointerType === "mouse" || (ev.isPrimary && !pointers.has(ev.pointerId)))) {
+        releaseAllPointers();
+      }
       gestureStart(ev.pointerId, ev.clientX, ev.clientY, ev.pointerType === "touch");
     });
     stage.addEventListener("pointermove", function (ev) {
@@ -1837,7 +1930,7 @@
   stage.addEventListener("wheel", function (ev) {
     if (!isUserControl()) return;
     ev.preventDefault();
-    var r = frame.getBoundingClientRect();
+    var r = frameRect();
     var scale = r.width ? frameInfo.width / r.width : 1;
     sendInput({ type: "wheel", dx: ev.deltaX * scale, dy: ev.deltaY * scale });
   }, { passive: false });
@@ -1856,7 +1949,7 @@
       var dt = Math.min(50, now - last);
       last = now;
       if (!isUserControl() || view.zoom > 1.01) return;
-      var r = frame.getBoundingClientRect();
+      var r = frameRect();
       var scale = r.width ? frameInfo.width / r.width : 1;
       sendInput({ type: "wheel", dx: -vx * dt * 0.9 * scale, dy: -vy * dt * 0.9 * scale });
       vx *= Math.pow(0.92, dt / 16);
@@ -1976,33 +2069,43 @@
     if (Math.hypot(clientX - s.x, clientY - s.y) > 8) finishSelect(s.x, s.y, clientX, clientY);
   }
   function selectCancel() { selecting = false; selStart = null; hideSelectBox(); }
-  stage.addEventListener("pointerdown", function (ev) {
-    if (!selectMode || !stageEventAllowed(ev)) return;
-    try { stage.setPointerCapture(ev.pointerId); } catch (err) {}
-    selectStart(ev.clientX, ev.clientY);
-  }, true);
-  stage.addEventListener("pointermove", function (ev) {
-    if (selectMode) selectMove(ev.clientX, ev.clientY);
-  }, true);
-  stage.addEventListener("pointerup", function (ev) {
-    if (selectMode) selectEnd(ev.clientX, ev.clientY);
-  }, true);
-  stage.addEventListener("pointercancel", function () { if (selectMode) selectCancel(); }, true);
-  stage.addEventListener("touchstart", function (ev) {
-    if (!selectMode || !stageEventAllowed(ev)) return;
-    var t = ev.changedTouches[0];
-    if (t) selectStart(t.clientX, t.clientY);
-  }, true);
-  stage.addEventListener("touchmove", function (ev) {
-    if (!selectMode) return;
-    var t = ev.changedTouches[0];
-    if (t) selectMove(t.clientX, t.clientY);
-  }, true);
-  stage.addEventListener("touchend", function (ev) {
-    if (!selectMode) return;
-    var t = ev.changedTouches[0];
-    if (t) selectEnd(t.clientX, t.clientY);
-  }, true);
+  if (window.PointerEvent) {
+    stage.addEventListener("pointerdown", function (ev) {
+      if (!selectMode || !stageEventAllowed(ev)) return;
+      if (ev.cancelable) ev.preventDefault();
+      try { stage.setPointerCapture(ev.pointerId); } catch (err) {}
+      selectStart(ev.clientX, ev.clientY);
+    }, true);
+    stage.addEventListener("pointermove", function (ev) {
+      if (!selectMode) return;
+      if (ev.cancelable) ev.preventDefault();
+      selectMove(ev.clientX, ev.clientY);
+    }, true);
+    stage.addEventListener("pointerup", function (ev) {
+      if (selectMode) selectEnd(ev.clientX, ev.clientY);
+    }, true);
+    stage.addEventListener("pointercancel", function () { if (selectMode) selectCancel(); }, true);
+    stage.addEventListener("lostpointercapture", function () { if (selectMode) selectCancel(); }, true);
+  } else {
+    stage.addEventListener("touchstart", function (ev) {
+      if (!selectMode || !stageEventAllowed(ev)) return;
+      if (ev.cancelable) ev.preventDefault();
+      var t = ev.changedTouches[0];
+      if (t) selectStart(t.clientX, t.clientY);
+    }, true);
+    stage.addEventListener("touchmove", function (ev) {
+      if (!selectMode) return;
+      if (ev.cancelable) ev.preventDefault();
+      var t = ev.changedTouches[0];
+      if (t) selectMove(t.clientX, t.clientY);
+    }, true);
+    stage.addEventListener("touchend", function (ev) {
+      if (!selectMode) return;
+      var t = ev.changedTouches[0];
+      if (t) selectEnd(t.clientX, t.clientY);
+    }, true);
+    stage.addEventListener("touchcancel", function () { if (selectMode) selectCancel(); }, true);
+  }
 
   // navigation buttons (back / scroll to top) and fullscreen fallback
   $("navBackBtn").addEventListener("click", function () { navAction("back"); });
@@ -2297,7 +2400,7 @@
   }
   function closeSheet() {
     $("toast").style.display = "none";
-    drag = null;
+    sheetDrag = null;
     $("sheetBox").style.transform = "";
     hideDialog("sheet");
     if ($("tokenNew")) $("tokenNew").replaceChildren();
@@ -2482,20 +2585,20 @@
     return String(v == null ? "" : v).replace(/[&<>"]/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]; });
   }
   // Only the grip captures a drag. Content keeps native touch scrolling.
-  var grip = $("sheetGrip"), drag = null;
+  var grip = $("sheetGrip"), sheetDrag = null;
   grip.addEventListener("pointerdown", function (e) {
     if (!e.isPrimary || e.button !== 0) return;
     grip.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, y: e.clientY };
+    sheetDrag = { id: e.pointerId, y: e.clientY };
   });
   grip.addEventListener("pointermove", function (e) {
-    if (drag && drag.id === e.pointerId) $("sheetBox").style.transform = "translateY(" + Math.max(0, e.clientY - drag.y) + "px)";
+    if (sheetDrag && sheetDrag.id === e.pointerId) $("sheetBox").style.transform = "translateY(" + Math.max(0, e.clientY - sheetDrag.y) + "px)";
   });
   function stopDrag(e) {
-    if (!drag || drag.id !== e.pointerId) return;
-    var dismiss = e.type === "pointerup" && e.clientY - drag.y > 72;
+    if (!sheetDrag || sheetDrag.id !== e.pointerId) return;
+    var dismiss = e.type === "pointerup" && e.clientY - sheetDrag.y > 72;
     $("toast").style.display = "none";
-    drag = null;
+    sheetDrag = null;
     $("sheetBox").style.transform = "";
     if (dismiss) closeSheet();
   }

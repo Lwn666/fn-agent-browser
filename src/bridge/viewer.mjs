@@ -81,7 +81,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       const waiters = [...entry.waiters];
       entry.waiters.clear();
       for (const resolve of waiters) resolve(entry.frame);
-      cdp
+      entry.hub
         .send("Page.screencastFrameAck", { sessionId: params.sessionId }, msg.sessionId)
         .catch(() => {});
       return;
