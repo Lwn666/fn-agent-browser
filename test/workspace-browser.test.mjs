@@ -127,8 +127,8 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     }
     if (["hand-off", "hand-back", "activate-tab"].includes(action)) {
       changes.push([s.id, action]);
-      const finish = (ok = true) => {
-        if (!ok) return send({ error: "请求失败" }, 502);
+      const finish = (ok = true, status = 502) => {
+        if (!ok) return send({ error: "请求失败" }, status);
         if (action === "activate-tab") s.activeTargetId = body.targetId;
         else s.control = action === "hand-off" ? "user" : "agent";
         return send({ ok: true, control: s.control });
@@ -325,6 +325,49 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     assert.equal(await ev("spaceSelect.value"), "2");
     spaces.shift(); await ready("1-1");
   });
+  await t.test("keyboard focus follows confirmed controls unless the user moves away", async () => {
+    await size(1366,768,false);
+    spaces = [task(1,"agent")];
+    await load(); await ready("1-1");
+    await ev("controlBtn.focus()"); await key("Enter");
+    await until("!stage.hidden && controlBtn.innerText==='交还' && document.activeElement===controlBtn");
+    await ev("tabs.lastChild.focus()"); await key("Enter"); await ready("1-2");
+    assert.ok(await ev("document.activeElement===tabs.lastChild"));
+    holdChange = [];
+    await ev("tabs.firstChild.focus()"); await key("Enter");
+    await until(() => holdChange.length);
+    await ev("settingsBtn.focus()");
+    await holdChange.shift()(); holdChange = null;
+    await ready("1-1");
+    assert.ok(await ev("document.activeElement===settingsBtn"));
+    holdChange = [];
+    await ev("controlBtn.focus()"); await key("Enter");
+    await until(() => holdChange.length);
+    spaces = [task(2)];
+    await holdChange.shift()(); holdChange = null;
+    await ready("2-1");
+    assert.ok(await ev("document.activeElement!==controlBtn"));
+    await size(390,844);
+  });
+  await t.test("background 409 stays with A until a single explicit retry", async () => {
+    await size(320,568);
+    spaces = [task(1),task(2,"agent")];
+    await load(); await ready("1-1");
+    const start = changes.length;
+    holdChange = [];
+    await tap("#controlBtn"); await switchTo(2); await ready("2-1");
+    await holdChange.shift()(false,409);
+    await until("toast.innerText.includes('任务 A') && toast.innerText.includes('交还未确认')");
+    assert.ok(await ev("kbdBtn.disabled && controlBtn.innerText==='接管' && spaceSelect.firstChild.textContent.includes('交还未确认')"));
+    await switchTo(1); await ready("1-1");
+    assert.ok(await ev("controlBtn.innerText==='重试交还' && tools.scrollWidth<=innerWidth"));
+    await tap("#controlBtn"); await tap("#controlBtn"); await blocked();
+    assert.equal(changes.length,start+2);
+    await holdChange.shift()(); holdChange = null;
+    await ready("1-1");
+    assert.ok(await ev("controlBtn.innerText==='接管' && !spaceSelect.firstChild.textContent.includes('未确认') && kbdBtn.disabled"));
+    await size(390,844);
+  });
   await t.test("slow hand-back and hand-off lock per space, including mid-request polling and failure", async () => {
     nextImage = holdChange = null; spaces = [task(1)];
     await load(); await ready("1-1");
@@ -374,6 +417,15 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await shot("phone-dark");
     await size(320,568,true,false,true);
     assert.ok(await ev("getComputedStyle(tools).backdropFilter==='none' && !getComputedStyle(tools).backgroundColor.startsWith('rgba') && tools.scrollWidth<=innerWidth"));
+    const fits = () => ev(`[settingsBtn,spaceSelect,...tabs.children].every(el => {
+      const r=el.getBoundingClientRect();
+      return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth &&
+        el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }) && topChrome.scrollWidth<=innerWidth && spaceSelect.getBoundingClientRect().right<=modeBadge.getBoundingClientRect().left`);
+    assert.ok(await fits());
+    await size(568,320); await tap("#chromeToggleBtn");
+    assert.ok(await fits());
+    await tap("#chromeToggleBtn"); await size(320,568,true,false,true);
     await shot("phone-solid");
     await rpc("Emulation.setEmulatedMedia", { features: [{ name: "prefers-contrast", value: "more" }] });
     assert.ok(await ev("getComputedStyle(tools).backdropFilter==='none' && getComputedStyle(topChrome.firstElementChild).backdropFilter==='none'"));
@@ -420,8 +472,12 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     stateCode = 200; frameCode = 403;
     await tap("#retryBtn"); await until("!picker.hidden && connectionTitle.innerText.includes('403')");
     await blocked();
+    assert.equal(await ev("modeBadge.innerText"),"无权限");
     await tap("#leaveBtn"); await until("connectionTitle.innerText.includes('退出')");
-    frameCode = 200;
+    stateCode = 403;
+    await until("modeBadge.innerText==='无权限' && connectionTitle.innerText.includes('403') && picker.hidden");
+    assert.ok(await ev("!connectionDetail.innerText.includes('切换任务') && leaveBtn.hidden && previousBtn.hidden && !retryBtn.hidden"));
+    stateCode = frameCode = 200;
     await tap("#retryBtn"); await ready("1-1");
   });
   await t.test("IME confirmation and cancellation, lost control, and edge touch after rotation", async () => {

@@ -257,7 +257,8 @@
     .picker select { font-size: 14px; }
     #settingsBtn { padding: 0 6px; }
     #tabRow { padding-inline: 9px; }
-    .tab { min-height: 36px; }
+    #settingsBtn, .tab, .picker select { min-width: 44px; min-height: 44px; }
+    .picker { min-width: 44px; }
     #controlBtn { min-width: 72px; padding: 0 9px; }
     footer #controlBtn { height: 48px; }
     .logo { width: 28px; height: 28px; border-radius: 8px; }
@@ -825,6 +826,15 @@
   var session = null, stateRequest = null, stateStatus = "loading";
   var previousId = null, paused = false;
   var changes = new Map(); // one outstanding mutation per space, including confirmation
+  var failedReturns = new Set();
+  // Disabling a keyboard-activated button moves focus to body. Restore only
+  // while the same operation still owns the user's focus intent.
+  var pendingFocus = null;
+  function cancelRestore() { pendingFocus = null; }
+  document.addEventListener("focusin", cancelRestore, true);
+  document.addEventListener("pointerdown", cancelRestore, true);
+  document.addEventListener("keydown", function (e) { if (!e.repeat) cancelRestore(); }, true);
+  window.addEventListener("blur", cancelRestore);
   function frameReady() {
     return !!(session && session.ready && !paused && !document.hidden && stateStatus === "ok");
   }
@@ -902,15 +912,26 @@
       stateStatus = "ok";
       updateDirectoryStatus();
       if (!selectedSpace()) {
+        cancelRestore();
         selectedId = state.spaces.length ? state.spaces[0].id : null;
         previousId = null;
       }
+      failedReturns.forEach(function (id) {
+        if (!state.spaces.some(function (s) { return s.id === id && s.control === "user"; })) failedReturns.delete(id);
+      });
       // Only a read STARTED after the mutation settled can release its lock.
       changes.forEach(function (op, id) {
         if (!op.done) return;
         changes.delete(id);
+        var s = state.spaces.find(function (item) { return item.id === id; });
+        if (!s) return;
+        if (!op.tab && op.control === "agent" && s.control === "user") {
+          failedReturns.add(id);
+          toast("「" + shortName(s.name || "任务 " + id) + "」交还未确认，仍由你控制。" +
+            (selectedId === id ? "可再次交还。" : "请切回该任务重试。"));
+          return;
+        }
         if (selectedId !== id) return;
-        var s = selectedSpace();
         var confirmed = op.tab ? currentTarget(s) === op.tab : s.control === op.control;
         if (!confirmed || op.error) toast(op.label + "未确认，已重新读取当前状态");
       });
@@ -919,6 +940,8 @@
       if (stateRequest !== request) return;
       stateStatus = err.status === 403 ? "denied" : "error";
       if (stateStatus === "denied") {
+        failedReturns.clear();
+        cancelRestore();
         closeConfirm(false);
         hideDialog("copyPanel");
         closeHelp();
@@ -931,6 +954,7 @@
   }
   function switchSpace(id) {
     if (selectedId === id || !state.spaces.some(function (s) { return s.id === id; })) return;
+    cancelRestore();
     previousId = selectedId;
     selectedId = id;
     reconnect();
@@ -987,19 +1011,20 @@
     $("picker").hidden = !showSpace;
     updateList(sel, denied ? [] : state.spaces, "option", "id", function (el, s) {
       el.value = String(s.id);
-      setText(el, s.name || "任务 " + s.id);
+      setText(el, (s.name || "任务 " + s.id) + (failedReturns.has(s.id) ? " · 交还未确认" : ""));
     });
     if (showSpace && sel.value !== String(selectedId)) sel.value = String(selectedId);
     sel.title = task || "选择任务空间";
-    var status = denied ? "无权限" : stateStatus === "error" ? "状态未知" : !ok ? "连接中" :
+    var frameDenied = session && session.error === "denied";
+    var status = denied || frameDenied ? "无权限" : stateStatus === "error" ? "状态未知" : !ok ? "连接中" :
       !space ? "空闲" : handing ? "确认中" : user ? "你已接管" : "Agent 操作中";
     setText(badge, status);
-    badge.className = "badge" + (ok && space && !handing ? user ? " user" : " agent" : "");
-    badge.title = ok && space && !handing ? (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
+    badge.className = "badge" + (!frameDenied && ok && space && !handing ? user ? " user" : " agent" : "");
+    badge.title = !frameDenied && ok && space && !handing ? (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
     btn.hidden = !showSpace;
     btn.disabled = !ok || !space || !!op || (!user && !ready);
     btn.setAttribute("aria-busy", String(!!handing));
-    setText(btn, handing ? op.label + "中…" : user ? "交还" : "接管");
+    setText(btn, handing ? op.label + "中…" : failedReturns.has(selectedId) ? "重试交还" : user ? "交还" : "接管");
     btn.title = handing ? "正在确认控制权" : user ? "交还给 Agent" : "暂停 Agent 调用并接管";
     $("settingsBtn").disabled = !ok;
     $("tools").hidden = !showSpace;
@@ -1027,6 +1052,11 @@
     if (!ready && !idle) renderConnection(task, op);
     positionControl();
     if (ready) layoutFrame();
+    if (pendingFocus && !op && !pendingFocus.disabled) {
+      var targetButton = pendingFocus;
+      cancelRestore();
+      if (document.activeElement === document.body && targetButton.isConnected) targetButton.focus();
+    }
   }
   function revealTab(el) {
     if (el) el.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1035,13 +1065,13 @@
     var title = task ? "正在连接「" + task + "」" : "正在连接";
     var detail = "画面就绪前，点击和键盘输入已暂停。";
     var retry = false;
-    if (paused) {
-      title = "已退出查看";
-      detail = "未自动交还控制权。可重新连接或切换任务。";
-      retry = true;
-    } else if (stateStatus === "denied" || (session && session.error === "denied")) {
+    if (stateStatus === "denied" || (session && session.error === "denied")) {
       title = "没有访问权限（403）";
-      detail = "请使用管理员账号重新打开 Agent 浏览器。";
+      detail = stateStatus === "denied" ? "请使用管理员账号重新打开 Agent 浏览器。" : "无法查看当前画面，请检查权限后重新连接。";
+      retry = true;
+    } else if (paused) {
+      title = "已退出查看";
+      detail = "未自动交还控制权。可重新连接" + (state.spaces.length > 1 ? "或切换任务。" : "。");
       retry = true;
     } else if (stateStatus === "error") {
       title = "无法读取任务状态";
@@ -1125,11 +1155,13 @@
     });
   }
 
-  function changeSpace(action, tab) {
+  function changeSpace(action, tab, trigger) {
     var s = selectedSpace();
     if (!s || changes.has(s.id) || stateStatus !== "ok") return;
     var op = { tab: tab, control: action === "hand-back" ? "agent" : "user",
       label: tab ? "切换网页" : action === "hand-back" ? "交还" : "接管" };
+    pendingFocus = trigger === document.activeElement && trigger.matches(":focus-visible") ? trigger : null;
+    if (action === "hand-back") failedReturns.delete(s.id);
     changes.set(s.id, op);
     syncView();
     withDeadline(api("space/" + s.id + "/" + action, {
@@ -1145,12 +1177,12 @@
   }
   $("tabs").addEventListener("click", function (e) {
     var tab = e.target.closest("button"), s = selectedSpace();
-    if (tab && !tab.disabled && s && currentTarget(s) !== tab.dataset.id) changeSpace("activate-tab", tab.dataset.id);
+    if (tab && !tab.disabled && s && currentTarget(s) !== tab.dataset.id) changeSpace("activate-tab", tab.dataset.id, tab);
   });
   $("controlBtn").addEventListener("click", function () {
     var s = selectedSpace();
     if (!s || this.disabled || (s.control !== "user" && !frameReady())) return;
-    changeSpace(s.control === "user" ? "hand-back" : "hand-off");
+    changeSpace(s.control === "user" ? "hand-back" : "hand-off", null, this);
   });
 
   // ---- pointer / touch gestures on the remote page ----
