@@ -1,3 +1,4 @@
+import { changeLibrary } from "./library.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { localIso } from "../shared/time.mjs";
@@ -10,9 +11,11 @@ export function createState({ stateFile }) {
   let authorizedUids = [];
   let remoteTokens = [];
   const deleting = new Set();
+  let libraries = new Map();
   let customProfiles = [];
   const resources = new Map();
   let allowLoopback = false;
+  let manualUploads = false, manualDownloads = false;
   let allowUploads = false;
   let allowDownloads = false;
   let allowRemoteLan = false;
@@ -31,6 +34,8 @@ export function createState({ stateFile }) {
         authorizedUids = data.authorizedUids.filter((u) => Number.isInteger(u) && u >= 0);
       }
       if (typeof data.allowLoopback === "boolean") allowLoopback = data.allowLoopback;
+      manualUploads = data.manualUploads === true;
+      manualDownloads = data.manualDownloads === true;
       if (typeof data.allowUploads === "boolean") allowUploads = data.allowUploads;
       if (typeof data.allowDownloads === "boolean") allowDownloads = data.allowDownloads;
       if (typeof data.allowRemoteLan === "boolean") allowRemoteLan = data.allowRemoteLan;
@@ -48,6 +53,13 @@ export function createState({ stateFile }) {
         customProfiles = data.profiles.filter(
           (p) => p && typeof p.id === "string" && p.id && p.id !== "default" && typeof p.name === "string",
         ).map((p) => ({ id: p.id, name: p.name.slice(0, 60), createdAt: p.createdAt || new Date().toISOString() }));
+      }
+      if (Array.isArray(data.libraries)) {
+        for (const record of data.libraries) {
+          if (profileList().some(p => p.id === record?.profileId) && record.data &&
+              ["favorites", "shortcuts", "history"].every(key => Array.isArray(record.data[key])))
+            libraries.set(record.scope, record);
+        }
       }
       if (Array.isArray(data.resources)) {
         for (const item of data.resources) {
@@ -97,7 +109,7 @@ export function createState({ stateFile }) {
   function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ resources: Array.from(resources, ([id, value]) => ({ id, ...value })), nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ libraries: [...libraries.values()], resources: Array.from(resources, ([id, value]) => ({ id, ...value })), nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, manualUploads, manualDownloads, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -107,6 +119,19 @@ export function createState({ stateFile }) {
   }
 
   return {
+    library(scope, profileId, body) {
+      const previous = libraries.get(scope);
+      const data = changeLibrary(previous?.data, body);
+      if (body.action !== "read" && previous?.data !== data) {
+        libraries.set(scope, { scope, profileId, data });
+        try { persist(); } catch (error) {
+          if (previous) libraries.set(scope, previous);
+          else libraries.delete(scope);
+          throw error;
+        }
+      }
+      return data;
+    },
     resourceConfig(id) { return resources.get(id); },
     saveResources(id, config) {
       const old = resources.get(id);
@@ -153,7 +178,10 @@ export function createState({ stateFile }) {
       if (customProfiles.length === before.length) return false;
       const config = resources.get(id);
       resources.delete(id);
+      const oldLibraries = libraries;
+      libraries = new Map([...libraries].filter(([, record]) => record.profileId !== id));
       try { persist(); } catch (error) {
+        libraries = oldLibraries;
         customProfiles = before;
         if (config) resources.set(id, config);
         throw error;
@@ -205,6 +233,12 @@ export function createState({ stateFile }) {
       allowLoopback = !!value;
       persist();
       return allowLoopback;
+    },
+    manualFiles: () => ({ manualUploads, manualDownloads }),
+    setManualFiles(fields) {
+      if (typeof fields.manualUploads === "boolean") manualUploads = fields.manualUploads;
+      if (typeof fields.manualDownloads === "boolean") manualDownloads = fields.manualDownloads;
+      persist();
     },
     allowUploads() {
       return allowUploads;

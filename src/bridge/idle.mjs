@@ -66,20 +66,19 @@ export function createIdleManager({ cdp, state, allowLoopback, hasOverrides = ()
   function obstacle(id, r) {
     if (r.transition) return "正在切换状态";
     if (rounds) return "AI 正在执行";
-    if (downloads || state.allowDownloads()) return "已启用过下载，重启服务后再检查";
+    if (r.transfers.size) return "文件传输中";
     if (spacesFor(id).some(s => s.control !== "agent" || s.userHold)) return "请先交还控制权";
     if (locked && !timeout) return "管理员已禁用休眠";
     if (r.busy || r.viewUntil > now()) return "仍在观看或等待上一帧结束（最多约 15 秒）";
     if (spacesFor(id).some(s => hasOverrides(s.id))) return "保留自定义路由、UA 或视口";
     return "";
   }
-  let downloads = state.allowDownloads();
   let rounds = 0;
   let epoch = 0;
   let checking = false;
 
   function record(id) {
-    if (!records.has(id)) records.set(id, { grants: new Map(), reason: "", last: now(), busy: 0, epoch: 0, asleep: null, transition: null });
+    if (!records.has(id)) records.set(id, { transfers: new Set(), grants: new Map(), reason: "", last: now(), busy: 0, epoch: 0, asleep: null, transition: null });
     return records.get(id);
   }
 
@@ -136,13 +135,12 @@ export function createIdleManager({ cdp, state, allowLoopback, hasOverrides = ()
       return await work();
     } finally {
       if (round) rounds--;
-      downloads ||= state.allowDownloads();
       for (const r of selected) { r.busy--; r.last = now(); }
     }
   }
 
   async function sweep(manual) {
-    if (checking || rounds || downloads || state.allowDownloads()) return;
+    if (checking || rounds) return;
     checking = true;
     const start = epoch;
     try {
@@ -176,7 +174,7 @@ export function createIdleManager({ cdp, state, allowLoopback, hasOverrides = ()
         if (!clean) continue;
         const after = await list();
         if (after.length !== tabs.length || after.some(t => byId.get(t.targetId) !== t.url)) continue;
-        if (rounds || epoch !== start || state.allowDownloads() || downloads) return;
+        if (rounds || epoch !== start) return;
         if (r.busy || version !== r.epoch || held() || records.get(id) !== r) continue;
         const current = spaces.flatMap(s => s.tabs);
         if (current.length !== owners.length || current.some((t, i) => owners[i] !== t)) continue;
@@ -250,7 +248,19 @@ export function createIdleManager({ cdp, state, allowLoopback, hasOverrides = ()
         await run([id], async () => {});
       } else throw publicError("无效操作");
     },
-    protectDownloads() { downloads = true; },
+    transfer(id, key, active) {
+      const r = record(id);
+      if (active) r.transfers.add(key);
+      else if (!r.transfers.delete(key)) return;
+      r.epoch++;
+      r.last = now();
+    },
+    disconnected(id) {
+      const r = record(id);
+      r.transfers.clear();
+      r.epoch++;
+      r.last = now();
+    },
     round(key, profile, work) {
       const ids = state.spaces().filter(s => s.caller === key).map(s => s.profileId);
       return run([...ids, profile || "default"], work, true);

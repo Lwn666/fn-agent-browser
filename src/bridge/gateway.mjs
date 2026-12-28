@@ -1,6 +1,6 @@
 import { allowedFolder } from "./file-access.mjs";
 import http from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { chmod, readFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -125,7 +125,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
+export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -148,6 +148,12 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
   function fileUid(req) {
     const value = req.headers["x-trim-userid"];
     return /^\d+$/.test(value || "") ? Number(value) : null;
+  }
+
+  function libraryScope(req, space) {
+    const uid = fileUid(req) ?? (!requireAdmin ? "dev" : null);
+    if (!space || (uid !== "dev" && !Number.isSafeInteger(uid))) return null;
+    return createHash("sha256").update(JSON.stringify([uid, space.profileId || "default"])).digest("hex");
   }
 
   function isAdmin(req) {
@@ -217,6 +223,27 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
       }
     }
 
+    if (req.method === "POST" && pathname === "/api/library") {
+      if (req.headers["x-fnab-library"] !== "1" || req.headers["sec-fetch-site"] === "cross-site")
+        return sendJson(res, 403, { error: "需要管理员页面操作" });
+      let body;
+      try { body = await readBody(req); }
+      catch { return sendJson(res, 400, { error: "无效请求" }); }
+      const space = state.getSpace(body?.spaceId);
+      const scope = libraryScope(req, space);
+      if (!scope || scope !== body.scope) return sendJson(res, 403, { error: "用户或环境已变化" });
+      const profile = space.profileId || "default";
+      if (space.control !== "user" || space.activeTargetId !== body.targetId || !space.tabs.includes(body.targetId) ||
+          idle?.sleeping(profile) || !state.profileById(profile))
+        return sendJson(res, 409, { error: "请先接管当前标签" });
+      try {
+        const data = state.library(scope, profile, body);
+        return sendJson(res, 200, body.action === "visit" ? { ok: true } : data);
+      } catch (error) {
+        return sendJson(res, 400, { error: error.code ? "保存失败" : error.message });
+      }
+    }
+
     if (idle && req.method === "POST" && pathname === "/api/resources") {
       if (req.headers["x-fnab-resource"] !== "1" || req.headers["sec-fetch-site"] === "cross-site")
         return sendJson(res, 403, { error: "需要管理员页面操作" });
@@ -249,7 +276,7 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
         }
         const label = clientLabel(s.callerClient);
         if (label) callerName = callerName ? `${callerName} · ${label}` : label;
-        return { ...s, callerName };
+        return { ...s, callerName, libraryScope: libraryScope(req, state.getSpace(s.id)) };
       });
       const decorate = (entry) => decorateAudit(entry, tokenName, passwd, spaces);
       return sendJson(res, 200, {
@@ -260,6 +287,7 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
         tokens: state.tokens(),
         remotePort: remotePort || null,
         allowLoopback: state.allowLoopback(),
+        ...state.manualFiles(),
         allowUploads: state.allowUploads(),
         allowDownloads: state.allowDownloads(),
         allowRemoteLan: state.allowRemoteLan(),
@@ -378,6 +406,11 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
       } catch (error) {
         return sendJson(res, 400, { error: error.message });
       }
+      if ((body.manualUploads !== undefined || body.manualDownloads !== undefined) &&
+          (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "") ||
+           (requireAdmin && !Number.isSafeInteger(fileUid(req))))) {
+        return sendJson(res, 403, { error: "需要管理员身份和 JSON 请求" });
+      }
       if (typeof body.downloadDir === "string") {
         const dir = body.downloadDir.trim();
         if (dir) {
@@ -398,12 +431,14 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
         return sendJson(res, 403, { error: "共享目录授权失效，请重新选择或清空目录" });
       }
       if (body.allowUploads !== undefined) state.setAllowUploads(!!body.allowUploads);
-      if (body.allowDownloads) idle?.protectDownloads();
+      if (body.manualUploads !== undefined || body.manualDownloads !== undefined) state.setManualFiles(body);
       if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);
+      transfers?.policyChanged();
       if (state.allowDownloads() && (!requireAdmin || !state.downloadDir())) {
         try { mkdirSync(effectiveDownloadDir(), { recursive: true, mode: 0o700 }); } catch { /* ignore */ }
       }
       const files = {
+        ...state.manualFiles(),
         allowUploads: state.allowUploads(),
         allowDownloads: state.allowDownloads(),
         downloadDir: requireAdmin && state.downloadDir() &&
@@ -612,7 +647,7 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
       return sendJson(res, 200, { ok: true, revokedProfileId: revoked.profileId, cleanupFailed, profiles: state.profiles(), tokens: state.tokens() });
     }
 
-    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|hand-off|hand-back|activate-tab|close-tab|focus|select|nav)$/.exec(pathname);
+    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|transfer|hand-off|hand-back|activate-tab|close-tab|focus|select|nav)$/.exec(pathname);
     if (!spaceMatch) return sendJson(res, 404, { error: "not found" });
     const spaceId = Number(spaceMatch[1]);
     const action = spaceMatch[2];
@@ -656,7 +691,18 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
       return sendJson(res, 400, { error: error.message });
     }
 
+    if (action === "transfer") {
+      const uid = fileUid(req) ?? (requireAdmin ? null : 0);
+      if (!Number.isSafeInteger(uid) || !transfers || req.headers["x-fnab-transfer"] !== "1")
+        return sendJson(res, 403, { error: "需要管理员身份" });
+      try {
+        return sendJson(res, 200, await transfers.request(space, uid, body));
+      } catch (error) {
+        return sendJson(res, 409, { error: error.publicMessage || "传输失败，请检查页面、权限和剩余空间" });
+      }
+    }
     if (action === "hand-off") {
+      transfers?.claim(space, fileUid(req) ?? (requireAdmin ? null : 0));
       space.control = "user";
       space.controlReason = "manual_takeover";
       space.ownership = "agentDelegatedToUser";
@@ -666,6 +712,7 @@ export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAd
       return sendJson(res, 200, { ok: true, control: space.control });
     }
     if (action === "hand-back") {
+      transfers?.release(space);
       space.control = "agent";
       space.controlReason = null;
       space.ownership = "agent";

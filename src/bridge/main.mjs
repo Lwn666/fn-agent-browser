@@ -11,6 +11,7 @@ import { createBindings } from "./bindings.mjs";
 import { remoteSandboxArgs, remoteSandboxNetwork, networkIsolationAvailable } from "./sandbox.mjs";
 import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
+import { createTransfers } from "./transfers.mjs";
 import { createIdleManager } from "./idle.mjs";
 import { createProfilePool } from "./profile-pool.mjs";
 import { createGateway } from "./gateway.mjs";
@@ -299,7 +300,7 @@ async function main() {
   let state = null;
   let bindingsRef = null;
   let viewerRef = null;
-  let idle;
+  let idle, transfers;
   const safeProfile = (profileId) => String(profileId || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
   const profileDirFor = (profileId) =>
     profileId === "default"
@@ -308,6 +309,14 @@ async function main() {
   // G10: one Chrome per browser profile (default keeps the historical
   // chrome-profile dir). Each profile's CDP hub survives Chrome restarts.
   const cdp = createProfilePool({
+    onHubCreated(id, hub) {
+      hub.onEvent(({ method, params }) => {
+        if (method === "Browser.downloadWillBegin" || method === "Browser.downloadProgress") {
+          idle?.transfer(id, params.guid, !["completed", "canceled"].includes(params.state));
+          transfers?.event(id, hub, params);
+        }
+      });
+    },
     onRemove: (id) => idle?.forget(id),
     launch: async (profileId) => {
       mkdirSync(profileDirFor(profileId), { recursive: true, mode: 0o700 });
@@ -318,9 +327,11 @@ async function main() {
     },
     onHubReady: (profileId, hub) => {
       if (viewerRef) viewerRef.refreshDownloadPolicy(profileId);
-      else if (!state?.allowDownloads()) hub.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+      else if (!state?.allowDownloads()) hub.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true }).catch(() => {});
     },
     onHubClose: (profileId) => {
+      transfers?.reset(profileId);
+      idle?.disconnected(profileId);
       viewerRef?.reset(profileId);
       try { bindingsRef?.resetSessions(profileId); } catch { /* best effort */ }
     },
@@ -373,7 +384,7 @@ async function main() {
       cdp, state, allowLoopback: loopbackAllowed,
       hasOverrides: (id) => bindingsRef?.hasSessionOverrides(id),
     });
-    const bindings = createBindings({ idle, state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
+    const bindings = createBindings({ receiving: id => transfers?.receiving(id), idle, state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -522,7 +533,10 @@ async function main() {
     if (gatewaySocket || gatewayPort) {
       const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed, downloadDir: publicSocket ? defaultDownloadDir : downloadDirPath });
       viewerRef = viewer;
+      transfers = createTransfers({ viewer, state, idle, trimApi, defaultDownloadDir,
+        root: path.join(fnbHome(), "manual-transfers") });
       gateway = createGateway({
+        transfers,
         idle,
         state,
         bindings,
@@ -602,6 +616,7 @@ async function main() {
       // best effort
     }
     try {
+      transfers?.stop();
       idle?.stop();
       if (cdp) await cdp.close();
     } catch {
@@ -641,6 +656,7 @@ async function main() {
       // best effort
     }
     try {
+      transfers?.stop();
       idle?.stop();
       await cdp.close();
     } catch {

@@ -120,7 +120,7 @@ test("real Chromium releases PID, restores only safe tabs once and retains persi
   t.diagnostic("Chromium PID " + processes[0].pid + " exited, resumed with PID " + processes[1].pid);
 });
 
-test("late idle probes cannot close after a short frame request, AI round or download enable", async t => {
+test("late idle probes cannot close after a short frame request, AI round or active transfer", async t => {
   let now = 0, suspended = 0, pause;
   const state = createState({});
   const hub = {
@@ -140,7 +140,7 @@ test("late idle probes cannot close after a short frame request, AI round or dow
   for (const action of [
     () => idle.run(["default"], async () => {}),
     () => idle.round("dev", "other", async () => {}),
-    () => idle.protectDownloads(),
+    () => idle.transfer("default", "guid", true),
   ]) {
     now += 61000;
     pause = Promise.withResolvers();
@@ -153,6 +153,12 @@ test("late idle probes cannot close after a short frame request, AI round or dow
   now += 61000;
   await idle.sweep();
   assert.equal(suspended, 0);
+  state.setAllowDownloads(true);
+  idle.transfer("default", "guid", false);
+  idle.transfer("other", "other-guid", true);
+  now += 61000;
+  await idle.sweep();
+  assert.equal(suspended, 1);
 });
 
 test("administrator resource changes persist per profile and respect deployment policy", async t => {

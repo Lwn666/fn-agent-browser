@@ -1,3 +1,4 @@
+import { changeLibrary } from "../src/bridge/library.mjs";
 // Opt-in, offline, no npm dependencies. Example (Linux):
 // FNAB_TEST_CHROMIUM=/usr/lib/chromium/chromium node --test test/workspace-browser.test.mjs
 // Set FNAB_TEST_SCREENSHOTS to an existing directory to save redacted samples.
@@ -86,18 +87,31 @@ async function launch(t, handle, live) {
 }
 
 function task(id, control = "user") {
-  return { id, control, name: `任务 ${String.fromCharCode(64 + id)}`, activeTargetId: `${id}-1`,
+  return { id, control, libraryScope: "fixture-" + id, name: `任务 ${String.fromCharCode(64 + id)}`, activeTargetId: `${id}-1`,
     tabs: [{ targetId: `${id}-1`, title: "项目记录", url: "http://192.168.31.2:8080/docs" }, { targetId: `${id}-2`, title: "参考资料" }] };
 }
 
-test("real workspace with offline API", { skip: !executable, timeout: 120000 }, async t => {
+test("real workspace with offline API", { skip: !executable, timeout: 360000 }, async t => {
   let spaces = [task(1), task(2)], stateCode = 200, frameCode = 200, holdState, holdFrame, holdInput, holdChange;
   let directory = "/share/original", frameErrors = 0, states = 0, frames = 0, nextImage;
-  const images = {}, inputs = [], changes = [], auth = [];
+  const images = {}, inputs = [], changes = [], auth = [], transfers = [];
   const docText = "# 示例\n\n见 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) 与 [外部](https://example.invalid)。\n" + "长段落与 **重点** <script>\n".repeat(90) + "\n```sh\necho hi\n```\n";
-  let tokenFixture, tokenRoute;
+  let tokenFixture, tokenRoute, library;
   const rpc = await launch(t, (route, body, send) => {
     const [path, query] = route.split("?");
+    if (path === "space/1/transfer" && ["begin", "chunk", "cancel"].includes(body.op)) {
+      transfers.push(body);
+      return send({ id: "local-job" });
+    }
+    if (path === "space/1/transfer" && body.op === "prepare") return send({ documentId: "fixture", inputs: [3] });
+    if (path === "space/1/transfer") return send({ manualUploads: true, manualDownloads: true, armed: true, jobs: [
+      { id: "1", status: "下载中", name: "项目附件.zip", total: 16777216, bytes: 9437184 },
+      { id: "2", status: "待保存", name: "会议纪要.pdf", total: 1048576, bytes: 1048576 },
+    ] });
+    if (path === "library") {
+      try { library = changeLibrary(library, body); return send(library); }
+      catch (e) { return send({ error: e.message }, 400); }
+    }
     if (path === "state") {
       states++;
       const data = structuredClone({ spaces, users: [{ uid: 1001, name: "本机示例用户" }], authorizedUids: auth,
@@ -257,6 +271,72 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     const hit = inputs.find(x => x.type === "click");
     assert.equal(hit.targetId, "1-1");
     assert.ok(Math.abs(hit.x - .5) < .002 && Math.abs(hit.y - .5) < .002);
+  });
+  await t.test("library: phone save and search, desktop revisit and clear", async () => {
+    await size(375,812,true,true);
+    await tap("#homeBtn");
+    await until("document.querySelector('.libAdd') !== null");
+    await tap(".libAdd");
+    await ev("libraryBody.querySelector('input').value='项目文档'; libraryBody.querySelectorAll('input')[1].value='docs.example.com/guide?token=hidden'");
+    await tap("#libraryBody .primary");
+    await until("libraryBody.innerText.includes('项目文档')");
+    assert.ok(await ev("!libraryBody.innerText.includes('hidden') && libraryBox.scrollWidth<=innerWidth"));
+    await shot("library-phone");
+    await tap("#libraryTabs button:nth-child(4)");
+    await until("libraryBody.innerText.includes('会议纪要.pdf')");
+    assert.ok(await ev("libraryBody.scrollWidth<=libraryBody.clientWidth && libraryBody.querySelector('progress').value===9437184"));
+    await shot("files-phone");
+    await ev(`(async () => {
+      const dt = new DataTransfer(), picker = libraryBody.querySelector('input[type=file]');
+      dt.items.add(new File(["手机内容"], "文档.txt"));
+      picker.files = dt.files;
+      await picker.onchange();
+    })()`);
+    assert.equal(transfers[0].name, "文档.txt");
+    assert.equal(transfers[0].input, 3);
+    assert.equal(transfers[1].id, "local-job");
+    assert.equal(Buffer.from(transfers[1].data, "base64").toString(), "手机内容");
+    await tap("#libraryBody .libRow button");
+    await until(() => transfers.some(b => b.op === "cancel" && b.id === "1"));
+    await tap("#libraryTabs button:nth-child(2)");
+    await tap(".libAdd");
+    await ev("libraryBody.querySelector('input').value='本地资料'");
+    await tap("#libraryBody .primary");
+    await until("libraryBody.innerText.includes('本地资料')");
+    await tap("#libraryBody .libLink + button");
+    await ev("libraryBody.querySelector('input').value='本地项目'");
+    await tap("#libraryBody .primary");
+    await until("libraryBody.innerText.includes('本地项目')");
+    await shot("library-phone-favorites");
+    await tap("#libraryBody .libLink");
+    await until(() => inputs.some(x => x.action === "goto" && x.targetId === "1-1" && x.url.endsWith("/docs")));
+    await size(1280,720,false);
+    await click("#homeBtn");
+    await until("libraryBody.innerText.includes('项目文档')");
+    await shot("library-desktop");
+    await click("#libraryTabs button:nth-child(4)");
+    await until("libraryBody.innerText.includes('会议纪要.pdf')");
+    await shot("files-desktop");
+    await click("#libraryTabs button:nth-child(3)");
+    await shot("library-desktop-history");
+    await ev("var searchBox=libraryBody.querySelector('input'); searchBox.value='missing'; searchBox.dispatchEvent(new Event('input'))");
+    assert.ok(await ev("libraryBody.innerText.includes('没有匹配')"));
+    await click("#libraryBody button");
+    await click("#confirmOk");
+    await until("libraryBody.querySelector('button').disabled");
+    await click("#libraryTabs button:nth-child(2)");
+    await click("#libraryBody .ghost");
+    await click("#confirmOk");
+    await until("!libraryBody.querySelector('.libLink')");
+    await click("#libraryClose");
+    await until('!library.classList.contains("open") && !address.closest("[inert]")');
+  });
+  await t.test("homepage direct entry uses current target", async () => {
+    await click("#homeBtn");
+    await until("!!libraryBody.querySelector('input')");
+    await ev("libraryBody.querySelector('input').value='nas:8080'");
+    await click("#libraryBody .primary");
+    await until(() => inputs.some(x => x.action === "goto" && x.targetId === "1-1" && x.url === "nas:8080"));
   });
   await t.test("phone address editing survives polling and close switches to the remaining tab", async () => {
     await size(375,812,true,true);
@@ -621,7 +701,8 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
       if (tab === "auth") assert.ok(await ev("extraUids.value==='2345' && saveAuth.offsetHeight>=44"));
       if (tab === "tokens") assert.ok(await ev("document.querySelector('summary') && copyExample.textContent"));
       if (tab === "security") {
-        assert.equal(await ev("sheetBody.querySelectorAll('[role=switch]').length"), 7);
+        assert.equal(await ev("sheetBody.querySelectorAll('[role=switch]').length"), 9);
+        assert.ok(await ev("!manualUploads.checked && !manualDownloads.checked"));
         // A tap during inertial scrolling only stops the fling in Chromium.
         await ev("window.settled=false; sheetBody.addEventListener('scrollend',()=>window.settled=true,{once:true})");
         await swipe(w/2,h-45,-170);

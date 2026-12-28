@@ -104,7 +104,7 @@ const AUDITED_METHODS = new Set([
   "resetUserAgent",
 ]);
 
-export function createBindings({ idle, state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
+export function createBindings({ receiving = () => false, idle, state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // S-H5: single URL policy used by every target creation/navigation entry.
   async function checkTargetUrl(url) {
@@ -554,6 +554,13 @@ export function createBindings({ idle, state, cdp, chrome, allowLoopback = false
     cdp.onSdkMessage((message, owner) => {
       try {
         const parsed = JSON.parse(message);
+        // Browser events carry GUIDs and local paths without a session owner.
+        // SDK download waiters use Page events on their own sessions.
+        if (/^Browser\.download/.test(parsed.method)) return;
+        if (/^Page\.download/.test(parsed.method)) {
+          const s = spaceForSession(parsed.sessionId);
+          if (!s || s.userHold || !owner) return;
+        }
         if (parsed.method === "Target.attachedToTarget") {
           const sid = parsed.params && parsed.params.sessionId;
           const info = parsed.params && parsed.params.targetInfo;
@@ -848,6 +855,8 @@ export function createBindings({ idle, state, cdp, chrome, allowLoopback = false
     };
     const method = String(msg.method);
 
+    if ((DOWNLOAD_POLICY_METHODS.has(method) || method === "Browser.cancelDownload") && receiving(space.profileId))
+      return "Manual download in progress";
     if (DOWNLOAD_POLICY_METHODS.has(method) && checkCustomDownload && state.downloadDir() &&
         ctx?.caller?.kind === "local" && ctx.caller.uid === 0 && !await checkCustomDownload()) {
       return "Download folder authorization expired";
@@ -1020,6 +1029,9 @@ export function createBindings({ idle, state, cdp, chrome, allowLoopback = false
       return { ok: true, value: null };
     }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
+    if (msg.method === "Browser.setDownloadBehavior") {
+      message = JSON.stringify({ ...msg, params: { ...params, eventsEnabled: true } });
+    }
     cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
     return { ok: true, value: null };
   }

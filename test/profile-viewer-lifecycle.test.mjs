@@ -116,7 +116,7 @@ for (const restart of [false, true]) {
       sent.length = 0;
       hub.current.close();
       await hub.ensure(); // join automatic recovery, without another pool.ensure()
-      assert.deepEqual(sent, [["other", { behavior: "deny" }]]);
+      assert.deepEqual(sent, [["other", { behavior: "deny", eventsEnabled: true }]]);
     } else {
       await pool.ensure("other"); // reusing a connection is not a restart
       assert.deepEqual(sent, [["other", { behavior: "allow", downloadPath: "/mock/downloads", eventsEnabled: true }]]);

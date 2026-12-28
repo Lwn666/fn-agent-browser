@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { fetchPatterns, isBlockedUrlResolved } from "./netpolicy.mjs";
 
-function addressUrl(value) {
+export function addressUrl(value) {
   const raw = typeof value === "string" && value.trim();
   if (!raw || /[\\\x00-\x1f]/.test(raw)) return null;
   const explicit = /^https?:\/\//i.test(raw);
@@ -91,7 +91,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
         return;
       }
     }
-    hub.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+    hub.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true }).catch(() => {});
   }
   function applyDownloadPolicy(profileId) {
     if (profileId) return applyDownloadPolicyTo(hubFor(profileId));
@@ -795,5 +795,5 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     }
   }
 
-  return { captureFrame, input, activateTab, closeTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
+  return { attach, captureFrame, input, activateTab, closeTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
 }

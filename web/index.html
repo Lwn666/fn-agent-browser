@@ -444,6 +444,34 @@
     #reader { align-items: flex-end; }
     #readerBox { width: 100%; height: min(74vh, calc(100vh - 80px)); height: min(74dvh, calc(100dvh - 80px)); border-bottom: 0; border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, .45); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
   }
+  #homeBtn { padding: 0 9px; color: var(--blue); white-space: nowrap; }
+  #library { position: fixed; inset: 0; z-index: 48; background: var(--mask); display: none; align-items: center; justify-content: center; padding: 12px; }
+  #library.open { display: flex; }
+  #libraryBox { background: var(--panel); border: 1px solid var(--line-2); border-radius: 18px; width: min(680px,100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 70px #0004; }
+  #libraryTabs, .libRow { display: flex; gap: 6px; align-items: center; }
+  #libraryTabs { padding: 8px; border-bottom: 1px solid var(--line); }
+  #library button { min-height: 44px; padding: 8px; white-space: nowrap; }
+  #libraryTabs button { background: transparent; border-color: transparent; color: var(--muted); font-size: 15px; flex: 1; }
+  #libraryTabs [aria-pressed=true] { color: var(--blue); background: var(--raise); font-weight: 600; }
+  #libraryTabs #libraryClose { font-size: 22px; flex: 0 0 44px; }
+  #libraryBody { padding: 14px; overflow: auto; overscroll-behavior: contain; }
+  #library select { width: 100%; max-width: 100%; min-height: 44px; }
+  #library input { width: 100%; min-width: 0; flex: 1; min-height: 44px; background: var(--ink); color: var(--text); border-radius: 10px; border: 1px solid var(--line-2); padding: 0 10px; font-size: 16px; }
+  #library input + input { margin-top: 10px; }
+  #library h3 { font-size: 16px; flex: 1; margin: 18px 0 12px; }
+  #library small, #library p { color: var(--muted); font-size: 12px; line-height: 1.65; }
+  #libraryError:not(:empty) { padding: 10px 14px; color: var(--warn-text); }
+  #library .libLink { text-align: left; background: transparent; border: none; padding-left: 0; font-size: 15px; }
+  .libLink, .libLink small { flex: 1; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; }
+  .libRow + .libRow { border-top: 1px solid var(--line); }
+  #library .libAdd { background: transparent; color: var(--blue); border: 0; }
+  #library form.libRow { margin-bottom: 12px; }
+  @media(max-width: 540px) {
+    #libraryTabs { gap: 0; padding: 6px 2px; }
+    #libraryTabs button { padding: 5px 3px; font-size: 14px; }
+    #library { align-items: flex-end; padding: env(safe-area-inset-top,0px) 0 0; }
+    #libraryBox { border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom,0px); }
+  }
 </style>
 </head>
 <body>
@@ -488,6 +516,7 @@
     <span id="hint"><svg class="ico"><use id="hintIcon" href="#i-eye"/></svg><span id="hintText"></span></span>
   </div>
   <form id="addressBar" hidden>
+    <button type="button" id="homeBtn" hidden title="首页、收藏夹、历史记录和文件">首页</button>
     <input id="address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="当前网址" placeholder="输入网址或 IP 地址">
     <button class="primary" type="submit" id="goBtn">前往</button>
   </form>
@@ -533,6 +562,16 @@
 </div>
 <input id="ime" tabindex="-1" aria-label="远程输入，按 Esc 退出" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter">
 <div id="composeBar"></div>
+<div id="library" role="dialog" aria-modal="true" aria-label="快捷访问">
+  <div id="libraryBox">
+    <div id="libraryTabs">
+      <button data-list="shortcuts">首页</button><button data-list="favorites">收藏夹</button><button data-list="history">历史</button>
+      <button data-list="files">文件</button><button id="libraryClose" aria-label="关闭">×</button>
+    </div>
+    <div id="libraryError" role="alert"></div>
+    <div id="libraryBody"></div>
+  </div>
+</div>
 <div id="copyPanel" role="dialog" aria-modal="true" aria-label="复制文字">
   <div id="copyText"></div>
   <div class="row-btns">
@@ -668,7 +707,7 @@
     return document.activeElement === $("address") || pointers.size > 0 || drag !== null ||
       $("morePanel").classList.contains("open") || $("sheet").classList.contains("open") ||
       $("helpSheet").classList.contains("open") || $("reader").classList.contains("open") ||
-      $("copyPanel").classList.contains("open") ||
+      $("library").classList.contains("open") || $("copyPanel").classList.contains("open") ||
       isKeyboardOpen();
   }
   function setChromeHidden(hidden) {
@@ -745,7 +784,7 @@
   var dialogs = [];
   function topDialog() { return dialogs[dialogs.length - 1]; }
   function syncDialogs() {
-    [app, ime, $("sheet"), $("helpSheet"), $("reader"), $("morePanel"), $("copyPanel"), $("confirmMask")].forEach(function (el) {
+    [app, ime, $("library"), $("sheet"), $("helpSheet"), $("reader"), $("morePanel"), $("copyPanel"), $("confirmMask")].forEach(function (el) {
       el.inert = !!topDialog() && el !== topDialog();
     });
   }
@@ -1250,6 +1289,7 @@
     $("addressBar").hidden = !current || space.sleeping;
     address.readOnly = !isUserControl() || !!op;
     $("goBtn").hidden = address.readOnly;
+    syncLibrary(space, current, !address.readOnly);
     if (address.dataset.id !== target || address.readOnly) address.blur();
     address.dataset.id = target || "";
     if (document.activeElement !== address) address.value = current && current.url || "";
@@ -2641,6 +2681,289 @@
   }
 
 
+  // Only the selected, controlled tab can open or update the library.
+  var shelf = null, lastVisit = "";
+  function libraryRequest(ctx, fields) {
+    return api("library", { method: "POST", headers: { "Content-Type": "application/json", "X-FNAB-Library": "1" },
+      body: JSON.stringify(Object.assign({ spaceId: ctx.spaceId, targetId: ctx.targetId, scope: ctx.scope }, fields)) });
+  }
+  function syncLibrary(space, tab, enabled) {
+    var available = enabled && space && space.libraryScope && tab && space.control === "user" && !space.sleeping;
+    $("homeBtn").hidden = !available;
+    if (shelf && (!available || shelf.spaceId !== space.id || shelf.scope !== space.libraryScope || shelf.targetId !== tab.targetId)) {
+      if (topDialog() === $("confirmMask")) closeConfirm(false);
+      closeLibrary();
+    }
+    if (!available || !tab.url || !/^https?:\/\//i.test(tab.url)) return;
+    var url = tab.url.split(/[?#]/)[0];
+    var key = JSON.stringify([space.libraryScope, space.id, tab.targetId, url]);
+    if (key === lastVisit) return;
+    lastVisit = key;
+    libraryRequest({ scope: space.libraryScope, spaceId: space.id, targetId: tab.targetId },
+      { action: "visit", list: "history", url: url }).catch(function () {});
+  }
+  function closeLibrary() {
+    shelf = null;
+    hideDialog("library");
+    $("libraryBody").replaceChildren();
+    $("libraryError").textContent = "";
+  }
+  function updateLibrary(fields) {
+    var ctx = shelf;
+    if (!ctx || ctx.busy) return;
+    ctx.busy = true;
+    $("libraryError").textContent = "";
+    libraryRequest(ctx, fields).then(function (data) {
+      if (ctx !== shelf) return;
+      ctx.data = data;
+      drawLibrary();
+    }).catch(function (e) {
+      if (ctx === shelf) $("libraryError").textContent = e.message;
+    }).finally(function () { ctx.busy = false; });
+  }
+  $("homeBtn").onclick = function () {
+    var space = selectedSpace();
+    if (!isUserControl() || !space || this.hidden) return;
+    shelf = { spaceId: space.id, targetId: currentTarget(space), scope: space.libraryScope, list: "shortcuts" };
+    showDialog("library", "libraryClose");
+    $("libraryBody").textContent = "正在读取…";
+    updateLibrary({ action: "read" });
+  };
+  $("libraryClose").onclick = closeLibrary;
+  $("library").onclick = function (e) { if (e.target === this) closeLibrary(); };
+  function libraryGo(url) {
+    if (!shelf || !isUserControl() || changes.has(selectedId) || shelf.targetId !== currentTarget(selectedSpace())) return;
+    closeLibrary();
+    navAction("goto", url);
+  }
+  function libraryElement(parent, tag, label, action) {
+    var el = document.createElement(tag);
+    if (label) el.textContent = label;
+    if (action) { el.type = "button"; el.onclick = action; }
+    parent.appendChild(el);
+    return el;
+  }
+  function libraryInput(parent, placeholder, value) {
+    var input = libraryElement(parent, "input");
+    input.autocomplete = "off";
+    input.placeholder = placeholder;
+    input.setAttribute("aria-label", placeholder);
+    input.value = value || "";
+    input.enterKeyHint = "go";
+    return input;
+  }
+  function libraryEdit(item, current) {
+    var root = $("libraryBody");
+    root.replaceChildren();
+    var form = libraryElement(root, "form");
+    libraryElement(form, "h3", (item ? "编辑" : "添加") + (shelf.list === "favorites" ? "收藏" : "快捷入口"));
+    var name = libraryInput(form, "名称（默认使用主机名）", item && item.name);
+    name.maxLength = 60;
+    var url = libraryInput(form, "网址或 IP 地址", item ? item.url : current);
+    url.required = true;
+    url.inputMode = "url";
+    libraryElement(form, "p", "仅保存 HTTP(S) 网址，移除查询参数和片段。请勿填写含隐私的名称或路径。");
+    var row = libraryElement(form, "div");
+    row.className = "libRow";
+    libraryElement(row, "button", "取消", drawLibrary);
+    libraryElement(row, "button", "保存").className = "primary";
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      updateLibrary({ action: "save", list: shelf.list, id: item && item.id, name: name.value, url: url.value });
+    };
+    (current || item ? name : url).focus();
+  }
+  function filePanel(root, ctx) {
+    var heading = libraryElement(root, "h3", "本机文件 → 当前网页");
+    heading.style.marginTop = "0";
+    var hint = libraryElement(root, "p", "仅向可信网页发送文件。每个文件最多 64 MiB。");
+    var controls = libraryElement(root, "select");
+    controls.hidden = true;
+    controls.setAttribute("aria-label", "目标文件控件");
+    var picker = libraryElement(root, "input");
+    picker.type = "file";
+    picker.hidden = true;
+    var choose = libraryElement(root, "button", "选择本机文件", function () { picker.click(); });
+    choose.className = "primary";
+    choose.disabled = true;
+    libraryElement(root, "h3", "网页下载 → NAS");
+    var receive = libraryElement(root, "button", "接收下载");
+    receive.disabled = true;
+    var info = libraryElement(root, "p");
+    var folder = libraryElement(root, "select");
+    folder.className = "field";
+    folder.setAttribute("aria-label", "NAS 保存目录");
+    folder.add(new Option("应用文件 · 默认目录", ""));
+    api("shared-paths").then(function (d) {
+      (d.paths || []).forEach(function (item) { folder.add(new Option(item.displayPath, item.path)); });
+    }).catch(function () {});
+    libraryElement(root, "h3", "传输记录");
+    var rows = libraryElement(root, "div"), uploading = false, documentId;
+    function open() { return shelf === ctx && root.contains(rows); }
+    function send(op, data) {
+      return api("space/" + ctx.spaceId + "/transfer", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-FNAB-Transfer": "1" },
+        body: JSON.stringify(Object.assign({ op: op, targetId: ctx.targetId }, data)) });
+    }
+    function error(e) { if (open()) $("libraryError").textContent = e.message; }
+    picker.onchange = async function () {
+      var file = picker.files[0], job;
+      picker.value = "";
+      if (!file || !open()) return;
+      uploading = choose.disabled = true;
+      $("libraryError").textContent = "";
+      try {
+        job = await send("begin", { name: file.name, size: file.size, documentId: documentId, input: Number(controls.value) });
+        for (var start = 0; start < file.size; start += 393216) {
+          var chunk = await new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function () { resolve(reader.result.split(",")[1]); };
+            reader.onerror = function () { reject(Error("读取文件失败")); };
+            reader.readAsDataURL(file.slice(start, start + 393216));
+          });
+          await send("chunk", { id: job.id, offset: start, data: chunk });
+        }
+        toast("已交给网页，请在网页中确认提交");
+      } catch (e) {
+        if (job) await send("cancel", job).catch(function () {});
+        error(e);
+      } finally { uploading = false; choose.disabled = false; }
+    };
+    function act(op, data) {
+      $("libraryError").textContent = "";
+      send(op, data).then(function () {
+        if (op === "save") toast("已保存至 NAS");
+        if (op === "arm" && open()) { closeLibrary(); toast("请点击网页下载链接，回到「文件」保存"); }
+      }).catch(error);
+    }
+    function size(n) { return n < 1024 ? n + " B" : (n / 1048576).toFixed(2) + " MiB"; }
+    var previous;
+    async function refresh() {
+      if (!open()) return;
+      try {
+        var result = await send("list");
+        if (!open()) return;
+        if (!documentId && result.manualUploads) {
+          try {
+            var prepared = await send("prepare");
+            documentId = prepared.documentId;
+            prepared.inputs.forEach(function (id, index) {
+              controls.add(new Option("页面第 " + (index + 1) + " 个文件控件", id));
+            });
+            controls.hidden = prepared.inputs.length < 2;
+          }
+          catch (e) { error(e); }
+        }
+        choose.disabled = uploading || !controls.value || !result.manualUploads;
+        hint.textContent = result.manualUploads ? (controls.value ? "仅发送给可信网页，限 64 MiB。" : "当前页未找到可用文件控件，请打开上传页面后重试。") : "请在设置 → 安全开启接管上传。";
+        receive.disabled = !result.manualDownloads;
+        receive.textContent = result.armed ? "停止接收" : "接收下载";
+        receive.onclick = function () { act(result.armed ? "disarm" : "arm"); };
+        info.textContent = result.warning || (!result.manualDownloads ? "请在设置 → 安全开启接管下载。" :
+          "接收后点击网页中的下载链接，再回来选择保存目录。限 64 MiB，暂存 10 分钟，交还后清除。");
+        var key = JSON.stringify(result.jobs);
+        if (key !== previous) {
+          previous = key;
+          rows.replaceChildren();
+          if (!result.jobs.length) libraryElement(rows, "p", "此标签暂无传输");
+          result.jobs.forEach(function (j) {
+            var line = libraryElement(rows, "div");
+            line.className = "libRow";
+            var details = libraryElement(line, "div");
+            details.style.cssText = "flex:1;min-width:0;overflow-wrap:anywhere;padding:10px 0";
+            libraryElement(details, "div", j.name);
+            libraryElement(details, "small", j.status + " · " + size(j.bytes) + (j.total ? " / " + size(j.total) : ""));
+            var active = /中$/.test(j.status);
+            if (active) {
+              var bar = libraryElement(details, "progress");
+              bar.style.width = "100%";
+              if (j.total) { bar.max = j.total; bar.value = j.bytes; }
+            }
+            if (j.status === "待保存") libraryElement(line, "button", "保存", function () {
+              act("save", { id: j.id, dir: folder.value });
+            }).className = "primary";
+            libraryElement(line, "button", active ? "取消" : "清除", function () { act("cancel", { id: j.id }); });
+          });
+        }
+      } catch (e) { error(e); return; }
+      setTimeout(refresh, 850);
+    }
+    refresh();
+  }
+  function drawLibrary() {
+    var root = $("libraryBody"), list = shelf.list, home = list === "shortcuts", history = list === "history";
+    root.replaceChildren();
+    $("libraryError").textContent = "";
+    Array.from($("libraryTabs").querySelectorAll("[data-list]")).forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.list === list);
+      b.onclick = function () { shelf.list = b.dataset.list; drawLibrary(); };
+    });
+    if (list === "files") return filePanel(root, shelf);
+    function row(parent) {
+      var el = libraryElement(parent, "div");
+      el.className = "libRow";
+      return el;
+    }
+    function entry(parent, item, recent) {
+      var line = row(parent);
+      var link = libraryElement(line, "button", item.name || new URL(item.url).host, function () { libraryGo(item.url); });
+      link.className = "libLink";
+      link.title = item.url;
+      libraryElement(link, "small", item.url);
+      if (item.at) libraryElement(line, "small", fmtTime(item.at, true));
+      if (recent) return;
+      if (!history) libraryElement(line, "button", "编辑", function () { libraryEdit(item); });
+      libraryElement(line, "button", "删除", function () {
+        showConfirm("删除「" + (item.name || item.url) + "」？", function () {
+          updateLibrary({ action: "delete", list: list, id: item.id });
+        }, "删除");
+      }).className = "ghost";
+    }
+    if (home) {
+      var form = libraryElement(root, "form");
+      form.className = "libRow";
+      var address = libraryInput(form, "输入网址或 IP 地址");
+      address.inputMode = "url";
+      address.required = true;
+      libraryElement(form, "button", "前往").className = "primary";
+      form.onsubmit = function (e) { e.preventDefault(); libraryGo(address.value); };
+    }
+    var tools = row(root), items = shelf.data[list];
+    if (history) {
+      var filter = libraryInput(tools, "查找历史网址");
+      filter.type = "search";
+      libraryElement(tools, "button", "清空", function () {
+        showConfirm("清空本环境的全部历史和最近访问？", function () {
+          updateLibrary({ action: "clear", list: list });
+        }, "清空");
+      }).disabled = !items.length;
+      libraryElement(root, "p", "仅记录接管时的当前页，最多保留 200 个网址。");
+    } else {
+      libraryElement(tools, "h3", home ? "常用快捷入口" : "我的收藏");
+      libraryElement(tools, "button", home ? "＋ 添加" : "☆ 收藏当前页", function () {
+        var space = selectedSpace(), tab = space.tabs.find(function (t) { return t.targetId === shelf.targetId; });
+        var current = !home && tab && /^https?:\/\//i.test(tab.url) ? tab.url.split(/[?#]/)[0] : "";
+        libraryEdit(undefined, current);
+      }).className = "libAdd";
+    }
+    var rows = libraryElement(root, "div");
+    function fill() {
+      rows.replaceChildren();
+      items.forEach(function (item) {
+        if (!filter || item.url.toLowerCase().includes(filter.value.trim().toLowerCase())) entry(rows, item);
+      });
+      if (!rows.children.length) libraryElement(rows, "p", history ? "没有匹配的访问记录" : home ? "添加常用网站，在这里一键打开。" : "收藏当前页，方便下次访问。");
+    }
+    if (filter) filter.oninput = fill;
+    fill();
+    if (home) {
+      libraryElement(root, "h3", "最近访问");
+      shelf.data.history.slice(0, 5).forEach(function (item) { entry(root, item, true); });
+      if (!shelf.data.history.length) libraryElement(root, "p", "暂无访问记录");
+    }
+    root.scrollTop = 0;
+  }
+
   // ---- settings sheet ----
   var sheetTab = "auth";
   function openSheet(tab) {
@@ -2822,6 +3145,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.isComposing || (e.key !== "Escape" && e.key !== "Esc")) return;
     if ($("confirmMask").classList.contains("open")) closeConfirm(false);
+    else if (shelf) closeLibrary();
     else if ($("copyPanel").classList.contains("open")) hideDialog("copyPanel");
     else if ($("reader").classList.contains("open")) closeReader();
     else if ($("helpSheet").classList.contains("open")) closeHelp();
@@ -3034,6 +3358,8 @@
         '<label class="user-row"><input type="checkbox" role="switch" aria-checked="' + (state.allowLoopback ? "true" : "false") + '" id="allowLoopback"' + (state.allowLoopback ? " checked" : "") + "><span>允许浏览器访问本机回环地址（127.0.0.1 等）</span></label>" +
         "<p>默认关闭，避免 Agent 访问 NAS 上的本机服务。需要时临时打开，用完关掉。</p>" +
         '</section><h2>文件</h2><section class="settings-card">' +
+        '<label class="user-row"><input type="checkbox" role="switch" id="manualUploads"' + (state.manualUploads ? " checked" : "") + "><span>允许接管上传（本机文件到网页）</span></label>" +
+        '<label class="user-row"><input type="checkbox" role="switch" id="manualDownloads"' + (state.manualDownloads ? " checked" : "") + "><span>允许接管下载（网页到 NAS）</span></label>" +
         '<label class="user-row"><input type="checkbox" role="switch" id="allowDownloads"' + (state.allowDownloads ? " checked" : "") + "><span>允许 Agent 下载文件（只能保存到下载目录白名单）</span></label>" +
         '<label class="field-label" for="downloadDir">下载目录</label>' +
         '<div class="btn-row"><input class="field grow" id="downloadDir" value="' + escHtml(state.downloadDir || "") + '" placeholder="留空恢复默认"><button class="ghost" id="saveDownloadDir">保存目录</button></div>' +
@@ -3108,6 +3434,8 @@
       });
       $("profileCreate").addEventListener("click", createProfile);
       renderProfileList();
+      $("manualUploads").addEventListener("change", function () { saveFiles({ manualUploads: this.checked }, this); });
+      $("manualDownloads").addEventListener("change", function () { saveFiles({ manualDownloads: this.checked }, this); });
       $("allowDownloads").addEventListener("change", function () { saveFiles({ allowDownloads: this.checked }, this); });
       $("allowUploads").addEventListener("change", function () { saveFiles({ allowUploads: this.checked }, this); });
       if (directoryDraft !== null) $("downloadDir").value = directoryDraft;
@@ -3334,6 +3662,8 @@
     }
     api("files", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
       .then(function (d) {
+        state.manualUploads = d.manualUploads;
+        state.manualDownloads = d.manualDownloads;
         state.allowUploads = d.allowUploads;
         state.allowDownloads = d.allowDownloads;
         state.downloadDir = d.downloadDir;
