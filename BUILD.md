@@ -1,6 +1,6 @@
 # 从源码构建（可复现）
 
-本仓库是 fn-agent-browser 的完整源码；发布包 `dist/fn-agent-browser-<版本>.fpk` 就是由本仓库的对应提交用下面步骤构建出来的。
+本仓库是 fn-agent-browser 的完整源码；发布包 `dist/debug/fn-agent-browser-<版本>-unsigned-debug.fpk` 就是由本仓库的对应提交用下面步骤构建出来的。
 
 ## 环境要求
 
@@ -19,8 +19,8 @@ git checkout <版本对应的提交，例如 v1.2.4 的提交号>
 npm run fetch-chromium   # 下载 Chrome for Testing 159.0.8154.112 到 vendor/chromium
 npm run build-sdk        # 克隆 ego-lite 锁定提交 aa6659cf86bb3e0e16625baa1d5785bbad0e38f5，
                          # 依次应用 patches/ 下全部补丁并构建到 vendor/ego-sdk
-npm run build-fpk        # 打包为 dist/fn-agent-browser-<version>.fpk
-npm test                 # 219 项单元/集成测试（需要本机有 Chrome 二进制，已在 vendor/chromium）
+npm run build-fpk        # 打包为 dist/debug/fn-agent-browser-<version>-unsigned-debug.fpk
+npm test                 # 单元/集成测试（需要本机有 Chrome 二进制，已在 vendor/chromium）
 ```
 
 ## 可核对的构建输入
@@ -33,9 +33,52 @@ npm test                 # 219 项单元/集成测试（需要本机有 Chrome �
 
 ## 与发布包核对
 
-对同一个提交执行 `npm run build-fpk` 后，对比 `dist/fn-agent-browser-<版本>.fpk` 的 SHA-256 与发布方给出的值。
+对同一个提交执行 `npm run build-fpk` 后，对比 `dist/debug/fn-agent-browser-<版本>-unsigned-debug.fpk` 的 SHA-256 与发布方给出的值。
 注意：`fnpack build --nosign` 的 归档元数据里可能带构建时间戳，若哈希不一致，可比较解包后的文件树（`tar tzf` 或解包后逐文件 `sha256sum`）；代码与资源应完全一致。
 
 ## 商店候选检查
 
 本地构建仅供测试。使用 `FNAB_STORE_CHECK=1 npm run build-fpk` 检查分发阻断项。当前包包含 Google Chrome for Testing 和飞牛前端 SDK，许可未确认时检查应失败。不得直接把本地包作为商店包。见 docs/DISTRIBUTION.md。
+
+## 1.2.44 本机签名与验收（下一正式签名版请从 1.2.45 起）
+
+> **版本号提示**：`1.2.43`（`v1.2.43-rc.1`）与 `1.2.44`（`v1.2.44-rc.1`）均已作为未签名预发布包发布至 GitHub Pre-release 与 FnDepot 外部源。按 FnDepot V2 规范已发布版本不可同版本替换，**下一个正式签名版请从 `1.2.45` 起编号**。以下示例中的路径与版本号请替换为实际待签版本。
+
+当前只能内部验证，禁止分发。商店门禁 `node scripts/build-fpk.mjs store` 和 `FNAB_STORE_CHECK=1 npm run build-fpk` 均应失败。任何已签名本地包同样受许可限制。默认构建输出到 dist/debug，文件名标记 unsigned-debug。不要重命名成正式包。
+
+Linux 构建需 tar、OpenSSL 和支持 cert 的 fnpack。本次核对 1.3.4。Chrome 首次构建会在本机临时配置下导出 chrome://credits 到 .build/credits.html 并验证摘要。若环境不支持沙箱，请在支持沙箱的隔离构建机导出。摘要不符请核对浏览器版本、语言和原文，勿跳过检查。
+
+只在开发者本人受控电脑操作，使用可信工具、加密磁盘与全新空目录，勿把密钥放到仓库、共享盘、日志、聊天或构建服务。已有有效证书时跳过生成。以下为 Bash 示例，第一组命令任何一步失败均停止。
+
+```bash
+(
+  set -eu
+  umask 077
+  mkdir -m 700 "$HOME/fnos-signing-1245"
+  cd "$HOME/fnos-signing-1245"
+  openssl req -new -newkey rsa:2048 -nodes -keyout developer.key -out developer.csr -subj "/CN=fnOS Development/O=fnOS/OU=P1"
+  chmod 600 developer.key
+)
+```
+
+私钥没有口令，请加密离线备份。仅将 CSR 交给开发者中心。将签发的 developer.crt 放回同一独立目录。核对平台账号和证书归属。下列命令在仓库根执行，导入会更新 fnpack 本地存储，先确认不会覆盖其他身份。签名模式只调用官方 CLI，不接受命令行传入密钥内容。失败应立即停止，不会自动回落到调试包。
+
+```bash
+(
+  set -eu
+  umask 077
+  dir="$HOME/fnos-signing-1245"
+  fnpack cert import -key "$dir/developer.key" -crt "$dir/developer.crt"
+  fnpack cert status
+  openssl x509 -in "$dir/developer.crt" -noout -fingerprint -sha256 -dates
+  npm run build-fpk -- signed
+  pkg=dist/signed/fn-agent-browser-1.2.45-signed-local.fpk
+  node scripts/check-fpk.mjs signed "$pkg"
+  sha256sum "$pkg" > "$pkg.sha256"
+  sha256sum -c "$pkg.sha256"
+)
+```
+
+逐字对比导入证书与包内证书的 SHA-256 指纹。fnpack 导入检查配对、用途和有效期（官方 `fnpack` 文档同时列出了 `fnpack build --key ./developer.key --cert ./developer.crt`，但推荐使用 `fnpack cert import` 以避免密钥路径留在命令历史中）。检查脚本只检查归档项、META-INF 下两个 JSON 文件、证书可解析与到期时间。摘要用于确认测试文件相同。本机版本未提供独立 verify 子命令，不能由这些检查推出签名有效、证书未注销或平台信任。须用同一最终包在目标 fnOS 手动安装核查签名身份、警告及安装日志，拒绝任何异常，完成新装、升级、卸载和功能回归。日后获准提交且阻塞清除后再由开发者中心解析校验归属和签名。不要手改包。泄露须注销并重新生成。
+
+官方依据见[应用签名](https://developer.fnnas.com/docs/quick-started/app-signing/)、[fnpack](https://developer.fnnas.com/docs/cli/fnpack/)与[上架应用](https://developer.fnnas.com/docs/quick-started/publish-application/)。

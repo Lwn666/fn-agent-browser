@@ -212,7 +212,7 @@ export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir
       const docMatch = /^\/api\/docs\/([^/]+)$/.exec(pathname);
       if (docMatch && req.method === "GET") {
         const name = path.basename(docMatch[1]);
-        const allowed = new Set(["README.md", "PRIVACY.md", "BETA.md", "QA.md", "RELEASE.md", "6-mcp.md"]);
+        const allowed = new Set(["README.md", "PRIVACY.md", "TERMS.md", "BETA.md", "QA.md", "RELEASE.md", "6-mcp.md"]);
         if (!allowed.has(name)) return sendJson(res, 404, { error: "document not found" });
         try {
           const text = await readFile(path.join(wwwDir, "..", "docs", name), "utf8");

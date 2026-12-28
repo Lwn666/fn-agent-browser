@@ -31,3 +31,6 @@ __pycache__/
 .build/
 
 .verify-shots/
+*.pem
+*.p12
+*.pfx

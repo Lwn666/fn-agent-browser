@@ -1,4 +1,5 @@
 #!/bin/bash
+umask 077
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 APP_DIR="${TRIM_APPDEST:-}"
@@ -34,6 +35,7 @@ INTERNAL_SOCKET="$DATA_DIR/run/internal.sock"
 mkdir -p "$DATA_DIR" "$DATA_DIR/run" "$APP_DIR/run" 2>/dev/null || true
 # S-M4: the private data socket dir is 0700; only the public proxy dir stays
 # traversable for authorized callers.
+if [ -f "$LOG_FILE" ] && [ ! -L "$LOG_FILE" ]; then chmod 600 "$LOG_FILE" || exit 1; fi
 chmod 700 "$DATA_DIR/run" 2>/dev/null || true
 chmod 755 "$APP_DIR/run" 2>/dev/null || true
 
@@ -110,6 +112,12 @@ start_process() {
     return 1
 }
 
+pid_is_watchdog() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    [ -r "/proc/$1/cmdline" ] || return 1
+    tr '\0' '\n' < "/proc/$1/cmdline" | grep -Fxq -- "$WATCHDOG_ENABLED"
+}
+
 start_watchdog() {
     # Z10: the bridge should never stay down after an unexpected exit. A tiny
     # background loop restarts it when the pid disappears (stop removes the
@@ -117,7 +125,7 @@ start_watchdog() {
     : > "$WATCHDOG_ENABLED"
     if [ -r "$WATCHDOG_FILE" ]; then
         old=$(head -n 1 "$WATCHDOG_FILE" 2>/dev/null | tr -d '[:space:]')
-        [ -n "$old" ] && kill -0 "$old" 2>/dev/null && return 0
+        pid_is_watchdog "$old" && kill -0 "$old" 2>/dev/null && return 0
     fi
     nohup bash -c '
         self="$1"; flag="$2"; pidfile="$3"; log="$4"
@@ -139,7 +147,7 @@ stop_watchdog() {
     rm -f "$WATCHDOG_ENABLED"
     if [ -r "$WATCHDOG_FILE" ]; then
         wd=$(head -n 1 "$WATCHDOG_FILE" 2>/dev/null | tr -d '[:space:]')
-        [ -n "$wd" ] && kill "$wd" 2>/dev/null || true
+        pid_is_watchdog "$wd" && kill "$wd" 2>/dev/null || true
         rm -f "$WATCHDOG_FILE"
     fi
 }
@@ -159,7 +167,7 @@ stop_process() {
                     sleep 0.1
                     i=$((i + 1))
                 done
-                kill -KILL "$pid" 2>/dev/null
+                pid_is_bridge "$pid" && kill -KILL "$pid" 2>/dev/null
             fi
         fi
         rm -f "$PID_FILE"
