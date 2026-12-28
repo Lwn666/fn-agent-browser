@@ -58,9 +58,11 @@ const KEY_CODES = {
   PageDown: { code: "PageDown", vk: 34 },
 };
 
-const SCREENCAST_QUALITY = 62;
-const SCREENCAST_MAX_WIDTH = 1280;
-const SCREENCAST_MAX_HEIGHT = 800;
+const streams = {
+  smooth: { quality: 40, maxWidth: 800, maxHeight: 600, everyNthFrame: 2 },
+  balanced: { quality: 62, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 },
+  hd: { quality: 87, maxWidth: 1920, maxHeight: 1200, everyNthFrame: 1 },
+};
 
 function finiteNumber(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -71,7 +73,7 @@ function finiteNumber(value) {
   return null;
 }
 
-export function createViewer({ cdp, state, isLoopbackAllowed = () => false, downloadDir = () => "" }) {
+export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed = () => false, downloadDir = () => "" }) {
   const hubFor = (profileId) => (typeof cdp.forProfile === "function" ? cdp.forProfile(profileId || "default") : cdp);
   const sessions = new Map();
   const attaching = new Map();
@@ -105,10 +107,21 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
 
   cdp.onEvent((msg) => {
     if (!msg || typeof msg !== "object") return;
+    if (msg.method === "Page.frameStartedLoading" || msg.method === "Page.frameStoppedLoading") {
+      const entry = sessionBySid.get(msg.sessionId);
+      if (entry) {
+        entry.loads ??= new Set();
+        if (msg.method === "Page.frameStartedLoading") entry.loads.add(msg.params.frameId);
+        else entry.loads.delete(msg.params.frameId);
+        entry.loading = entry.loads.size > 0;
+      }
+    }
     if (msg.method === "Page.screencastFrame") {
       const entry = msg.sessionId ? sessionBySid.get(msg.sessionId) : null;
       if (!entry) return;
       const params = msg.params || {};
+      entry.hub.send("Page.screencastFrameAck", { sessionId: params.sessionId }, msg.sessionId).catch(() => {});
+      if (!entry.idle) return;
       const meta = params.metadata || {};
       entry.seq += 1;
       entry.frame = {
@@ -123,9 +136,6 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       const waiters = [...entry.waiters];
       entry.waiters.clear();
       for (const resolve of waiters) resolve(entry.frame);
-      entry.hub
-        .send("Page.screencastFrameAck", { sessionId: params.sessionId }, msg.sessionId)
-        .catch(() => {});
       return;
     }
     if (msg.method === "Target.detachedFromTarget") {
@@ -162,24 +172,32 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         policyApplied.add(entry.sessionId);
         hub.send("Fetch.enable", { patterns: fetchPatterns() }, entry.sessionId).catch(() => {});
       }
-      await startScreencast(entry).catch(() => {});
+
       return entry;
     })().finally(() => attaching.delete(targetId));
     attaching.set(targetId, task);
     return task;
   }
 
+  function watch(entry) {
+    clearTimeout(entry.idle);
+    entry.idle = setTimeout(() => {
+      entry.idle = null;
+      entry.frame = null;
+      entry.screencasting = false;
+      entry.hub.send("Page.stopScreencast", {}, entry.sessionId).catch(() => {});
+    }, castIdleMs);
+    entry.idle.unref?.();
+  }
+
   async function startScreencast(entry) {
-    if (entry.screencasting) return;
+    if (!entry.idle || entry.screencasting) return;
     entry.screencasting = true;
     await entry.hub.send(
       "Page.startScreencast",
       {
         format: "jpeg",
-        quality: SCREENCAST_QUALITY,
-        maxWidth: SCREENCAST_MAX_WIDTH,
-        maxHeight: SCREENCAST_MAX_HEIGHT,
-        everyNthFrame: 1,
+        ...entry.stream,
       },
       entry.sessionId,
     );
@@ -194,6 +212,9 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   function forget(targetId) {
     const entry = sessions.get(targetId);
     if (entry) {
+      clearTimeout(entry.idle);
+      entry.idle = null;
+      policyApplied.delete(entry.sessionId);
       sessionBySid.delete(entry.sessionId);
       for (const resolve of entry.waiters) resolve(null);
       entry.waiters.clear();
@@ -221,7 +242,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   }
 
   // Long-poll: waits up to `waitMs` for a frame newer than `since`.
-  async function captureFrame(spaceId, { since = -1, waitMs = 0 } = {}) {
+  async function captureFrame(spaceId, { since = -1, waitMs = 0, signal, quality } = {}) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
     const targetId = activeTarget(space);
@@ -233,8 +254,15 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       forget(targetId);
       return { error: `frame capture failed: ${(error && error.message) || error}`, status: 502 };
     }
-    if (!entry.frame && !entry.screencasting) {
-      await restartScreencast(entry).catch(() => {});
+    watch(entry);
+    const stream = Object.hasOwn(streams, quality) ? streams[quality] : streams.balanced;
+    if (entry.stream !== stream) {
+      entry.stream = stream;
+      entry.frame = null;
+      if (entry.screencasting) await restartScreencast(entry);
+    }
+    if (!entry.screencasting) {
+      await startScreencast(entry).catch(() => { entry.screencasting = false; });
     }
     const fresh = () => entry.frame && entry.frame.seq > since;
     if (!fresh() && waitMs > 0) {
@@ -244,21 +272,25 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         const finish = () => {
           if (done) return;
           done = true;
+          signal?.removeEventListener("abort", finish);
           entry.waiters.delete(finish);
           clearTimeout(timer);
           resolve();
         };
         const timer = setTimeout(finish, cap);
         entry.waiters.add(finish);
+        signal?.addEventListener("abort", finish);
+        if (signal?.aborted) finish();
       });
     }
+    if (signal?.aborted) return { error: "viewer disconnected", status: 499 };
     const frame = entry.frame;
     if (!frame) {
       // The tab may still be starting; fall back to a one-shot capture.
       try {
         const shot = await entry.hub.send(
           "Page.captureScreenshot",
-          { format: "jpeg", quality: SCREENCAST_QUALITY, fromSurface: true },
+          { format: "jpeg", quality: entry.stream.quality, fromSurface: true },
           entry.sessionId,
         );
         const layout = await layoutFor(targetId, entry);
@@ -309,7 +341,32 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         return n === null ? null : Math.max(0, Math.min(layout.height, n * layout.height));
       };
       const badCoords = { error: "invalid coordinates", status: 400 };
+      const valid = () => state.getSpace(spaceId) === space && space.control === "user" &&
+        activeTarget(space) === targetId && space.tabs.includes(targetId);
+      if (!valid()) return { error: "控制权或页面已变化", status: 409 };
       switch (event.type) {
+        case "context":
+        case "drag": {
+          const x = px(event.x), y = py(event.y);
+          const right = event.type === "context";
+          const tx = right ? x : px(event.toX), ty = right ? y : py(event.toY);
+          if ([x, y, tx, ty].includes(null)) return badCoords;
+          const button = right ? "right" : "left";
+          const mouse = (type, x, y, buttons) => entry.hub.send("Input.dispatchMouseEvent",
+            { type, x, y, button, buttons, clickCount: type === "mouseMoved" ? 0 : 1 }, sid);
+          let cx = x, cy = y;
+          try {
+            await mouse("mousePressed", x, y, right ? 2 : 1);
+            for (let i = 1; !right && i <= 10 && valid(); i++) {
+              cx = x + (tx - x) * i / 10;
+              cy = y + (ty - y) * i / 10;
+              await mouse("mouseMoved", cx, cy, 1);
+            }
+          } finally {
+            await mouse("mouseReleased", cx, cy, 0);
+          }
+          return { ok: true };
+        }
         case "click": {
           const x = px(event.x);
           const y = py(event.y);
@@ -395,7 +452,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           // behind the keyboard while typing.
           const expression = `(function(){
             function editable(el) {
-              if (!el) return false;
+              if (!el || el.disabled || el.readOnly) return false;
               if (el.isContentEditable) return true;
               var t = el.tagName;
               if (t === 'TEXTAREA') return true;
@@ -445,7 +502,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
           if (x === null || y === null) return badCoords;
           const expression = `(function(){
             function editable(el) {
-              if (!el) return false;
+              if (!el || el.disabled || el.readOnly) return false;
               if (el.isContentEditable) return true;
               var t = el.tagName;
               if (t === 'TEXTAREA') return true;
@@ -491,7 +548,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       const entry = await attach(targetId, space.profileId);
       const expression = `(function(){
         var e = document.activeElement;
-        if (!e) return false;
+        if (!e || e.disabled || e.readOnly) return false;
         if (e.isContentEditable) return true;
         var t = e.tagName;
         if (t === 'TEXTAREA') return true;
@@ -525,6 +582,10 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     try {
       const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
+      if (space.control !== "user" || state.getSpace(spaceId) !== space || activeTarget(space) !== targetId ||
+          (points?.targetId !== undefined && points.targetId !== targetId)) {
+        return { error: "当前标签或控制权已变化", status: 409 };
+      }
       const c1 = finiteNumber(points && points.x1), c2 = finiteNumber(points && points.y1);
       const c3 = finiteNumber(points && points.x2), c4 = finiteNumber(points && points.y2);
       if (c1 === null || c2 === null || c3 === null || c4 === null) return { error: "invalid coordinates", status: 400 };
@@ -600,6 +661,37 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
     }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
+    const valid = () => state.getSpace(spaceId) === space && space.control === "user" &&
+      activeTarget(space) === targetId && space.tabs.includes(targetId);
+    const stale = { error: "当前标签或控制权已变化", status: 409 };
+    if (!valid() || (body.targetId !== undefined && body.targetId !== targetId)) return stale;
+    if (action === "new" || action === "others") {
+      if (body.targetId !== targetId) return stale;
+      try {
+        if (action === "others") {
+          for (const id of [...space.tabs]) {
+            if (id === targetId) continue;
+            if (!valid()) return stale;
+            const result = await closeTab(spaceId, id);
+            if (result.error) return result;
+          }
+          return { ok: true };
+        }
+        const hub = hubFor(space.profileId);
+        const created = await hub.send("Target.createTarget", { url: "about:blank", background: true });
+        if (!created.targetId) throw Error();
+        if (!valid()) {
+          await hub.send("Target.closeTarget", { targetId: created.targetId });
+          return stale;
+        }
+        space.tabs.push(created.targetId);
+        space.activeTargetId = created.targetId;
+        await hub.send("Target.activateTarget", { targetId: created.targetId }).catch(() => {});
+        return { ok: true };
+      } catch {
+        return { error: "标签操作失败", status: 502 };
+      }
+    }
     if (action === "goto") {
       if (body.targetId !== targetId) return { error: "当前标签已变化", status: 409 };
       const url = addressUrl(body.url);
@@ -621,16 +713,26 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
         return { error: "无法打开网址", status: 502 };
       }
     }
-    const script = {
-      back: "history.back()",
-      forward: "history.forward()",
-      reload: "location.reload()",
-      top: "window.scrollTo(0, 0)",
-    }[action];
-    if (!script) return { error: `unsupported navigation action: ${action}`, status: 400 };
+    if (!["status", "back", "forward", "reload", "stop", "top"].includes(action)) {
+      return { error: "unsupported navigation action", status: 400 };
+    }
     try {
       const entry = await attach(targetId, space.profileId);
-      await entry.hub.send("Runtime.evaluate", { expression: script }, entry.sessionId);
+      const send = (method, params = {}) => entry.hub.send(method, params, entry.sessionId);
+      if (!valid()) return stale;
+      if (["status", "back", "forward"].includes(action)) {
+        const { entries, currentIndex } = await send("Page.getNavigationHistory");
+        if (!valid()) return stale;
+        if (action === "status") {
+          const ready = await send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true });
+          return { back: currentIndex > 0, forward: currentIndex + 1 < entries.length,
+            loading: !!entry.loading || ready.result?.value === "loading" };
+        }
+        const item = entries[currentIndex + (action === "back" ? -1 : 1)];
+        if (!item) return { error: "无可用历史记录", status: 409 };
+        await send("Page.navigateToHistoryEntry", { entryId: item.id });
+      } else if (action === "top") await send("Runtime.evaluate", { expression: "window.scrollTo(0, 0)" });
+      else await send(action === "stop" ? "Page.stopLoading" : "Page.reload");
       layouts.delete(targetId);
       return { ok: true };
     } catch (error) {
@@ -678,7 +780,7 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
   // Z11: reset only one profile's screencast sessions.
   function reset(profileId) {
     if (!profileId) {
-      sessions.clear();
+      for (const id of sessions.keys()) forget(id);
       attaching.clear();
       layouts.clear();
       policyApplied.clear();
@@ -686,19 +788,10 @@ export function createViewer({ cdp, state, isLoopbackAllowed = () => false, down
       applyDownloadPolicy();
       return;
     }
-    const targets = new Set();
-    for (const space of state.spaces()) {
-      if ((space.profileId || "default") !== profileId) continue;
-      for (const targetId of space.tabs) targets.add(targetId);
-    }
+    const hub = hubFor(profileId);
     for (const [targetId, entry] of [...sessions.entries()]) {
-      if (!targets.has(targetId)) continue;
-      sessions.delete(targetId);
-      sessionBySid.delete(entry.sessionId);
-      policyApplied.delete(entry.sessionId);
-      layouts.delete(targetId);
-      for (const resolve of entry.waiters) resolve(null);
-      entry.waiters.clear();
+      if (entry.hub !== hub) continue;
+      forget(targetId);
     }
   }
 

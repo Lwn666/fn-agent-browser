@@ -177,6 +177,10 @@
   body.chrome-hidden header { padding-block: calc(3px + env(safe-area-inset-top, 0px)) 3px; }
   body.chrome-hidden #topChrome #brand { display: none; }
   #chromeToggle { display: none; }
+  @media (max-width: 480px) {
+    body.chrome-hidden #picker { display: none; }
+    body.chrome-hidden .badge { margin-left: 0; margin-right: auto; }
+  }
   body.immersive #chromeToggle { display: flex; }
   #chromeToggleBtn, #fsExit { border-color: var(--line-2); font-size: 12px; }
   #keys button.kb-hint { color: var(--you-strong); box-shadow: inset 0 0 0 2px var(--you); }
@@ -196,6 +200,8 @@
 
   /* ---- more panel ---- */
   #morePanel { overflow: auto; max-height: 100%; position: fixed; left: 0; right: 0; bottom: 0; z-index: 28; background: var(--panel); border-top: 1px solid var(--line-2); border-radius: 18px 18px 0 0; padding: 8px 14px calc(12px + env(safe-area-inset-bottom, 0px)); display: none; box-shadow: 0 -10px 30px rgba(0, 0, 0, .5); }
+  .choices { display:grid; grid-template-columns: 2fr 1fr 1.2fr; gap:6px; max-width:600px; margin:10px auto; }
+  .choices select { min-width:0; width:100%; padding:8px 3px; background:var(--raise); color:var(--text); border:1px solid var(--line); border-radius:8px; font-size:13px; }
   #morePanel.open { display: block; }
   #morePanel::before { content: ""; display: block; width: 34px; height: 4px; border-radius: 2px; background: var(--line-2); margin: 0 auto 10px; }
   #morePanel .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; max-width: 600px; margin: 0 auto; }
@@ -341,6 +347,12 @@
   .sheet-head h1 { font-size: 18px; line-height: 48px; margin: 0; }
   #sheetBox #sheetClose { width: 44px; height: 44px; top: 2px; right: 8px; background: transparent; border: none; font-size: 24px; }
   #sheetGrip { display: none; }
+  .resource-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 0; overflow-wrap:anywhere; }
+  .resource-line > span { flex:1; min-width:90px; }
+  .resource-line button { min-height:40px; }
+  #resourceMinutes { width:90px; margin:0; }
+  #resourceInfo { margin-top:12px; }
+  #resourceInfo p { margin:4px 0 10px; }
   #sheetTabs { display: flex; padding: 0 8px; border-bottom: 1px solid var(--line); }
   #sheetTabs button { flex: 1 1 0; padding: 0; min-height: 44px; background: transparent; border: none; border-radius: 0; color: var(--muted); font-size: 15px; }
   #sheetTabs button.active { color: var(--blue); box-shadow: inset 0 -3px var(--blue); font-weight: 600; }
@@ -531,6 +543,10 @@
 <div id="sheetMask"></div>
 <div id="morePanel" role="dialog" aria-modal="true" aria-label="更多操作">
   <div class="grid">
+    <button id="newPage" data-control><span class="kbd">＋</span>新建标签</button>
+    <button id="others" data-control><span class="kbd">×</span>关闭其他</button>
+    <button id="dragMode" data-control><span class="kbd">↗</span>拖拽</button>
+    <button id="pasteRemote" data-control><span class="kbd">粘</span>粘贴到网页</button>
     <button id="selBtn"><svg class="ico"><use href="#i-text"/></svg>选字</button>
     <button data-key="Tab"><span class="kbd">Tab</span>Tab</button>
     <button data-key="Escape"><span class="kbd">Esc</span>Esc</button>
@@ -541,11 +557,17 @@
     <button data-key="ArrowRight"><svg class="ico"><use href="#i-right"/></svg>右</button>
     <button id="navFwdBtn"><svg class="ico"><use href="#i-right"/></svg>前进</button>
     <button id="navTopBtn"><svg class="ico"><use href="#i-top"/></svg>回顶</button>
+    <button id="immersiveBtn"><svg class="ico"><use href="#i-fs"/></svg>沉浸模式</button>
     <button id="fsBtn"><svg class="ico"><use href="#i-fs"/></svg>全屏</button>
     <button id="moreUaBtn"><svg class="ico"><use href="#i-help"/></svg>UA 切换</button>
     <button id="helpBtn"><svg class="ico"><use href="#i-help"/></svg>帮助</button>
     <button id="navReloadBtn"><svg class="ico"><use href="#i-reload"/></svg>刷新</button>
     <button id="authBtn"><svg class="ico"><use href="#i-settings"/></svg>设置</button>
+  </div>
+  <div class="choices">
+    <select id="pageList" aria-label="标签列表" data-control></select>
+    <select id="scaleMode" aria-label="显示比例"><option value="fit">自适应</option><option value="width">适宽</option><option value="native">原比例</option></select>
+    <select id="streamMode" aria-label="串流画质"><option value="auto">自动画质</option><option value="smooth">流畅</option><option value="balanced">均衡</option><option value="hd">高清</option></select>
   </div>
   <div class="close-row"><button class="ghost" id="moreClose">关闭</button></div>
 </div>
@@ -559,6 +581,7 @@
         <button data-tab="auth" class="active">授权</button>
         <button data-tab="tokens">令牌</button>
         <button data-tab="security">安全</button>
+        <button data-tab="resources">资源</button>
         <button data-tab="audit">日志</button>
         <button data-tab="about">关于</button>
       </div>
@@ -618,6 +641,7 @@
   var toastTimer = 0;
 
   // Only short landscape windows and explicit fullscreen fold the tools.
+  var autoFold = true;
   var chromeHidden = false;
   var chromePinned = false;
   var chromeIdleTimer = 0;
@@ -629,7 +653,7 @@
     return !!(document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains("fs-pseudo"));
   }
   function immersive() {
-    return inFullscreenLike() || (isLandscape() && window.innerHeight <= 540);
+    return inFullscreenLike() || (autoFold && isLandscape() && window.innerHeight <= 540);
   }
   function positionControl() {
     var btn = $("controlBtn");
@@ -652,7 +676,9 @@
     document.body.classList.toggle("immersive", immersive());
     $("chromeToggleBtn").setAttribute("aria-expanded", String(!chromeHidden));
     setText($("chromeToggleBtn"), chromeHidden ? "工具栏" : "收起");
-    $("fsExit").hidden = !inFullscreenLike();
+    $("fsExit").hidden = !immersive();
+    setText($("fsExit"), document.fullscreenElement || document.webkitFullscreenElement ? "退出全屏" : "退出沉浸");
+    $("immersiveBtn").hidden = inFullscreenLike();
     positionControl();
     document.body.classList.toggle("chrome-hidden", chromeHidden);
     clearTimeout(chromeIdleTimer);
@@ -945,14 +971,17 @@
     var iw = (nw > 0 && nh > 0) ? nw : (frameInfo.width || 1280);
     var ih = (nw > 0 && nh > 0) ? nh : (frameInfo.height || 800);
     var fit = Math.min(r.width / iw, r.height / ih);
+    if (view.mode === "width") fit = r.width / iw;
+    if (view.mode === "native") fit = frameInfo.width / iw;
+    view.overflow = iw * fit > r.width + 1 || ih * fit > r.height + 1;
     view.fitW = Math.max(1, iw * fit);
     view.fitH = Math.max(1, ih * fit);
-    view.baseX = (r.width - view.fitW) / 2;
+    view.baseX = Math.max(0, (r.width - view.fitW) / 2);
     // When the soft keyboard is up in portrait, default to top-aligning the
     // remote image right under the header to avoid a huge blank gap above it
     // and keep the upper viewport / focused input visible above the IME.
     var kbTop = typeof kbTopAlign === "function" && kbTopAlign();
-    view.baseY = kbTop ? 0 : (r.height - view.fitH) / 2;
+    view.baseY = kbTop ? 0 : Math.max(0, (r.height - view.fitH) / 2);
     // The stage resizes when the bars appear or the phone rotates; an old pan
     // offset can point the picture off-screen, so re-clamp it here.
     if (typeof clampView === "function") clampView();
@@ -1017,6 +1046,9 @@
   }
   function resetInput() {
     inputEpoch++;
+    view.dragMode = false;
+    $("dragMode").classList.remove("active");
+    if (remoteSelection) { copyBuffer = ""; $("copyText").textContent = ""; }
     inputChain = Promise.resolve();
     releaseAllPointers();
     selectCancel();
@@ -1051,7 +1083,7 @@
   }
   function syncView() {
     var s = selectedSpace(), target = currentTarget(s);
-    var active = !paused && !document.hidden && stateStatus === "ok" && target && !changes.has(s.id);
+    var active = !(s && s.sleeping) && !resourceOpen() && !paused && !document.hidden && stateStatus === "ok" && target && !changes.has(s.id);
     if (session && (!active || session.id !== s.id || session.target !== target || session.control !== s.control)) invalidateView();
     if (!session && active) startSession(s, target);
     renderWorkspace();
@@ -1084,6 +1116,7 @@
       data.sharedPathsError = state.sharedPathsError;
       data.sharedPathsLoading = state.sharedPathsLoading;
       state = data;
+      if (resourceOpen()) updateResources();
       stateStatus = "ok";
       updateDirectoryStatus();
       if (!selectedSpace()) {
@@ -1141,7 +1174,11 @@
     renderWorkspace();
     refreshState();
   }
-  $("retryBtn").addEventListener("click", reconnect);
+  $("retryBtn").addEventListener("click", function () {
+    var s = selectedSpace();
+    if (s && s.sleeping) { paused = false; resourceAction({ id:s.resourceId, action:"wake" }); }
+    else reconnect();
+  });
   $("previousBtn").addEventListener("click", function () { switchSpace(previousId); });
   $("leaveBtn").addEventListener("click", function () {
     paused = true;
@@ -1192,10 +1229,10 @@
     sel.title = task || "选择任务空间";
     var frameDenied = session && session.error === "denied";
     var status = denied || frameDenied ? "无权限" : stateStatus === "error" ? "状态未知" : !ok ? "连接中" :
-      !space ? "空闲" : handing ? "确认中" : user ? "你已接管" : "Agent 操作中";
+      !space ? "空闲" : handing ? "确认中" : space.sleeping ? "已休眠" : user ? "你已接管" : "Agent 操作中";
     setText(badge, status);
     badge.className = "badge" + (!frameDenied && ok && space && !handing ? user ? " user" : " agent" : "");
-    badge.title = !frameDenied && ok && space && !handing ? (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
+    badge.title = !frameDenied && ok && space && !space.sleeping && !handing ? (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
     btn.hidden = !showSpace;
     btn.disabled = !ok || !space || !!op || (!user && !ready);
     btn.setAttribute("aria-busy", String(!!handing));
@@ -1206,10 +1243,11 @@
     $("settingsBtn").disabled = !ok;
     $("tools").hidden = !showSpace;
     document.querySelectorAll("button[data-key], #mouseBtn, #kbdBtn, #selBtn, #navBackBtn, #navFwdBtn, #navTopBtn, #navReloadBtn").forEach(function (b) { b.disabled = !isUserControl(); });
-    $("tabRow").hidden = !showSpace || !space.tabs.length;
+    $("tabRow").hidden = !showSpace || space.sleeping || !space.tabs.length;
     var tabs = $("tabs"), target = currentTarget(space);
+    updateActions();
     var address = $("address"), current = showSpace && space.tabs.find(function (t) { return t.targetId === target; });
-    $("addressBar").hidden = !current;
+    $("addressBar").hidden = !current || space.sleeping;
     address.readOnly = !isUserControl() || !!op;
     $("goBtn").hidden = address.readOnly;
     if (address.dataset.id !== target || address.readOnly) address.blur();
@@ -1264,6 +1302,10 @@
       title = "没有访问权限（403）";
       detail = stateStatus === "denied" ? "请使用管理员账号重新打开 Agent 浏览器。" : "无法查看当前画面，请检查权限后重新连接。";
       retry = true;
+    } else if (selectedSpace() && selectedSpace().sleeping) {
+      title = "浏览器环境已休眠";
+      detail = "唤醒将恢复同一环境下的任务。不会重放点击和输入。";
+      retry = true;
     } else if (paused) {
       title = "已退出查看";
       detail = "未自动交还控制权。可重新连接" + (state.spaces.length > 1 ? "或切换任务。" : "。");
@@ -1285,6 +1327,7 @@
     setText($("connectionTitle"), title);
     setText($("connectionDetail"), detail);
     $("connection").classList.toggle("loading", !retry);
+    setText($("retryBtn"), selectedSpace() && selectedSpace().sleeping ? "唤醒环境" : "重新连接");
     $("retryBtn").hidden = !retry;
     $("previousBtn").hidden = paused || stateStatus !== "ok" || !state.spaces.some(function (s) { return s.id === previousId; });
     $("leaveBtn").hidden = paused || !task;
@@ -1310,11 +1353,22 @@
       return img;
     });
   }
+  function adaptStream(owner, elapsed) {
+    // Ignore idle long polls. Require consecutive samples before restarting CDP.
+    var next = elapsed > 280 ? "smooth" : elapsed < 100 ? "hd" : "balanced";
+    if (elapsed < 1500 && next !== autoQuality) {
+      owner.samples = owner.candidate === next ? owner.samples + 1 : 1;
+      owner.candidate = next;
+      if (owner.samples >= 5) { autoQuality = next; owner.samples = 0; }
+    } else owner.samples = 0;
+  }
   function fetchFrame(owner) {
     if (session !== owner || document.hidden) return;
     var ctrl = typeof AbortController === "function" ? new AbortController() : null;
     owner.controller = ctrl;
     var path = "space/" + owner.id + "/frame?since=" + owner.seq + "&wait=15000";
+    var started = performance.now();
+    path += "&quality=" + (streamModeValue === "auto" ? autoQuality : streamModeValue);
     var work = api(path, ctrl ? { signal: ctrl.signal } : {}).then(function (data) {
       if (session !== owner) return;
       if (data.targetId !== owner.target || !Number.isFinite(data.seq) || data.seq < 0 || data.seq < owner.seq ||
@@ -1336,6 +1390,7 @@
       }
       frameInfo = { width: data.width, height: data.height };
       imageInfo = { width: nw, height: nh };
+      if (streamModeValue === "auto" && result.img) adaptStream(owner, performance.now() - started);
       owner.seq = data.seq;
       owner.jpeg = data.jpeg;
       if (!owner.ready) {
@@ -1450,7 +1505,7 @@
     if (!b || !pressed.has(b)) return;
     var epoch = pressed.get(b);
     pressed.delete(b);
-    if (epoch !== inputEpoch && b.matches("#controlBtn, .tab, .closeTab, #goBtn, [data-key], #kbdBtn, #mouseBtn, #selBtn, [id^=nav]")) {
+    if (epoch !== inputEpoch && b.matches("#controlBtn, .tab, .closeTab, #goBtn, [data-key], #kbdBtn, #mouseBtn, #selBtn, [data-control], [id^=nav]")) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -1593,6 +1648,10 @@
     // one-finger drag into a phantom two-finger pinch/scroll.
     releaseAllPointers();
     mouseMode = !mouseMode;
+    if (mouseMode) {
+      view.dragMode = false;
+      $("dragMode").classList.remove("active");
+    }
     this.classList.toggle("active", mouseMode);
     if (mouseMode) {
       toast("触摸板模式：滑动移动箭头，轻点点击，双指滚动");
@@ -1617,6 +1676,7 @@
   var pointerGenSeq = 0;
 
   function gestureStart(id, clientX, clientY, fromTouch) {
+    stopInertia();
     if (selectMode) return;
     // R6-1: capture every pointer id (touch pointers included) so move/up keep
     // arriving at stage even after the finger leaves its bounds.
@@ -1630,10 +1690,19 @@
       drag = {
         startX: clientX, startY: clientY, lastX: clientX, lastY: clientY,
         moved: false, at: Date.now(), panX: view.panX, panY: view.panY,
-        mouse: mouseMode, touch: !!fromTouch, multi: false,
+        remoteDrag: view.dragMode, mouse: mouseMode, touch: !!fromTouch, multi: false,
         cursorStart: (mouseMode && cursorPos) ? { x: cursorPos.x, y: cursorPos.y } : null
       };
       gesture = null;
+      if (!mouseMode && !view.dragMode && isUserControl()) {
+        var held = drag;
+        setTimeout(function () {
+          if (held !== drag || held.moved || held.multi || !isUserControl()) return;
+          var point = remotePoint(held.startX, held.startY);
+          held.context = true;
+          if (point && point.inside) sendInput({ type:"context", x:point.x, y:point.y });
+        }, 600);
+      }
       if (mouseMode && !cursorPos) centerCursor();
       if (typeof probeTapEditable === "function") {
         if (mouseMode) {
@@ -1731,7 +1800,8 @@
       return;
     }
     if (!drag.moved && movedDist > TOUCH_SLOP) drag.moved = true;
-    if (view.zoom > 1.01) {
+    if (drag.context || drag.remoteDrag || !drag.moved) return;
+    if (view.zoom > 1.01 || view.overflow) {
       // Zoomed in: one finger pans the picture. Use incremental deltas so the
       // picture tracks the finger even after a pinch changed the zoom.
       var pdx = clientX - drag.lastX, pdy = clientY - drag.lastY;
@@ -1745,10 +1815,12 @@
     if (drag.moved && isUserControl()) {
       var now = Date.now();
       var dxm0 = clientX - drag.lastX, dym0 = clientY - drag.lastY;
-      var dt = Math.max(1, now - (drag.lastT || now));
+      var dt = Math.max(10, now - (drag.lastT || drag.at));
+      var vx = clientX - (drag.sampleX ?? drag.startX), vy = clientY - (drag.sampleY ?? drag.startY);
+      drag.sampleX = clientX; drag.sampleY = clientY;
       drag.lastT = now;
-      drag.vx = (drag.vx || 0) * 0.6 + (dxm0 / dt) * 0.4;
-      drag.vy = (drag.vy || 0) * 0.6 + (dym0 / dt) * 0.4;
+      drag.vx = (drag.vx || 0) * 0.6 + (vx / dt) * 0.4;
+      drag.vy = (drag.vy || 0) * 0.6 + (vy / dt) * 0.4;
       if (now - lastWheelAt > 40) {
         drag.lastX = clientX; drag.lastY = clientY;
         lastWheelAt = now;
@@ -1811,14 +1883,20 @@
       // R6-1: a cancelled gesture (pointercancel/lostpointercapture/touchcancel
       // — lock screen, call, notification shade, backgrounding) must never
       // fire a click or inertia scroll.
-      if (!cancelled && d.moved && d.vy !== undefined) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
+      if (d.context || releaseOutside || cancelled) return;
+      if (d.remoteDrag) {
+        var a = remotePoint(d.startX, d.startY), b = remotePoint(clientX, clientY);
+        if (d.moved && a && a.inside && b && b.inside) sendInput({ type:"drag", x:a.x, y:a.y, toX:b.x, toY:b.y });
+        return;
+      }
+      if (d.moved && d.vy !== undefined && Date.now() - d.lastT < 100) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
       var dxEnd = (clientX === undefined ? d.startX : clientX) - d.startX;
       var dyEnd = (clientY === undefined ? d.startY : clientY) - d.startY;
       var endDist = Math.hypot(dxEnd, dyEnd);
       if (!cancelled && !releaseOutside && d.moved && !d.multi && !d.mouse && endDist > TOUCH_SLOP) {
         // A short drag may have ended without a final pointermove: flush the
         // remaining scroll delta so the page does not feel stuck.
-        if (isUserControl() && view.zoom <= 1.01) {
+        if (isUserControl() && !view.overflow && view.zoom <= 1.01) {
           var now = Date.now();
           if (now - lastWheelAt > 40) {
             var f = frameRect();
@@ -1832,7 +1910,7 @@
           }
         }
       }
-      if (!cancelled && !d.moved && !d.multi && Date.now() - d.at < TAP_MAX_MS) {
+      if (endDist <= (d.mouse ? MOUSE_SLOP : TOUCH_SLOP) && !d.moved && !d.multi && Date.now() - d.at < TAP_MAX_MS) {
         // Taps on the picture always belong to the remote page; only the
         // #chromeToggle button shows or hides the bars (user requirement).
         // If the pointerdown hit-test already confirmed an editable element,
@@ -2025,7 +2103,7 @@
   function stopInertia() { inertiaToken += 1; }
   function startInertia(v) {
     if (!isUserControl()) return;
-    var vx = v.vx, vy = v.vy;
+    var vx = Math.max(-2, Math.min(2,v.vx)), vy = Math.max(-2, Math.min(2,v.vy));
     if (Math.abs(vx) < 0.05 && Math.abs(vy) < 0.05) return;
     var last = Date.now();
     var token = ++inertiaToken;
@@ -2073,10 +2151,6 @@
         if (document.activeElement === ime) ime.blur();
         return;
       }
-      // Never call ime.focus() here: outside the tap's user gesture iOS can
-      // set activeElement (lighting #kbdBtn as if the keyboard opened) while
-      // refusing to raise the IME. The synchronous tap focus above handles
-      // the real keyboard; if it didn't happen, point at the button.
       if (document.activeElement !== ime) {
         hintKeyboardButton();
         toast("已选中输入框，请点底部「键盘」输入");
@@ -2105,7 +2179,10 @@
     if (this.closest("#morePanel")) closeMore();
     selectMode = !selectMode;
     this.classList.toggle("active", selectMode);
-    if (selectMode) { toast("选字模式：在页面上拖动框选文字"); if (mouseMode) $("mouseBtn").click(); }
+    if (selectMode) {
+      view.dragMode = false;
+      $("dragMode").classList.remove("active");
+      toast("选字模式：在页面上拖动框选文字"); if (mouseMode) $("mouseBtn").click(); }
     else hideSelectBox();
   });
   function finishSelect(x1, y1, x2, y2) {
@@ -2117,7 +2194,7 @@
     api("space/" + space.id + "/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })
+      body: JSON.stringify({ targetId: session.target, x1: a.x, y1: a.y, x2: b.x, y2: b.y })
     }).then(function (data) {
       if (epoch !== inputEpoch || !isUserControl() || topDialog()) return;
       if (data && data.text) openCopyPanel(data.text, true);
@@ -2204,6 +2281,7 @@
   $("navTopBtn").addEventListener("click", function () { navAction("top"); });
   function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains("fs-pseudo")); }
   function exitFullscreen() {
+    if (isLandscape()) autoFold = false;
     document.body.classList.remove("fs-pseudo");
     applyOrientationChrome();
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
@@ -2345,6 +2423,12 @@
       if (document.activeElement !== ime) toast("请再点一次「键盘」按钮输入");
     }
   });
+  $("immersiveBtn").addEventListener("click", function () {
+    closeMore();
+    document.body.classList.add("fs-pseudo");
+    setChromePinned(false);
+    updateViewportBox();
+  });
   $("fsBtn").addEventListener("click", function () {
     flash(this);
     closeMore();
@@ -2402,6 +2486,7 @@
     });
   }
   function copyText(text, okMsg, btn) {
+    var remoteEpoch = btn === $("copyDo") && remoteSelection ? inputEpoch : null;
     var old = btn ? btn.dataset.copyLabel || btn.textContent : "";
     var done = function () {
       if (btn !== $("readerCopy")) toast(okMsg || "已复制");
@@ -2416,10 +2501,11 @@
       if (btn) btn.textContent = old;
       if (btn === $("readerCopy")) return toast("自动复制失败，请长按正文选择并复制");
       // Last resort: show the text in a visible selectable box so it can be long-pressed.
-      openCopyPanel(text);
+      openCopyPanel(text, remoteEpoch !== null);
       toast("自动复制失败，请长按文字手动复制");
     };
     var fallback = function () {
+      if (remoteEpoch !== null && (remoteEpoch !== inputEpoch || !isUserControl())) return;
       try {
         var ta = document.createElement("textarea");
         ta.value = text;
@@ -2452,13 +2538,91 @@
   $("guideHelp").addEventListener("click", openHelp);
 
   // ---- more panel ----
-  function openMore() { showDialog("morePanel", "moreClose"); $("sheetMask").classList.add("open"); }
+  var streamModeValue = "auto", autoQuality = "balanced";
+  function updateActions() {
+    var enabled = isUserControl(), nav = enabled && session.nav;
+    document.querySelectorAll("[data-control]").forEach(function (b) { b.disabled = !enabled; });
+    $("others").disabled = !enabled || selectedSpace().tabs.length < 2;
+    $("navBackBtn").disabled = !nav || !nav.back;
+    $("navFwdBtn").disabled = !nav || !nav.forward;
+    $("navReloadBtn").lastChild.nodeValue = nav && nav.loading ? "停止" : "刷新";
+  }
+  async function checkActions() {
+    var owner = session;
+    if (!isUserControl() || document.hidden || owner.checking) return;
+    var menu = topDialog() === $("morePanel");
+    if (!menu && (topDialog() || document.activeElement === $("address") || pointers.size)) return;
+    owner.checking = true;
+    var ticket = focusTicket;
+    try {
+      var data = await api("space/" + owner.id + (menu ? "/nav" : "/focus"), {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ action:"status", targetId:owner.target })
+      });
+      if (owner !== session || !isUserControl()) return;
+      if (menu) { owner.nav = data; updateActions(); return; }
+      if (ticket !== focusTicket || topDialog() || document.activeElement === $("address") || pointers.size ||
+          typeof data.editable !== "boolean" || data.editable === owner.focusKnown) return;
+      var was = owner.focusKnown;
+      owner.focusKnown = data.editable;
+      if (data.editable) {
+        if (!/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) ime.focus();
+        hintKeyboardButton();
+        sendInput({type:"focusEditable"});
+      } else if (was && document.activeElement === ime) ime.blur();
+    } catch {} finally { owner.checking = false; }
+  }
+  setInterval(checkActions, 900);
+  $("scaleMode").onchange = function () { view.mode = this.value; resetView(); layoutFrame(); closeMore(); };
+  $("streamMode").onchange = function () {
+    streamModeValue = this.value;
+    closeMore();
+    invalidateView();
+    syncView();
+  };
+  $("newPage").onclick = function () { navAction("new"); };
+  $("others").onclick = function () { if (confirm("关闭当前任务的其他标签页？")) navAction("others"); };
+  $("pageList").onchange = function () {
+    closeMore();
+    if (isUserControl()) changeSpace("activate-tab", this.value, this);
+  };
+  $("dragMode").onclick = function () {
+    if (!isUserControl()) return;
+    if (selectMode) $("selBtn").click();
+    view.dragMode = !view.dragMode;
+    if (mouseMode) $("mouseBtn").click();
+    this.classList.toggle("active", view.dragMode);
+    closeMore();
+    toast(view.dragMode ? "拖动后松手发送，点拖拽退出" : "已退出拖拽");
+  };
+  $("pasteRemote").onclick = async function () {
+    if (!isUserControl()) return;
+    var epoch = inputEpoch, text;
+    try { text = await navigator.clipboard.readText(); }
+    catch { if (epoch === inputEpoch) text = prompt("无法读取剪贴板，请手动粘贴文字"); }
+    if (!text || epoch !== inputEpoch || !isUserControl()) return;
+    if (text.length > 12000) return toast("请分段粘贴，每次最多 12000 字");
+    if (!confirm("向当前网页输入 " + text.length + " 个字符？")) return;
+    closeMore();
+    sendInput({type:"text", text:text});
+  };
+  function openMore() {
+    var space = selectedSpace();
+    $("pageList").replaceChildren();
+    if (space) space.tabs.forEach(function (tab, i) {
+      $("pageList").add(new Option((i+1) + " · " + (tab.title || tab.url || "空白页"), tab.targetId, false, tab.targetId === space.activeTargetId));
+    });
+    updateActions();
+    setTimeout(checkActions, 0);
+    showDialog("morePanel", "moreClose");
+    $("sheetMask").classList.add("open");
+  }
   function closeMore() { hideDialog("morePanel"); if (!$("sheet").classList.contains("open")) $("sheetMask").classList.remove("open"); }
   $("moreBtn").addEventListener("click", function () { flash(this); if ($("morePanel").classList.contains("open")) closeMore(); else openMore(); });
   $("moreClose").addEventListener("click", closeMore);
   $("sheetMask").addEventListener("click", function () { closeMore(); closeSheet(); });
   $("navFwdBtn").addEventListener("click", function () { navAction("forward"); });
-  $("navReloadBtn").addEventListener("click", function () { navAction("reload"); closeMore(); });
+  $("navReloadBtn").addEventListener("click", function () { navAction(session && session.nav && session.nav.loading ? "stop" : "reload"); closeMore(); });
   $("helpBtn").addEventListener("click", function () { openHelp(); });
   $("moreUaBtn").addEventListener("click", function () {
     closeMore();
@@ -2472,7 +2636,7 @@
     if (!isUserControl()) return;
     var epoch = inputEpoch;
     api("space/" + space.id + "/nav", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: action, url: url, targetId: currentTarget(space) }) })
-      .catch(function (e) { inputError(epoch, e); });
+      .then(refreshState).catch(function (e) { inputError(epoch, e); });
     closeMore();
   }
 
@@ -2495,6 +2659,7 @@
     sheetDrag = null;
     $("sheetBox").style.transform = "";
     hideDialog("sheet");
+    if (sheetTab === "resources") syncView();
     if ($("tokenNew")) $("tokenNew").replaceChildren();
     if (!$("morePanel").classList.contains("open")) $("sheetMask").classList.remove("open");
   }
@@ -2671,6 +2836,7 @@
       sheetTab = b.getAttribute("data-tab");
       Array.prototype.forEach.call(document.querySelectorAll("#sheetTabs button"), function (x) { x.classList.toggle("active", x === b); });
       renderSheet();
+      syncView();
     });
   });
   function escHtml(v) {
@@ -2742,8 +2908,76 @@
       b.setAttribute("aria-pressed", String(b.dataset.tab === sheetTab));
     });
   }
+  function resourceOpen() {
+    return sheetTab === "resources" && $("sheet").classList.contains("open");
+  }
+  var resourcePending = false;
+  function resourceAction(body) {
+    if (resourcePending) return;
+    resourcePending = true;
+    api("resources", { method:"POST", headers:{"Content-Type":"application/json","X-FNAB-Resource":"1"}, body:JSON.stringify(body) })
+      .then(function () { toast(body.action === "save" ? "已保存，立即生效" : "操作完成"); })
+      .catch(function (err) { toast(err.message); })
+      .finally(function () { resourcePending = false; refreshState(); });
+  }
+  function updateResources(reset) {
+    var picker = $("resourceProfile"), info = $("resourceInfo");
+    if (!picker || !info) return;
+    var list = state.resources || [], id = picker.value || (selectedSpace() || {}).resourceId;
+    var r = list.find(function (p) { return p.id === id; }) || list[0];
+    if (!r) { info.textContent = "资源信息暂不可用"; return; }
+    var options = list.map(function (p) { return '<option value="' + escHtml(p.id) + '">' + escHtml(p.name) + '</option>'; }).join("");
+    if (picker.dataset.options !== options) { picker.innerHTML = options; picker.dataset.options = options; }
+    picker.value = r.id;
+    if (reset || info.dataset.id !== r.id) {
+      info.dataset.id = r.id;
+      $("resourceOn").checked = r.enabled;
+      $("resourceMinutes").value = r.minutes;
+      $("resourceOn").disabled = $("resourceMinutes").disabled = $("resourceSave").disabled = r.locked;
+      $("resourceLock").hidden = !r.locked;
+    }
+    var signature = JSON.stringify(r);
+    if (info.dataset.signature === signature) return;
+    info.dataset.signature = signature;
+    var sleeping = r.status === "已休眠";
+    info.innerHTML = '<div class="resource-line"><span><strong>' + escHtml(r.status) + '</strong> · ' + r.count + ' 个任务</span>' +
+      (sleeping || r.status === "运行中" ? '<button class="ghost" id="resourceApply">' + (sleeping ? "唤醒" : "立即休眠") + '</button>' : '') +
+      '</div><p>' + escHtml(r.reason || (sleeping ? "已释放浏览器进程，查看状态不会唤醒。" : "等待任务启动")) + '</p>' +
+      r.tabs.map(function (t, i) {
+        return '<div class="resource-line"><span>' + escHtml(t.space) + ' · 标签 ' + t.index + '</span>' +
+          (t.key ? '<button class="ghost" data-proof="' + i + '">' + (t.approved ? "撤销授权" : "授权重开") + '</button>' : "无法安全重开") + '</div>';
+      }).join("");
+    if ($("resourceApply")) $("resourceApply").onclick = function () {
+      var go = function () { resourceAction({ id:r.id, action:sleeping ? "wake" : "sleep" }); };
+      if (sleeping) go();
+      else showConfirm("休眠将关闭「" + r.name + "」下全部 " + r.count + " 个任务的页面。请先保存工作，唤醒后页面内容将重新加载。", go, "检查并休眠");
+    };
+    info.querySelectorAll("[data-proof]").forEach(function (b) {
+      var t = r.tabs[Number(b.dataset.proof)];
+      b.onclick = function () {
+        var submit = function () { resourceAction({ id:r.id, targetId:t.targetId, key:t.key, action:t.approved ? "revoke" : "approve" }); };
+        if (t.approved) submit();
+        else showConfirm("请确认「" + t.space + "」的第 " + t.index + " 个标签为只读页面，可重复打开当前网址。请勿授权交易、登录、私密链接或含草稿的页面。", submit, "允许重开");
+      };
+    });
+  }
   function renderSheetPage() {
     var box = $("sheetBody");
+    if (sheetTab === "resources") {
+      box.innerHTML = '<h2>资源管理</h2><label class="field-label" for="resourceProfile">浏览器环境</label><select class="field" id="resourceProfile"></select>' +
+        '<section class="settings-card" id="resourceInfo"></section><section class="settings-card">' +
+        '<label class="user-row"><input type="checkbox" role="switch" id="resourceOn"><span>自动休眠</span></label>' +
+        '<label class="resource-line"><span>空闲时间</span><input class="field" id="resourceMinutes" type="number" inputmode="numeric" min="1" max="1440">分钟</label>' +
+        '<p id="resourceLock" hidden>管理员已通过环境变量锁定设置。</p></section>' +
+        '<p>此页暂停本机观看。共享环境一起休眠，有人观看、接管或执行任务时会保留。只授权可重复打开的网址，授权仅对当前标签和原网址有效。</p>';
+      $("sheetActions").innerHTML = '<button class="primary" id="resourceSave">保存设置</button>';
+      $("resourceProfile").onchange = function () { updateResources(true); };
+      $("resourceSave").onclick = function () {
+        resourceAction({ id:$("resourceProfile").value, action:"save", enabled:$("resourceOn").checked, minutes:Number($("resourceMinutes").value) });
+      };
+      updateResources(true);
+      return;
+    }
     if (sheetTab === "auth") {
       var rows = (state.users || []).filter(function (u) { return u.uid !== 0; }).map(function (u) {
         var checked = (state.authorizedUids || []).indexOf(u.uid) >= 0 || u.uid === state.packageUid;

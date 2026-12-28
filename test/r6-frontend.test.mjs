@@ -36,7 +36,7 @@ function makeGestureRuntime({ scale = 1, now = 1000 } = {}) {
     cursorPos: null,
     chromeHidden: true,
     lastWheelAt: 0,
-    inertiaToken: 0,
+    inertiaToken: 0, setTimeout() {},
     view: { zoom: 1, panX: 0, panY: 0, fitW: 390, fitH: 390 * (800 / 1280), baseX: 0, baseY: 0 },
     frameInfo: { width: 390 * scale, height: 390 * (800 / 1280) * scale },
     sent: [],
@@ -137,7 +137,7 @@ test("R6-1: releaseAllPointers clears held pointers, drag and inertia", () => {
   assert.equal(rt.pointers.size, 0);
   assert.equal(rt.drag, null);
   assert.equal(rt.gesture, null);
-  assert.equal(rt.inertiaStopped, 1);
+  assert.equal(rt.inertiaStopped, 2, "new contact and cancellation both stop inertia");
   assert.ok(rt.captured.some(([op, id]) => op === "release" && id === 1));
 });
 
@@ -893,4 +893,17 @@ test("keyboard-open layout keeps the full stage size, folds the bars, and does n
   assert.match(indexHtml, /header, footer, #chromeToggle, #toast \{ touch-action: none; \}/);
   assert.match(indexHtml, /#tabs \{[^}]*touch-action: pan-x;/);
   assert.match(indexHtml, /document\.addEventListener\("touchmove", function \(ev\) \{\s*if \(ev\.touches && ev\.touches\.length > 1 && ev\.cancelable\) ev\.preventDefault\(\);/);
+});
+
+test("adaptive stream changes tier only on sustained samples, ignoring static polls", () => {
+  const ctx = { autoQuality: "balanced" };
+  vm.runInNewContext(extractFunction(indexHtml, "adaptStream"), ctx);
+  const owner = {};
+  for (const [ms, tier] of [[350,"smooth"],[15000,"smooth"],[45,"hd"],[180,"balanced"]]) {
+    const before = ctx.autoQuality;
+    for (let n = 0; n < 4; n++) ctx.adaptStream(owner, ms);
+    assert.equal(ctx.autoQuality, before);
+    ctx.adaptStream(owner, ms);
+    assert.equal(ctx.autoQuality, tier);
+  }
 });

@@ -390,7 +390,7 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
   frameMeta = { width: 1280, height: 720, jpeg: desktopJpeg };
 
   await rpc("Page.navigate", { url });
-  await until("!stage.hidden && frame.naturalWidth === 1280");
+  await until("document.getElementById('stage') && !stage.hidden && frame.naturalWidth === 1280");
 
   // 1. Verify bottom 交还 button SVG icon & spacing
   const btnInfo = await ev(`(() => {

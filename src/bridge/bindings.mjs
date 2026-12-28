@@ -104,7 +104,7 @@ const AUDITED_METHODS = new Set([
   "resetUserAgent",
 ]);
 
-export function createBindings({ state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
+export function createBindings({ idle, state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // S-H5: single URL policy used by every target creation/navigation entry.
   async function checkTargetUrl(url) {
@@ -1261,6 +1261,7 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
         const discard = () => state.removeSpace(id);
         ctx?.signal?.addEventListener("abort", discard, { once: true });
         try {
+          if (idle) await idle.wake(profile.id);
           await ensureProfile(profile.id);
           await createOwnedTarget(newSpace, "about:blank", ctx);
         } catch (error) {
@@ -1523,6 +1524,9 @@ export function createBindings({ state, cdp, chrome, allowLoopback = false, audi
   return {
     handleEgoCall,
     describeSpaces,
+    hasSessionOverrides(id) {
+      return routesBySpace.has(id) || uaBySpace.has(id) || manualViewportBySpace.has(id) || manualTouchBySpace.has(id);
+    },
     refreshNetworkPolicy,
     resolveEventOwner,
     resetSessions,

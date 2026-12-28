@@ -11,6 +11,7 @@ import { createBindings } from "./bindings.mjs";
 import { remoteSandboxArgs, remoteSandboxNetwork, networkIsolationAvailable } from "./sandbox.mjs";
 import { launchChromium } from "./chrome.mjs";
 import { createAuditLog } from "./audit.mjs";
+import { createIdleManager } from "./idle.mjs";
 import { createProfilePool } from "./profile-pool.mjs";
 import { createGateway } from "./gateway.mjs";
 import { createMcpSupervisor } from "./mcp-server.mjs";
@@ -298,6 +299,7 @@ async function main() {
   let state = null;
   let bindingsRef = null;
   let viewerRef = null;
+  let idle;
   const safeProfile = (profileId) => String(profileId || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
   const profileDirFor = (profileId) =>
     profileId === "default"
@@ -306,6 +308,7 @@ async function main() {
   // G10: one Chrome per browser profile (default keeps the historical
   // chrome-profile dir). Each profile's CDP hub survives Chrome restarts.
   const cdp = createProfilePool({
+    onRemove: (id) => idle?.forget(id),
     launch: async (profileId) => {
       mkdirSync(profileDirFor(profileId), { recursive: true, mode: 0o700 });
       return launchChromium({
@@ -313,10 +316,12 @@ async function main() {
         userDataDir: profileDirFor(profileId),
       });
     },
-    onHubReady: (profileId) => {
-      viewerRef?.refreshDownloadPolicy(profileId);
+    onHubReady: (profileId, hub) => {
+      if (viewerRef) viewerRef.refreshDownloadPolicy(profileId);
+      else if (!state?.allowDownloads()) hub.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
     },
     onHubClose: (profileId) => {
+      viewerRef?.reset(profileId);
       try { bindingsRef?.resetSessions(profileId); } catch { /* best effort */ }
     },
     onRestart: (profileId) => {
@@ -364,7 +369,11 @@ async function main() {
     const remoteHost = process.env.FNAB_REMOTE_HOST || (state.allowRemoteLan() ? "0.0.0.0" : "127.0.0.1");
     // R3: bridgeInfo().remote.host must follow a live LAN switch rebind.
     const currentRemoteHost = () => (bridge && bridge.remoteAddress && bridge.remoteAddress() && bridge.remoteAddress().host) || remoteHost;
-    const bindings = createBindings({ state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
+    idle = createIdleManager({
+      cdp, state, allowLoopback: loopbackAllowed,
+      hasOverrides: (id) => bindingsRef?.hasSessionOverrides(id),
+    });
+    const bindings = createBindings({ idle, state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
     // events are broadcast). Without this the bridge cannot tell whose event
@@ -380,6 +389,7 @@ async function main() {
       : undefined;
     const peerSecret = publicSocket ? randomBytes(24).toString("hex") : null;
     bridge = createBridge({
+      idle,
       socketPath: socketPath(),
       hostScript,
       handleEgoCall: bindings.handleEgoCall,
@@ -513,6 +523,7 @@ async function main() {
       const viewer = createViewer({ cdp, state, isLoopbackAllowed: loopbackAllowed, downloadDir: publicSocket ? defaultDownloadDir : downloadDirPath });
       viewerRef = viewer;
       gateway = createGateway({
+        idle,
         state,
         bindings,
         viewer,
@@ -591,6 +602,7 @@ async function main() {
       // best effort
     }
     try {
+      idle?.stop();
       if (cdp) await cdp.close();
     } catch {
       // best effort
@@ -629,6 +641,7 @@ async function main() {
       // best effort
     }
     try {
+      idle?.stop();
       await cdp.close();
     } catch {
       // best effort

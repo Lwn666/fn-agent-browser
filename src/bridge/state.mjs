@@ -11,6 +11,7 @@ export function createState({ stateFile }) {
   let remoteTokens = [];
   const deleting = new Set();
   let customProfiles = [];
+  const resources = new Map();
   let allowLoopback = false;
   let allowUploads = false;
   let allowDownloads = false;
@@ -47,6 +48,13 @@ export function createState({ stateFile }) {
         customProfiles = data.profiles.filter(
           (p) => p && typeof p.id === "string" && p.id && p.id !== "default" && typeof p.name === "string",
         ).map((p) => ({ id: p.id, name: p.name.slice(0, 60), createdAt: p.createdAt || new Date().toISOString() }));
+      }
+      if (Array.isArray(data.resources)) {
+        for (const item of data.resources) {
+          if (profileList().some(p => p.id === item?.id) && typeof item.enabled === "boolean" &&
+              Number.isInteger(item.minutes) && item.minutes >= 1 && item.minutes <= 1440)
+            resources.set(item.id, { enabled: item.enabled, minutes: item.minutes });
+        }
       }
       if (Array.isArray(data.remoteTokens)) {
         remoteTokens = data.remoteTokens.filter(
@@ -89,7 +97,7 @@ export function createState({ stateFile }) {
   function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ resources: Array.from(resources, ([id, value]) => ({ id, ...value })), nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -99,6 +107,16 @@ export function createState({ stateFile }) {
   }
 
   return {
+    resourceConfig(id) { return resources.get(id); },
+    saveResources(id, config) {
+      const old = resources.get(id);
+      resources.set(id, config);
+      try { persist(); } catch (error) {
+        if (old) resources.set(id, old);
+        else resources.delete(id);
+        throw error;
+      }
+    },
     profiles() {
       return profileList();
     },
@@ -133,7 +151,13 @@ export function createState({ stateFile }) {
       const before = customProfiles;
       customProfiles = customProfiles.filter((p) => p.id !== id);
       if (customProfiles.length === before.length) return false;
-      try { persist(); } catch (error) { customProfiles = before; throw error; }
+      const config = resources.get(id);
+      resources.delete(id);
+      try { persist(); } catch (error) {
+        customProfiles = before;
+        if (config) resources.set(id, config);
+        throw error;
+      }
       return true;
     },
     profileTokenBound(id) {

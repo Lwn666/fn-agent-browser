@@ -120,6 +120,16 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
       ownerResolver = fn;
       if (conn && conn.setEventOwnerResolver) conn.setEventOwnerResolver(fn);
     },
+    suspend() {
+      if (closing || recovering || !conn) return false;
+      const previous = conn;
+      conn = null; // disarm automatic recovery before closing the pipe
+      previous.close();
+      for (const fn of listeners.close) {
+        try { fn(); } catch { /* notify remaining listeners */ }
+      }
+      return true;
+    },
     close() {
       closing = true;
       if (conn) conn.close();

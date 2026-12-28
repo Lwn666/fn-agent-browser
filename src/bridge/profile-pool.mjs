@@ -14,7 +14,7 @@ import { createCdpHub } from "./cdp-hub.mjs";
  * onEvent, ...) routing by sessionId / context, plus explicit `forProfile()` and
  * `ensure()` for browser-level commands that need a profile context.
  */
-export function createProfilePool({ launch, onRestart, onHubCreated, onHubReady, onHubClose = null }) {
+export function createProfilePool({ onRemove, launch, onRestart, onHubCreated, onHubReady, onHubClose = null }) {
   const entries = new Map(); // profileId -> { hub, chrome }
   const listeners = { event: [], sdk: [], sdkSendError: [], sdkResponse: [], close: [] };
   const sessionHub = new Map();
@@ -191,10 +191,17 @@ export function createProfilePool({ launch, onRestart, onHubCreated, onHubReady,
         if (entry.hub) entry.hub.setEventOwnerResolver(ownerResolver);
       }
     },
+    async suspend(profileId, connection) {
+      const entry = entries.get(profileId);
+      if (!entry || entry.hub.current !== connection || !entry.hub.suspend()) return false;
+      await entry.chrome.close();
+      return true;
+    },
     async remove(profileId) {
       if (typeof profileId !== "string" || !profileId || profileId === "default") return false;
       const entry = entries.get(profileId);
       if (!entry) return false;
+      onRemove?.(profileId);
       entries.delete(profileId);
       forgetHubSessions(entry.hub);
       await dispose(entry);

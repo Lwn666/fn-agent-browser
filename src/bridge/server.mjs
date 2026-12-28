@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null, onCallerIdle = null }) {
+export function createBridge({ idle, socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null, onCallerIdle = null }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -345,9 +345,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
           const queuedCaller = { ...caller };
           const entry = getEntry(queuedCaller);
           entry.chain = entry.chain
-            .then(
-              () =>
-                new Promise((resolve) => {
+            .then(() => {
+              const dispatch = (awake = false) =>
+                new Promise((resolve, reject) => {
                   // M3c: a queued round whose client already went away must
                   // not start (or spawn a host) at all.
                   if (socket.destroyed || socket.writableEnded || shuttingDown) {
@@ -369,6 +369,10 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                     writeJsonLine(socket, { type: "fatal", message: "local authorization revoked" });
                     socket.end();
                     resolve();
+                    return;
+                  }
+                  if (idle && !awake) {
+                    idle.round(callerKey(queuedCaller), queuedCaller.profileId, () => dispatch(true)).then(resolve, reject);
                     return;
                   }
                   cancelHostIdle(entry);
@@ -466,8 +470,9 @@ export function createBridge({ socketPath, hostScript, handleEgoCall, authorizeP
                   } catch (error) {
                     failRound(error);
                   }
-                }),
-            )
+                });
+              return dispatch();
+            })
             .catch((error) => {
               // D2: a rejection must never poison this caller's queue.
               const message = String((error && error.message) || error);

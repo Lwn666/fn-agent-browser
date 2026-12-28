@@ -125,7 +125,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
+export function createGateway({ idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -217,12 +217,25 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       }
     }
 
+    if (idle && req.method === "POST" && pathname === "/api/resources") {
+      if (req.headers["x-fnab-resource"] !== "1" || req.headers["sec-fetch-site"] === "cross-site")
+        return sendJson(res, 403, { error: "需要管理员页面操作" });
+      try {
+        const body = await readBody(req);
+        await idle.manage(body);
+        return sendJson(res, 200, { ok: true });
+      } catch (error) {
+        return sendJson(res, 409, { error: error.publicReason || "资源操作失败，请重新检查状态" });
+      }
+    }
+
     if (req.method === "GET" && pathname === "/api/state") {
       const rawSpaces = await bindings.describeSpaces();
       const users = await readSystemUsers();
       const passwd = await readPasswdNames();
       const tokens = state.tokens();
       const tokenName = new Map(tokens.map((t) => [t.id, t.name]));
+      const resources = idle?.describe(rawSpaces);
       const spaces = rawSpaces.map((s) => {
         let callerName = "";
         const caller = s.caller || "";
@@ -240,7 +253,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       });
       const decorate = (entry) => decorateAudit(entry, tokenName, passwd, spaces);
       return sendJson(res, 200, {
-        spaces,
+        spaces, resources,
         users,
         authorizedUids: state.authorizedUids(),
         packageUid: process.getuid ? process.getuid() : null,
@@ -309,6 +322,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         return sendJson(res, 200, { spaceId, userAgent: bindings.getUserAgentForSpace(spaceId), userAgentPresets: uaPresetList() });
       }
       if (req.method === "POST") {
+        if (idle?.sleeping(state.getSpace(spaceId).profileId)) return sendJson(res, 409, { error: "请先唤醒环境" });
         let body;
         try {
           body = await readBody(req);
@@ -384,6 +398,7 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
         return sendJson(res, 403, { error: "共享目录授权失效，请重新选择或清空目录" });
       }
       if (body.allowUploads !== undefined) state.setAllowUploads(!!body.allowUploads);
+      if (body.allowDownloads) idle?.protectDownloads();
       if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);
       if (state.allowDownloads() && (!requireAdmin || !state.downloadDir())) {
         try { mkdirSync(effectiveDownloadDir(), { recursive: true, mode: 0o700 }); } catch { /* ignore */ }
@@ -604,6 +619,13 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
     const space = state.getSpace(spaceId);
     if (!space) return sendJson(res, 404, { error: "space not found" });
 
+    if (idle?.sleeping(space.profileId)) return sendJson(res, 409, { error: "环境休眠中，请先唤醒" });
+    const perform = () => handleSpace(req, res, spaceId, action, space);
+    return idle ? idle.run([space.profileId], perform) : perform();
+  }
+
+  async function handleSpace(req, res, spaceId, action, space) {
+    if (state.getSpace(spaceId) !== space) return sendJson(res, 404, { error: "space not found" });
     if (req.method === "GET" && action === "frame") {
       let query;
       try {
@@ -613,7 +635,12 @@ export function createGateway({ state, bindings, viewer, wwwDir, requireAdmin = 
       }
       const since = Number(query.get("since"));
       const waitMs = Number(query.get("wait"));
+      idle?.watching(space.profileId);
+      const controller = new AbortController();
+      res.once?.("close", () => controller.abort());
       const frame = await viewer.captureFrame(spaceId, {
+        quality: query.get("quality"),
+        signal: controller.signal,
         since: Number.isFinite(since) ? since : -1,
         waitMs: Number.isFinite(waitMs) ? waitMs : 0,
       });

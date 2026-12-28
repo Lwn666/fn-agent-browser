@@ -17,7 +17,7 @@ const page = await readFile(new URL("../web/index.html", import.meta.url));
 
 // Chromium pipes keep the test local. Intercept even unknown requests, use a
 // temporary profile, and don't depend on a live web server or an installed app.
-async function launch(t, handle) {
+async function launch(t, handle, live) {
   const home = await mkdtemp(join(tmpdir(), "fnab-workspace-"));
   const browser = spawn(executable, [
     "--headless", "--disable-gpu", "--no-first-run", "--disable-sync", "--disable-extensions",
@@ -30,11 +30,11 @@ async function launch(t, handle) {
   browser.stderr.on("data", d => { stderr = (stderr + d).slice(-600); });
   const exit = once(browser, "exit");
   exit.then(() => { for (const { reject } of pending.values()) reject(Error(`Chromium exited: ${stderr}`)); });
-  function rpc(method, params = {}) {
+  function rpc(method, params = {}, sid = sessionId) {
     return new Promise((resolve, reject) => {
       const id = ++seq;
       pending.set(id, { resolve, reject });
-      browser.stdio[3].write(JSON.stringify({ id, sessionId, method, params }) + "\0");
+      browser.stdio[3].write(JSON.stringify({ id, sessionId: sid, method, params }) + "\0");
     });
   }
   t.after(async () => {
@@ -51,7 +51,9 @@ async function launch(t, handle) {
     buffer += chunk;
     let end;
     while ((end = buffer.indexOf("\0")) !== -1) {
-      const { id, method, params, result, error } = JSON.parse(buffer.slice(0, end));
+      const msg = JSON.parse(buffer.slice(0, end));
+      const { id, method, params, result, error } = msg;
+      if (!id && live) live.event?.(msg);
       buffer = buffer.slice(end + 1);
       if (id) {
         const p = pending.get(id);
@@ -75,6 +77,7 @@ async function launch(t, handle) {
     }
   });
   const { targetId } = await rpc("Target.createTarget", { url: "about:blank" });
+  if (live) return { targetId, rpc };
   ({ sessionId } = await rpc("Target.attachToTarget", { targetId, flatten: true }));
   await rpc("Page.enable");
   await rpc("Runtime.enable");
@@ -145,6 +148,8 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
       if (holdChange) { holdChange.push(finish); return; }
       return finish();
     }
+    if (action === "select") return send({ text:"远程选字" });
+    if (body.action === "status") return send(action === "nav" ? {back:true,forward:false,loading:true} : {});
     if (["input", "focus", "nav", "select"].includes(action)) {
       inputs.push({ id: s.id, action, ...body });
       if (holdInput) { holdInput.push(send); return; }
@@ -468,6 +473,49 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
     await tap("#stage");
     assert.equal(inputs.filter(x => x.type === "click").length, clicks+1);
   });
+  await t.test("mobile clipboard requires explicit paste and copy, handles denied reads", async () => {
+    spaces = [task(1)];
+    await size(390,844); await load(); await ready("1-1");
+    await ev(`window.reads=0; window.confirm=()=>true; window.prompt=()=>"手动输入";
+      Object.defineProperty(navigator,"clipboard",{value:{
+        readText:async()=>{if(++reads>1)throw Error();return "授权输入"},
+        writeText:async text=>window.copied=text
+      }})`);
+    await tap("#moreBtn");
+    assert.equal(await ev("reads"),0);
+    await tap("#pasteRemote");
+    await until(() => inputs.some(e => e.text === "授权输入" && e.targetId === "1-1"));
+    await tap("#moreBtn"); await tap("#pasteRemote");
+    await until(() => inputs.some(e => e.text === "手动输入"));
+    await tap("#moreBtn"); await tap("#selBtn");
+    const [x,y] = await point("#frame");
+    await touch("touchStart",[x,y]); await touch("touchMove",[x+50,y]); await touch("touchEnd");
+    await until("copyDo.offsetHeight");
+    assert.equal(await ev("window.copied"),undefined);
+    await tap("#copyDo");
+    await until("window.copied==='远程选字'");
+  });
+  await t.test("phone immersion without fullscreen auto-hides tools and keeps hand-back accessible", async () => {
+    spaces = [task(1)];
+    await size(390,844); await load(); await ready("1-1");
+    const [x,y] = await point("#frame");
+    const count = inputs.filter(e => e.type === "click").length;
+    await touch("touchStart",[x,y]); await wait(700); await touch("touchEnd");
+    await until(() => inputs.some(e => e.type === "context"));
+    assert.equal(inputs.filter(e => e.type === "click").length, count);
+    await tap("#moreBtn"); await until("!navBackBtn.disabled && navFwdBtn.disabled && navReloadBtn.innerText.includes('停止')");
+    await shot("phone-tools"); await tap("#dragMode");
+    await touch("touchStart",[x,y]); await touch("touchMove",[x+50,y]); await touch("touchEnd");
+    await until(() => inputs.some(e => e.type === "drag"));
+    await tap("#moreBtn"); await tap("#dragMode");
+    await tap("#moreBtn"); await tap("#immersiveBtn");
+    await until("fsExit.offsetHeight && !tools.offsetHeight && !document.fullscreenElement");
+    await tap("#chromeToggleBtn");
+    await until("tools.offsetHeight");
+    await until("!tools.offsetHeight && controlBtn.offsetHeight && modeBadge.offsetHeight", 6500);
+    await tap("#fsExit");
+    await until("tools.offsetHeight && !fsExit.offsetHeight");
+  });
   await t.test("immersive mode retains ownership and exit; a late focus result cannot type into another space", async () => {
     spaces = [task(1),task(2)];
     await size(1280,720,false); await load(); await ready("1-1");
@@ -693,4 +741,75 @@ test("real workspace with offline API", { skip: !executable, timeout: 120000 }, 
       if (mode === "partial" || mode === "keep") assert.equal(await ev("document.querySelector('[data-del-profile]').dataset.delProfile"), profileId);
     }
   });
+  await t.test("resource tab keeps sleeping workspaces asleep and isolates settings drafts", async () => {
+    spaces = [{ ...task(1), control:"agent", sleeping:true, resourceId:"default" }];
+    const profile = { id:"default", name:"Default", status:"已休眠", count:1, tabs:[], minutes:45, enabled:true };
+    tokenFixture = { resources:[profile, { ...profile, id:"other", name:"Other", minutes:10, enabled:false }] };
+    const before = frames;
+    await size(320,640); await load(); await until("retryBtn.innerText === '唤醒环境'");
+    await tap("#settingsBtn"); await tap("[data-tab=resources]");
+    assert.ok(await ev("resourceOn.checked && resourceMinutes.value==='45' && sheetBody.scrollWidth===sheetBody.clientWidth"));
+    await ev("resourceMinutes.value=77");
+    await wait(1500);
+    assert.equal(await ev("resourceMinutes.value"), "77");
+    await ev("resourceProfile.value='other'; resourceProfile.dispatchEvent(new Event('change'))");
+    assert.ok(await ev("!resourceOn.checked && resourceMinutes.value==='10'"));
+    await tap("#sheetClose");
+    assert.equal(frames, before);
+  });
+});
+
+test("live CDP viewer streams, mouse, history and owned tabs", { skip: !executable }, async t => {
+  const { createViewer } = await import("../src/bridge/viewer.mjs");
+  const live = {}, starts = [];
+  const { targetId, rpc } = await launch(t, null, live);
+  const space = { id: 1, control: "user", tabs: [targetId], activeTargetId: targetId };
+  let sid;
+  const cdp = {
+    onEvent(fn) { live.event = fn; },
+    async send(method, params, session) {
+      if (method === "Page.startScreencast") starts.push(params);
+      const result = await rpc(method, params, session);
+      if (method === "Target.attachToTarget") sid = result.sessionId;
+      return result;
+    },
+  };
+  const viewer = createViewer({ cdp, state: { getSpace: () => space }, isLoopbackAllowed: () => true });
+  const nav = action => viewer.navigate(1, action, { targetId });
+  await nav("status");
+  const run = async expression => (await rpc("Runtime.evaluate", { expression, returnByValue:true }, sid)).result.value;
+  await rpc("Emulation.setDeviceMetricsOverride", { width:1280, height:800, deviceScaleFactor:1, mobile:false }, sid);
+  await run(`document.body.innerHTML='<input>'; document.querySelector('input').focus();
+    window.oncontextmenu=e=>{e.preventDefault();window.hit=e.clientX};
+    window.onmouseup=e=>window.endX=e.clientX;history.pushState({},'','#test')`);
+  assert.equal((await viewer.focusState(1)).editable,true);
+  await viewer.input(1,{type:"text",text:"中文"});
+  assert.equal(await run("document.activeElement.value"),"中文");
+  assert.equal((await nav("status")).back,true);
+  for (const quality of ["smooth","balanced","hd"]) {
+    const frame = await viewer.captureFrame(1,{quality,waitMs:1500});
+    assert.ok(frame.jpeg?.length);
+    await run(`(function(){let img=new Image();img.src='data:image/jpeg;base64,${frame.jpeg}';window.probe=img})()`);
+    await wait(100);
+    assert.equal(await run("probe.naturalWidth"), quality === "smooth" ? 800 : 1280);
+  }
+  assert.deepEqual(starts.map(s => s.quality),[40,62,87]);
+  await viewer.input(1,{type:"context",x:0.5,y:0.5});
+  assert.equal(await run("hit"),640);
+  await viewer.input(1,{type:"drag",x:0.5,y:0.5,toX:0.75,toY:0.6});
+  assert.equal(await run("endX"),960);
+  assert.ok((await nav("back")).ok);
+  await wait(150);
+  assert.equal((await nav("status")).forward,true);
+  assert.ok((await nav("forward")).ok);
+  assert.ok((await nav("stop")).ok);
+  assert.ok((await nav("new")).ok);
+  assert.equal(space.tabs.length,2);
+  assert.equal((await nav("others")).status,409);
+  const keep = space.activeTargetId;
+  assert.ok((await viewer.navigate(1,"others",{targetId:keep})).ok);
+  assert.deepEqual(space.tabs,[keep]);
+  assert.equal((await viewer.closeTab(1,keep)).status,409);
+  space.control = "agent";
+  assert.equal((await viewer.navigate(1,"new",{targetId:keep})).status,409);
 });

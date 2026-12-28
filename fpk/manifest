@@ -1,5 +1,5 @@
 appname               = fn-agent-browser
-version               = 1.2.38
+version               = 1.2.40
 display_name          = Agent 浏览器
 desc                  = 给 AI Agent 用的真实浏览器：持久登录态、NAS 网络位置；在飞牛 App 里实时观察 Agent 正在看的页面，需要时接管操作。支持本机用户授权与远程令牌接入，调用方空间互相隔离。依赖 nodejs_v22；需管理员授权；内嵌 Chrome for Testing 159；仅 x86。
 platform              = x86
@@ -12,5 +12,5 @@ install_dep_apps      = nodejs_v22
 micro_app             = true
 checkport             = false
 os_min_version        = 1.2.0
-changelog             = 1.2.38：接管后可输入网址直达当前标签，关闭多余标签并保留最后一页，普通新窗口链接优先在当前页打开。
+changelog             = 1.2.40：新增环境休眠和资源管理、沉浸模式、智能键盘、历史导航、标签管理、长按右键与拖拽、比例切换、授权剪贴板和四档串流画质。
 disable_authorization_path = false
