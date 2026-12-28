@@ -2,6 +2,7 @@
 // Build the installable fn-agent-browser fpk (unsigned, local install).
 // Staging layout mirrors the installed app directory:
 //   app/{bin,cmd? no,ui,www,src,vendor}
+import { checkPackage } from "./check-fpk.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ const stage = path.join(root, ".build", "fpk");
 const dist = path.join(root, "dist");
 const TRIM_WEB_APP_SHA256 = "589e8d1dd5ffce5ac033b9aab54d61f72d39acab3373fc63eeef6d4ef89b65fd";
 const STORE_BLOCKERS = [
-  `Chrome for Testing ${CHROMIUM_VERSION} linux64 (Google LLC): redistribution permission for FPK bundling unverified; Google ToS restricts software distribution and chrome://credits notices are not bundled offline.`,
+  `Chrome for Testing ${CHROMIUM_VERSION} linux64 (Google LLC): redistribution permission for FPK bundling unverified; Google ToS restricts software distribution.`,
   "@trimjs/web-app 0.7.0 (fnOS/Trim): no license field, no LICENSE file, repository github.com/fygonas-labs/web-app inaccessible/private; redistribution terms unconfirmed.",
 ];
 
@@ -59,10 +60,21 @@ function dirSize(dir) {
 }
 
 function main() {
-  if (process.env.FNAB_STORE_CHECK === "1") {
+  const mode = process.argv[2] ?? "debug";
+  if (process.argv.length > 3 || !["debug", "signed", "store"].includes(mode))
+    throw new Error("Usage: build-fpk.mjs [debug|signed|store]");
+  if (mode === "store" || process.env.FNAB_STORE_CHECK === "1") {
     throw new Error(
       `Store packaging blocked (${STORE_BLOCKERS.length} unresolved items):\n- ${STORE_BLOCKERS.join("\n- ")}\nSee docs/DISTRIBUTION.md`,
     );
+  }
+  if (mode === "signed") run("fnpack", ["cert", "status"]);
+  for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium"]) {
+    for (const entry of readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
+      if (entry.isSymbolicLink() || /\.(key|pem|pfx|p12|crt|csr)$/i.test(entry.name)) {
+        throw new Error("Links and signing material forbidden in package inputs");
+      }
+    }
   }
   const manifest = readFileSync(path.join(root, "fpk/manifest"), "utf8");
   const version = (manifest.match(/^version\s*=\s*(\S+)/m) || [])[1] || "0.0.0";
@@ -83,8 +95,7 @@ function main() {
   mkdirSync(stage, { recursive: true });
 
   cpSync(path.join(root, "fpk/manifest"), path.join(stage, "manifest"));
-  for (const name of readdirSync(path.join(root, "fpk"))) {
-    if (name === "manifest" || name === "cmd" || name === "config" || name === "bin" || name === "app") continue;
+  for (const name of ["wizard", "ICON.PNG", "ICON_256.PNG"]) {
     const src = path.join(root, "fpk", name);
     if (statSync(src).isDirectory()) cpSync(src, path.join(stage, name), { recursive: true });
     else cpSync(src, path.join(stage, name));
@@ -131,6 +142,17 @@ function main() {
   copyRequired(path.join(root, "vendor/ego-sdk/LICENSE"), path.join(licensesDir, "ego-lite-LICENSE"), "ego-lite LICENSE");
   copyRequired(path.join(root, "vendor/ego-sdk/PATCHES.txt"), path.join(licensesDir, "ego-lite-PATCHES.txt"), "ego-lite PATCHES.txt");
   copyRequired(path.join(root, "vendor/chromium/ABOUT"), path.join(licensesDir, "CHROMIUM-ABOUT"), "Chromium ABOUT");
+  const credits = path.join(root, ".build/credits.html");
+  if (!existsSync(credits)) {
+    const html = execFileSync(path.join(root, "vendor/chromium/chrome"), [
+      "--headless", "--disable-gpu", "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND",
+      "--user-data-dir=" + path.join(root, ".build/credits-profile"), "--allow-chrome-scheme-url", "--dump-dom", "chrome://credits",
+    ], { maxBuffer: 16 << 20, timeout: 30000 });
+    writeFileSync(credits, html);
+  }
+  if (createHash("sha256").update(readFileSync(credits)).digest("hex") !== "891f6d36f91ee8930767d1b8f49cf580c44162c593cbf4c73928097996253235")
+    throw new Error("Review Chrome credits before packaging");
+  cpSync(credits, path.join(licensesDir, "CHROME-CREDITS.html"));
   const acorn = path.join(root, "vendor/ego-lite/package/ego-browser/node_modules/acorn");
   copyRequired(path.join(acorn, "LICENSE"), path.join(licensesDir, "acorn-LICENSE"), "Acorn LICENSE");
   copyRequired(path.join(root, "licenses/acorn-AUTHORS"), path.join(licensesDir, "acorn-AUTHORS"), "Acorn AUTHORS");
@@ -155,7 +177,7 @@ function main() {
       `- **Acorn ${acornVersion}** (bundled in \`vendor/ego-sdk/index.js\`) — MIT, Copyright (C) 2012-2022 by various contributors (see \`acorn-AUTHORS\`). License: \`acorn-LICENSE\`. npm integrity: \`sha512-xRQbDb9BnwDafYNn6Vwl839DYVjqXYb1XVGtWAZ1kcDc6iwAL4hg3B1dZlRiuENFeO2H53gFG3in621AdERVAg==\`.`,
       `- **Google Chrome for Testing ${CHROMIUM_VERSION} (linux64)** — Google LLC. \`vendor/chromium/chrome\` SHA256: \`${chromeSha}\`.`,
       "  - `WidevineCdm/` is stripped before packaging; `product_logo_48.png` and `CHROMIUM-ABOUT` remain.",
-      "  - Governed by Google Terms of Service (https://policies.google.com/terms) and Google Chrome and ChromeOS Additional Terms of Service (https://www.google.com/chrome/terms/, including AVC patent notice). Underlying open-source notices are at `chrome://credits` (not bundled offline in this candidate).",
+      "  - Governed by Google Terms of Service (https://policies.google.com/terms) and Google Chrome and ChromeOS Additional Terms of Service (https://www.google.com/chrome/terms/, including AVC patent notice). Underlying open-source notices are at `chrome://credits` (offline copy: CHROME-CREDITS.html).",
       "  - **Status:** Redistribution permission has NOT been established. Local evaluation only.",
       `- **@trimjs/web-app 0.7.0** (\`www/vendor/trim-web-app.js\`) — fnOS/Trim web-app bridge. SHA256: \`${trimHash}\`; npm integrity: \`sha512-Kdn6g3tQU7oZK1Q6lUWcWuc5rMaRjCb+dkzyfXmhfx0GixheONt30+H+/H1XM6KN/eyZ2U1kJo+HI9CVdhoRSA==\`.`,
       "  - Package metadata declares no `license` field, ships no LICENSE file, and references inaccessible repository `github.com/fygonas-labs/web-app`.",
@@ -166,22 +188,32 @@ function main() {
       "",
     ].join("\n"),
   );
+  cpSync(path.join(licensesDir, "THIRD-PARTY.md"), path.join(licensesDir, "NOTICE"));
   const docsDir = path.join(app, "docs");
   mkdirSync(docsDir, { recursive: true });
+  cpSync(path.join(root, "BUILD.md"), path.join(docsDir, "BUILD.md"));
   cpSync(path.join(root, "README.md"), path.join(docsDir, "README.md"));
-  for (const name of ["BETA.md", "QA.md", "RELEASE.md", "DISTRIBUTION.md", "6-mcp.md", "PRIVACY.md"]) {
+  for (const name of ["BETA.md", "QA.md", "RELEASE.md", "DISTRIBUTION.md", "6-mcp.md", "PRIVACY.md", "TERMS.md"]) {
     const src = path.join(root, "docs", name);
-    if (existsSync(src)) cpSync(src, path.join(docsDir, name));
+    copyRequired(src, path.join(docsDir, name), name);
   }
 
   run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin"), path.join(app, "licenses"), path.join(app, "docs")]);
   run("chmod", ["+x", path.join(app, "bin/fn-agent-browser"), path.join(app, "src/fpk/peercred-proxy.py")]);
 
-  run("fnpack", ["build", "-d", stage, "--nosign"], { cwd: root });
-  mkdirSync(dist, { recursive: true });
-  const out = path.join(root, "fn-agent-browser.fpk");
-  const target = path.join(dist, `fn-agent-browser-${version}.fpk`);
+  for (const name of readdirSync(stage, { recursive: true })) {
+    if (/\.(key|pem|pfx|p12|crt|csr)$/i.test(name)) throw new Error("Signing material forbidden in payload");
+  }
+  const outputDir = path.join(dist, mode);
+  mkdirSync(outputDir, { recursive: true });
+  const out = path.join(root, ".build/fn-agent-browser.fpk");
+  rmSync(out, { force: true });
+  run("fnpack", ["build", "-d", stage, ...(mode === "debug" ? ["--nosign"] : [])], { cwd: path.dirname(out) });
+  checkPackage(out, mode);
+  const suffix = mode === "debug" ? "unsigned-debug" : "signed-local";
+  const target = path.join(outputDir, `fn-agent-browser-${version}-${suffix}.fpk`);
   renameSync(out, target);
+  console.warn("LOCAL ONLY — store distribution blocked. See docs/DISTRIBUTION.md");
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
   console.log(`built ${target} (${mb(statSync(target).size)}; app payload ${mb(dirSize(app))})`);
 }

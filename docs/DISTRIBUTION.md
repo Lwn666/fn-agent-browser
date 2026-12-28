@@ -1,11 +1,11 @@
-# 1.2.31 候选包第三方许可与再分发核查
+# 1.2.44 候选包第三方许可与再分发核查
 
 当前**未取得完整商店再分发授权**，不得将本地候选包公开分发或上架。`FNAB_STORE_CHECK=1 npm run build-fpk` 预检保持阻断状态；仅在补齐书面授权或替换组件并重新复核后才可解除。默认未改变用户端联网行为与核心运行时逻辑。
 
 
 ## 1. 实际 FPK 产物与固定上游核对
 
-核查对象：`dist/fn-agent-browser-1.2.31.fpk`（解包外层 `.fpk` 与内层 `app.tgz` 逐项核对）。
+核查对象：`dist/debug/fn-agent-browser-1.2.44-unsigned-debug.fpk`（即 `v1.2.44-rc.1` 预发布产物，解包外层 `.fpk` 与内层 `app.tgz` 逐项核对；与 `1.2.43` 所含第三方组件 SHA-256 完全一致）。
 
 | 组件 | 固定版本 / 上游来源 | 包内路径 | 校验摘要（SHA-256 / integrity） | 当前状态 |
 | --- | --- | --- | --- | --- |
@@ -15,7 +15,7 @@
 | Acorn（由 `ego-browser` Rollup 捆绑） | `8.17.0`；[npm](https://www.npmjs.com/package/acorn/v/8.17.0)（唯一生产依赖） | 内联于 `app/vendor/ego-sdk/index.js`（约第 819–7054 行） | npm integrity: `sha512-xRQbDb9BnwDafYNn6Vwl839DYVjqXYb1XVGtWAZ1kcDc6iwAL4hg3B1dZlRiuENFeO2H53gFG3in621AdERVAg==`；`AUTHORS`: `509b2d8f739a34ab8cf91c5f75653af633b421ca8913162ccad5271277e68c38` | **可分发（已补 `acorn-AUTHORS`）** |
 | 本项目自有代码 (`fn-agent-browser`) | 本仓库 `main` | `app/src/`、`app/www/`（除 `trim-web-app.js`）、`app/fnab-mcp.mjs`、`app/bin/` | 见仓库 `LICENSE`（MIT，`Copyright (c) 2026 Lwn666`） | 自有 MIT |
 
-`app/licenses/` 随包附带：`LICENSE`、`ego-lite-LICENSE`、`ego-lite-PATCHES.txt`、`acorn-LICENSE`、`acorn-AUTHORS`、`CHROMIUM-ABOUT`、`THIRD-PARTY.md`。
+`app/licenses/` 随包附带：`LICENSE`、`ego-lite-LICENSE`、`ego-lite-PATCHES.txt`、`acorn-LICENSE`、`acorn-AUTHORS`、`CHROMIUM-ABOUT`、`CHROME-CREDITS.html`、`NOTICE`、`THIRD-PARTY.md`。
 
 ## 2. 权限矩阵（修改 / 闭源商用 / 随 FPK 再分发）
 
@@ -42,7 +42,7 @@
   - `WidevineCdm/LICENSE`（原始下载包内存在，**本 FPK 已剔除**）：*"You may not use, modify, sell, or otherwise distribute the Software without a separate license agreement with Google. The Software is not open source software."*
 - **关键区分**：`GoogleChromeLabs/chrome-for-testing` 仓库根 Apache-2.0 **仅覆盖工具与脚本代码，不覆盖下载到的浏览器二进制**。
 - **不确定性**：
-  1. `chrome://credits`（本机实测导出约 5.37 MB / 104,180 行，含大量 BSD/MIT/Apache/MPL 及 285 处 GPL/LGPL 提及）尚未离线随 FPK 分发，若未来获得合法二进制分发资格，须一并满足开源告知要求。
+  1. `chrome://credits`（本机实测导出约 5.37 MB / 104,180 行，含大量 BSD/MIT/Apache/MPL 及 285 处 GPL/LGPL 提及）已离线随 FPK 分发于 licenses/CHROME-CREDITS.html，若未来获得合法二进制分发资格，须一并满足开源告知要求。
   2. `vendor/chromium/product_logo_48.png` 为 Google Chrome 商标图形，随包分发存在商标风险。
   3. 即使改用 Chromium 快照或 `chrome-headless-shell`，商业分发仍涉及 H.264/AVC 等编解码专利风险，以及 `chrome-headless-shell` 本身作为 CfT 变体的许可灰色地带（见 Issue #226）。
 
@@ -152,5 +152,15 @@ Best regards,
 
 感谢支持！
 [开发者名称 / 联系邮箱]
-[应用名：fn-agent-browser / 当前候选版本：1.2.31]
+[应用名：fn-agent-browser / 当前候选基线：1.2.44（下一正式签名版：1.2.45）]
 ```
+
+## 1.2.44 复核与官方条款更新（2026-12-28）
+
+网页使用系统字体栈，不复制主机字体。未发现独立 TTF、OTF、TTC、WOFF 或 WOFF2 文件。Chrome 资源包内嵌内容按对应版本 credits 一并核对，不推断获得额外字体授权。Chrome 附带 ANGLE、SwiftShader、Vulkan、ICU、语言资源及辅助脚本，随原组件核实商标、编解码、源码提供与各项许可义务。未单独拆解压缩资源。Node.js 22、Python、系统字体和构建工具不随包分发。许可文件见 `licenses/THIRD-PARTY.md` 与同目录原文。仍须确认 Chrome 二进制和 Trim SDK 授权，复核 CitroLabs 图标使用范围。
+
+本次通过 HTTPS 实时核查官方页面新增/确认以下要点：
+- **Google Chrome 附加条款**（`https://www.google.com/chrome/terms/`）标题现为 `Chrome/ChromeOS/GooglebookOS Additional Terms of Service`，标注 *Last modified: 30 September, 2025*；仍明确适用于 Chrome 可执行代码，大部分源码许可列于 `chrome://credits`，并含 AVC 专利声明。
+- **Chrome for Testing 官方说明**（`https://developer.chrome.com/blog/chrome-for-testing`）明确指出：*"Chrome for Testing has been created purely for browser automation and testing purposes. It should only be used to consume trustworthy content."* 作为通用 NAS 浏览器的用途匹配性与风险披露需在审核及用户文档中如实说明。
+- **飞牛《应用上架协议》§4.2**（`https://developer.fnnas.com/app-publishing/`）禁止未经审核通过以远程动态加载、热更新、跳转下载等方式规避审核；因此前文方案 A 备选 2（运行时由管理员触发首次下载浏览器二进制）在实施前**必须先取得飞牛官方明确认可**。
+- **npm 与 GitHub 实时复核**：`@trimjs/web-app@0.7.0` 仍无 `license` 字段（`null`），`integrity` 一致；`acorn@8.17.0` 为 `MIT`；`ego-lite` 锁定提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5` 的 `LICENSE` 首行为 `MIT License`（1,066 字节）。

@@ -404,7 +404,7 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
     const lr = document.getElementById('controlLabel').getBoundingClientRect();
     return {
       text: btn.innerText,
-      inTools: document.getElementById('tools').contains(btn),
+      inHeader: document.getElementById('topChrome').contains(btn),
       href: use && use.getAttribute('href'),
       gap: cs.gap,
       display: cs.display,
@@ -414,7 +414,7 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
     };
   })()`);
   assert.equal(btnInfo.text, "交还");
-  assert.equal(btnInfo.inTools, true);
+  assert.equal(btnInfo.inHeader, true);
   assert.equal(btnInfo.href, "#i-handback");
   assert.match(btnInfo.display, /^(inline-)?flex$/);
   assert.equal(btnInfo.before, "none");
@@ -525,13 +525,13 @@ test("real Chromium: SVG hand-back icon, aspect ratio, keyboard-open top alignme
     const s = stage.getBoundingClientRect();
     const f = frame.getBoundingClientRect();
     return {
-      inTools: tools.contains(controlBtn),
+      inHeader: topChrome.contains(controlBtn),
       topGap: f.top - s.top,
       bottomGap: s.bottom - f.bottom,
       ratio: f.width / f.height,
     };
   })()`);
-  assert.equal(closed.inTools, true);
+  assert.equal(closed.inHeader, true);
   assert.ok(closed.topGap > 0 && Math.abs(closed.topGap - closed.bottomGap) < 1, `expected centered desktop frame after kb closes, topGap=${closed.topGap}`);
   assert.ok(Math.abs(closed.ratio - 1280 / 720) < 0.01);
   await shot("ios-kb-closed");

@@ -281,6 +281,9 @@ test("gateway per-space /api/space/:id/user-agent switches only that space and p
   }
   const doc = await fetch(`http://127.0.0.1:${port}/api/docs/PRIVACY.md`);
   assert.equal(doc.status, 200);
+  const terms = await fetch(`http://127.0.0.1:${port}/api/docs/TERMS.md`);
+  assert.equal(terms.status, 200);
+  assert.match((await terms.json()).text, /用户协议/);
   assert.match((await doc.json()).text, /隐私/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/state.json`)).status, 404);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/docs/%2e%2e%2fstate.json`)).status, 404);

@@ -126,7 +126,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
       return send({ downloadDir: directory, ...tokenFixture });
     }
     if (path === "authorized") { auth.push(...body.uids); return send({ authorizedUids: auth }); }
-    if (path === "docs/README.md" || path === "docs/PRIVACY.md") return send({ text: path + "\n" + docText });
+    if (path === "docs/README.md" || path === "docs/PRIVACY.md" || path === "docs/TERMS.md") return send({ text: path + "\n" + docText });
     if (path === "help") return send({ host: "127.0.0.1", remotePort: 18770 });
     const [, id, action] = path.split("/");
     const s = spaces.find(x => x.id === Number(id));
@@ -325,7 +325,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     await click("#confirmOk");
     await until("libraryBody.querySelector('button').disabled");
     await click("#libraryTabs button:nth-child(2)");
-    await click("#libraryBody .ghost");
+    await click("#libraryBody .row-ico-btn.danger");
     await click("#confirmOk");
     await until("!libraryBody.querySelector('.libLink')");
     await click("#libraryClose");
@@ -522,7 +522,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
   await t.test("read-only, dark glass, reduced transparency, narrow and rotated control placement", async () => {
     holdChange = null; spaces = [task(1,"agent")];
     await size(360,640,true,true); await load(); await ready("1-1");
-    assert.ok(await ev("tools.contains(controlBtn) && modeBadge.offsetHeight && getComputedStyle(topChrome.firstElementChild).backdropFilter !== 'none'"));
+    assert.ok(await ev("topChrome.contains(controlBtn) && modeBadge.offsetHeight && getComputedStyle(topChrome.firstElementChild).backdropFilter !== 'none'"));
     await shot("phone-dark");
     await size(320,568,true,false,true);
     assert.ok(await ev("getComputedStyle(tools).backdropFilter==='none' && !getComputedStyle(tools).backgroundColor.startsWith('rgba') && tools.scrollWidth<=innerWidth"));
@@ -730,7 +730,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
       await size(w, h, isTouch); await load(); await until("empty.offsetHeight");
       await ev("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}});guideHelp.click()");
       await until("helpDocReadme.offsetHeight && helpCmd.innerText!=='加载中…'");
-      for (const [button, file] of [["helpDocReadme","README.md"],["helpDocPrivacy","PRIVACY.md"]]) {
+      for (const [button, file] of [["helpDocReadme","README.md"],["helpDocPrivacy","PRIVACY.md"],["helpDocTerms","TERMS.md"]]) {
         await ev(`helpBody.scrollTop=helpBody.scrollHeight;window.before=helpBody.scrollTop;${button}.click()`);
         await until("reader.offsetHeight && !readerCopy.disabled");
         const layout = await ev(`(() => {
