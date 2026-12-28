@@ -1,12 +1,14 @@
 # 产品评审与上架准备（2026-12-18）
 
+> 注：本文为 2026-12-18 的 1.0.15 评审记录；打包命令与 manifest 状态已按 1.2.44 当前情况更新，其余界面现状为当时快照。
+
 ## 一、产品经理视角：现状与差距
 
 当前 1.0.15 是**能跑通的内部版本**，不是能上架的商店版本。按用户旅程拆：
 
 | 环节 | 现状 | 差距（上架前必须/建议） |
 |---|---|---|
-| 安装 | fpk 158MB，依赖 nodejs_v22，未签名 | 必须：开发者证书签名；描述/更新说明/截图/审核说明；应用图标 256/64 已备但需检查规范；manifest 的 os_min_version、changelog 未填 |
+| 安装 | fpk 158MB，依赖 nodejs_v22，未签名 | 必须：开发者证书签名；描述/更新说明/截图/审核说明；应用图标 256/64 已备但需检查规范；manifest 的 os_min_version、changelog 已填（1.2.44） |
 | 首次打开 | 手机/桌面打开即看到空间列表；没有 Agent 空间时是空白页+提示 | 缺：**空状态引导页**（三步说明 + 复制给 Agent 的接入命令）；缺首次使用指引（参考 fn-browser 的一次性引导） |
 | 给 Agent 接入 | 本机靠管理员在「授权」面板勾 uid；远程靠面板建令牌 | 缺：**一键复制接入命令/技能**（`fn-agent-browser skill` 内容直接可复制）；缺本机「当前用户」说明；缺操作手册/README（用户问的「怎么操作怎么接入」目前只在 docs/ 里，没有面向用户的文档） |
 | 观察/接管 UI | 深色单页，顶部空间下拉+接管，底部 12 个按钮平铺 | 视觉简陋：按钮过多且无分组（键盘/鼠标/选字/导航/全屏/授权混在一排）；缺图标化与主次层级；缺接管状态的显眼提示（只在徽标）；缺「正在加载/连接断开」状态；缺全屏模式下浮层控制条（目前沉浸模式隐藏 header 后只能靠底部+右上退出） |
@@ -32,8 +34,8 @@
 
 ### 2. 打包怎么打包？
 
-- 开发打包（当前）：`npm run build-fpk` → `scripts/build-fpk.mjs` 组装 `.build/fpk` → `fnpack build -d .build/fpk --nosign` → `dist/fn-agent-browser-<version>.fpk`。已加 Chromium 裁剪：只保留 `zh-CN/zh-TW/en-US/en-GB` 语言包并去掉 WidevineCdm/hyphen-data/MEIPreload，包从 188MB 降到 158MB（解压 345MB，其中 chrome 二进制 298MB 是主体）。
-- 上架签名打包：按飞牛官方文档（快速开始 → 应用签名）：`openssl req -new -newkey rsa:2048 -nodes -keyout developer.key -out developer.csr -subj "/CN=fnOS Development/O=fnOS/OU=P1"` → 开发者中心上传 CSR 下载 `developer.crt` → `fnpack cert import -key ./developer.key -crt ./developer.crt` → `fnpack build -d .build/fpk`（不带 `--nosign`）。私钥只留本地、不进仓库和包。
+- 开发打包（当前 1.2.44）：`npm run build-fpk` → `scripts/build-fpk.mjs` 组装 `.build/fpk` → `fnpack build -d .build/fpk --nosign` → `dist/debug/fn-agent-browser-<version>-unsigned-debug.fpk`。已加 Chromium 裁剪：只保留 `zh-CN/zh-TW/en-US/en-GB` 语言包并去掉 WidevineCdm/hyphen-data/MEIPreload，包从 188MB 降到约 158MB（解压 345MB，其中 chrome 二进制 298MB 是主体）。
+- 上架签名打包：按飞牛官方文档（快速开始 → 应用签名）：`openssl req -new -newkey rsa:2048 -nodes -keyout developer.key -out developer.csr -subj "/CN=fnOS Development/O=fnOS/OU=P1"` → 开发者中心上传 CSR 下载 `developer.crt` → `fnpack cert import -key ./developer.key -crt ./developer.crt` → `npm run build-fpk -- signed`（输出 `dist/signed/fn-agent-browser-<version>-signed-local.fpk` 并运行 `scripts/check-fpk.mjs` 校验结构；当前商店许可阻断未解除，`store` 模式仍会拒绝打包）。私钥只留本地、不进仓库和包；详见 `BUILD.md`。
 - 上架流程（官方文档）：开发者中心创建应用 → 上传签名 fpk 解析 → 补商店截图/介绍/审核说明 → 提交审核 → 审核通过后「发布上线」。需在目标 fnOS 版本和 x86 上实测安装/升级/卸载。
 
 ### 3. 浏览器内嵌还是独立拉取？

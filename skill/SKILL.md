@@ -40,8 +40,9 @@ unless enabled.
 - HTTP: enable 设置 → 安全 → MCP 服务 in the app (default off, port 18771, loopback only);
   clients POST JSON-RPC to `/mcp` with `Authorization: Bearer fnab_xxxxxxxx`.
 - Tool table and security notes: the MCP section of this guide (`fn-agent-browser skill`),
-  or the project's `docs/6-mcp.md` in the source repository. The app package does not ship
-  a `docs/` directory, and there is no `skill --mcp` subcommand.
+  or `docs/6-mcp.md` (shipped in the app package's `docs/` directory alongside `README.md`,
+  `PRIVACY.md`, `TERMS.md`, `BUILD.md` and the other docs). There is no `skill --mcp`
+  subcommand.
 
 ### From a remote machine (token)
 
