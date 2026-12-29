@@ -60,15 +60,30 @@ function dirSize(dir) {
 }
 
 function main() {
-  const mode = process.argv[2] ?? "debug";
-  if (process.argv.length > 3 || !["debug", "signed", "store"].includes(mode))
-    throw new Error("Usage: build-fpk.mjs [debug|signed|store]");
-  if (mode === "store" || process.env.FNAB_STORE_CHECK === "1") {
-    throw new Error(
-      `Store packaging blocked (${STORE_BLOCKERS.length} unresolved items):\n- ${STORE_BLOCKERS.join("\n- ")}\nSee docs/DISTRIBUTION.md`,
-    );
+  const args = process.argv.slice(2);
+  let mode = "debug";
+  let modeSeen = false;
+  let acceptRisk = process.env.FNAB_ACCEPT_REDISTRIBUTION_RISK === "1";
+  for (const arg of args) {
+    if (arg === "--accept-redistribution-risk") {
+      acceptRisk = true;
+    } else if (!modeSeen && ["debug", "signed", "store"].includes(arg)) {
+      mode = arg;
+      modeSeen = true;
+    } else {
+      throw new Error("Usage: build-fpk.mjs [debug|signed|store] [--accept-redistribution-risk]");
+    }
   }
-  if (mode === "signed") run("fnpack", ["cert", "status"]);
+  if (mode === "store" || process.env.FNAB_STORE_CHECK === "1") {
+    const notice = `Redistribution risk notice (${STORE_BLOCKERS.length} unconfirmed items):\n- ${STORE_BLOCKERS.join("\n- ")}\nSee docs/DISTRIBUTION.md`;
+    if (!acceptRisk) {
+      throw new Error(
+        `${notice}\nRefusing to proceed without explicit risk acknowledgment. Re-run with --accept-redistribution-risk or FNAB_ACCEPT_REDISTRIBUTION_RISK=1.`,
+      );
+    }
+    console.warn(`WARNING: Proceeding with explicit redistribution risk acknowledgment.\n${notice}`);
+  }
+  if (mode === "signed" || mode === "store") run("fnpack", ["cert", "status"]);
   for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium"]) {
     for (const entry of readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
       if (entry.isSymbolicLink() || /\.(key|pem|pfx|p12|crt|csr)$/i.test(entry.name)) {
@@ -178,10 +193,10 @@ function main() {
       `- **Google Chrome for Testing ${CHROMIUM_VERSION} (linux64)** — Google LLC. \`vendor/chromium/chrome\` SHA256: \`${chromeSha}\`.`,
       "  - `WidevineCdm/` is stripped before packaging; `product_logo_48.png` and `CHROMIUM-ABOUT` remain.",
       "  - Governed by Google Terms of Service (https://policies.google.com/terms) and Google Chrome and ChromeOS Additional Terms of Service (https://www.google.com/chrome/terms/, including AVC patent notice). Underlying open-source notices are at `chrome://credits` (offline copy: CHROME-CREDITS.html).",
-      "  - **Status:** Redistribution permission has NOT been established. Local evaluation only.",
+      "  - **Status:** Redistribution permission has NOT been established; maintainer explicitly acknowledges residual risk pending vendor/store review.",
       `- **@trimjs/web-app 0.7.0** (\`www/vendor/trim-web-app.js\`) — fnOS/Trim web-app bridge. SHA256: \`${trimHash}\`; npm integrity: \`sha512-Kdn6g3tQU7oZK1Q6lUWcWuc5rMaRjCb+dkzyfXmhfx0GixheONt30+H+/H1XM6KN/eyZ2U1kJo+HI9CVdhoRSA==\`.`,
       "  - Package metadata declares no `license` field, ships no LICENSE file, and references inaccessible repository `github.com/fygonas-labs/web-app`.",
-      "  - **Status:** Redistribution terms unconfirmed; confirm with fnOS before publication.",
+      "  - **Status:** Redistribution terms unconfirmed; maintainer explicitly acknowledges residual risk pending fnOS confirmation/review.",
       "",
       "The application's own code is MIT-licensed (Copyright (c) 2026 Lwn666); see `LICENSE`.",
       "See `docs/DISTRIBUTION.md` for full evidence, clause excerpts, uncertainties, and store blockers.",
@@ -208,12 +223,17 @@ function main() {
   mkdirSync(outputDir, { recursive: true });
   const out = path.join(root, ".build/fn-agent-browser.fpk");
   rmSync(out, { force: true });
-  run("fnpack", ["build", "-d", stage, ...(mode === "debug" ? ["--nosign"] : [])], { cwd: path.dirname(out) });
-  checkPackage(out, mode);
-  const suffix = mode === "debug" ? "unsigned-debug" : "signed-local";
+  const packMode = mode === "debug" ? "debug" : "signed";
+  run("fnpack", ["build", "-d", stage, ...(packMode === "debug" ? ["--nosign"] : [])], { cwd: path.dirname(out) });
+  checkPackage(out, packMode);
+  const suffix = mode === "debug" ? "unsigned-debug" : mode === "store" ? "store-signed" : "signed-local";
   const target = path.join(outputDir, `fn-agent-browser-${version}-${suffix}.fpk`);
   renameSync(out, target);
-  console.warn("LOCAL ONLY — store distribution blocked. See docs/DISTRIBUTION.md");
+  if (mode === "debug") {
+    console.warn("LOCAL DEBUG ONLY — unsigned package. See docs/DISTRIBUTION.md");
+  } else {
+    console.warn("WARNING: Redistribution risks remain unconfirmed; see docs/DISTRIBUTION.md.");
+  }
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
   console.log(`built ${target} (${mb(statSync(target).size)}; app payload ${mb(dirSize(app))})`);
 }

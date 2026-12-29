@@ -1,16 +1,19 @@
-# Agent 浏览器 1.2.44 · 内部测试版
+# Agent 浏览器 1.2.45
 
-> **版本号提示**：`1.2.43`（[v1.2.43-rc.1](https://github.com/Lwn666/fn-agent-browser/releases/tag/v1.2.43-rc.1) Pre-release）与 `1.2.44`（[v1.2.44-rc.1](https://github.com/Lwn666/fn-agent-browser/releases/tag/v1.2.44-rc.1) Pre-release）均已作为未签名候选包发布到 [FnDepot](https://github.com/Lwn666/FnDepot) 外部源。按 FnDepot V2 规范已发布版本不可同版本替换，**下一个正式签名版请从 `1.2.45` 起编号**，确保已装 `1.2.43` / `1.2.44` 的用户可正常升级。
+## 本版变化（1.2.45）
 
-## 本版变化（1.2.44-rc.1）
+- 正式上架候选版：完善 `docs/TERMS.md`、`docs/PRIVACY.md` 与 `README.md` 正式文案，帮助页入口统一为「用户协议」。
+- 兼容性与安全修复：`trim-api.mjs` 的 `convertPaths` 兼容接口直接返回数组；`gateway.mjs` 移除 `/api/profiles/:id` 与 `/api/tokens/:id` 重复的 `decodeURIComponent`；`web/index.html` 文件类型徽标改为纯文本节点插入，消除文件名特殊字符注入风险。
+- 构建与合规：`scripts/build-fpk.mjs` 的 `store` 与 `FNAB_STORE_CHECK=1` 许可校验改为输出风险提示并在显式传入 `--accept-redistribution-risk` / `FNAB_ACCEPT_REDISTRIBUTION_RISK=1` 时允许继续，保留全部签名、密钥与完整性校验；`docs/DISTRIBUTION.md` 补充用户提供的商店先例与许可风险策略。
+
+## 历史版本（1.2.44）
 
 - 全新极简现代浏览器风 UI v1 改版：统一浅/深色设计 Token 与线性 SVG 图标；桌面端紧凑 1.5 层工具栏、胶囊标签、无框地址栏与居中毛玻璃底栏；手机端紧凑顶栏与 5 键毛玻璃浮动操作条；重做首页九宫格、日期分组历史与双卡文件管理。
-- 保留 1.2.43 全部安全、隐私、协议与打包门禁改动，以及 AI 接管、首页、文件传输和休眠能力。
-- 后续本地安全修复：`fileBadgeInfo` 文件类型徽标改为纯文本节点插入（待随下一版本打包）。
+- 注：`v1.2.43-rc.1` 与 `v1.2.44-rc.1` 曾作为未签名预发布包发布至外部源，按 FnDepot V2 规范不可同版本替换，故本正式版本从 `1.2.45` 起编号。
 
 ## 历史版本（1.2.43）
 
-帮助中新增用户协议草案，补充隐私、SDK、接管、登录共享与重装提示。收紧日志权限，随包提供 Chrome 离线开源声明。修复旧看门狗 PID 校验。
+帮助中新增用户协议，补充隐私、SDK、接管、登录共享与重装提示。收紧日志权限，随包提供 Chrome 离线开源声明。修复旧看门狗 PID 校验。
 
 ## 历史版本（1.2.42）
 

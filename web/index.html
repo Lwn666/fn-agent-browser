@@ -4320,10 +4320,10 @@
       '<div class="btn-row"><button class="primary" id="copyHelpCmd">复制接入命令</button><button class="ghost" id="copySkill">复制 Agent 技能说明</button><button class="ghost" id="helpToTokens">去创建令牌</button></div>' +
       "<p>本机接入：管理员在「设置 → 本机授权」勾选用户后，该用户在 NAS 上运行命令即可。<br>远程接入：先到「设置 → 安全」打开「允许局域网其他设备访问远程端口」，再到「设置 → 令牌」创建令牌，点「复制接入命令（含令牌）」一次复制即可。<br>Agent 技能说明：点「复制 Agent 技能说明」贴给 Agent；或在 NAS 上运行 <code>fn-agent-browser skill</code>（已授权用户）；应用目录里也有 <code>skill/SKILL.md</code>。</p>" +
       mcpQuickHtml() +
-      '<div class="btn-row"><button class="ghost" id="helpDocReadme">阅读完整说明</button><button class="ghost" id="helpDocPrivacy">阅读隐私说明</button><button class="ghost" id="helpDocTerms">用户协议（草案）</button></div>';
+      '<div class="btn-row"><button class="ghost" id="helpDocReadme">阅读完整说明</button><button class="ghost" id="helpDocPrivacy">阅读隐私说明</button><button class="ghost" id="helpDocTerms">用户协议</button></div>';
     $("helpDocReadme").onclick = function () { openDoc("README.md", "完整说明", this); };
     $("helpDocPrivacy").onclick = function () { openDoc("PRIVACY.md", "隐私说明", this); };
-    $("helpDocTerms").onclick = function () { openDoc("TERMS.md", "用户协议（草案）", this); };
+    $("helpDocTerms").onclick = function () { openDoc("TERMS.md", "用户协议", this); };
     loadHelp().then(function () {
       var el = $("helpCmd");
       if (el) el.textContent = $("guideCmd").textContent || "fn-agent-browser nodejs";

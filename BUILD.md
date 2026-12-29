@@ -1,6 +1,6 @@
 # 从源码构建（可复现）
 
-本仓库是 fn-agent-browser 的完整源码；发布包 `dist/debug/fn-agent-browser-<版本>-unsigned-debug.fpk` 就是由本仓库的对应提交用下面步骤构建出来的。
+本仓库是 fn-agent-browser 的完整源码；签名发布包由对应版本提交用下面步骤构建（默认不带参数仅生成本地未签名调试包）。
 
 ## 环境要求
 
@@ -38,13 +38,13 @@ npm test                 # 单元/集成测试（需要本机有 Chrome 二进�
 
 ## 商店候选检查
 
-本地构建仅供测试。使用 `FNAB_STORE_CHECK=1 npm run build-fpk` 检查分发阻断项。当前包包含 Google Chrome for Testing 和飞牛前端 SDK，许可未确认时检查应失败。不得直接把本地包作为商店包。见 docs/DISTRIBUTION.md。
+执行 `FNAB_STORE_CHECK=1 npm run build-fpk` 或 `node scripts/build-fpk.mjs store` 时，脚本会输出 Google Chrome for Testing 与 `@trimjs/web-app` 的未确认再分发风险提示。默认拒绝继续；若维护者决定保留现有内核与 SDK 并自行承担残留风险，需显式传入 `--accept-redistribution-risk`（或环境变量 `FNAB_ACCEPT_REDISTRIBUTION_RISK=1`）才可继续构建，且其余签名、密钥排除、哈希与完整性校验全部保持启用。详见 `docs/DISTRIBUTION.md`。
 
-## 1.2.44 本机签名与验收（下一正式签名版请从 1.2.45 起）
+## 1.2.45 本机签名与验收
 
-> **版本号提示**：`1.2.43`（`v1.2.43-rc.1`）与 `1.2.44`（`v1.2.44-rc.1`）均已作为未签名预发布包发布至 GitHub Pre-release 与 FnDepot 外部源。按 FnDepot V2 规范已发布版本不可同版本替换，**下一个正式签名版请从 `1.2.45` 起编号**。以下示例中的路径与版本号请替换为实际待签版本。
+> **版本号提示**：`1.2.43`（`v1.2.43-rc.1`）与 `1.2.44`（`v1.2.44-rc.1`）均已作为未签名预发布包发布至 GitHub Pre-release 与 FnDepot 外部源。按 FnDepot V2 规范已发布版本不可同版本替换，正式签名版自 `1.2.45` 起编号。
 
-当前只能内部验证，禁止分发。商店门禁 `node scripts/build-fpk.mjs store` 和 `FNAB_STORE_CHECK=1 npm run build-fpk` 均应失败。任何已签名本地包同样受许可限制。默认构建输出到 dist/debug，文件名标记 unsigned-debug。不要重命名成正式包。
+默认构建输出到 `dist/debug/`（标记 `unsigned-debug`，仅限本地调试，不要重命名为正式包）。正式签名构建输出到 `dist/signed/`（`signed-local`），带风险确认的商店构建输出到 `dist/store/`（`store-signed`）。
 
 Linux 构建需 tar、OpenSSL 和支持 cert 的 fnpack。本次核对 1.3.4。Chrome 首次构建会在本机临时配置下导出 chrome://credits 到 .build/credits.html 并验证摘要。若环境不支持沙箱，请在支持沙箱的隔离构建机导出。摘要不符请核对浏览器版本、语言和原文，勿跳过检查。
 

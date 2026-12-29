@@ -17,7 +17,7 @@
 
 ## 安装
 
-1. 飞牛应用中心 → 手动安装 → 选择 `dist/debug/fn-agent-browser-<版本>-unsigned-debug.fpk`（未签名本地包；上架版需开发者证书签名）。
+1. 优先通过飞牛应用中心安装已签名的正式包 `fn-agent-browser-<版本>.fpk`；本地调试或手动安装签名包时，可选择 `dist/signed/fn-agent-browser-<版本>-signed-local.fpk`（开发调试可使用 `npm run build-fpk` 生成未签名调试包）。
 2. 安装会自动带上依赖 `nodejs_v22`。首次安装约 345MB 磁盘、158MB 包体（内含 Chrome for Testing 159，不联网下载）。
 3. 安装后在应用中心启动「Agent 浏览器」，桌面/手机打开即可。
 
@@ -120,16 +120,17 @@ JS
 npm test                 # 单元/集成测试
 npm run fetch-chromium   # 首次：下载 Chrome for Testing 159 到 vendor/chromium
 npm run build-sdk        # 首次：按锁定提交构建 ego-lite SDK 到 vendor/ego-sdk
-npm run build-fpk        # 生成 dist/debug/fn-agent-browser-<version>-unsigned-debug.fpk（未签名）
+npm run build-fpk        # 本地调试打包：dist/debug/fn-agent-browser-<version>-unsigned-debug.fpk
+npm run build-fpk -- signed  # 使用本机开发者证书签名打包：dist/signed/fn-agent-browser-<version>-signed-local.fpk
 ```
 
-从源码构建的完整说明（环境要求、固定版本、如何核对发布包）见 [`BUILD.md`](BUILD.md)。
+从源码构建的完整说明（环境要求、固定版本、如何核对发布包、商店风险确认参数）见 [`BUILD.md`](BUILD.md)。
 
-本地签名、结构检查和平台验签见 [BUILD.md](BUILD.md)。当前禁止商店分发。
+正式签名、结构检查和平台验签见 [`BUILD.md`](BUILD.md)；第三方许可风险与商店先例说明见 [`docs/DISTRIBUTION.md`](docs/DISTRIBUTION.md)。
 
-## 小范围内测
+## 使用验收
 
-内测范围、开通步骤、真机验收清单与安全边界见 [`docs/BETA.md`](docs/BETA.md)。
+开通步骤、真机验收清单与安全边界见 [`docs/BETA.md`](docs/BETA.md) 与 [`docs/QA.md`](docs/QA.md)。
 
 ## 常见问题
 

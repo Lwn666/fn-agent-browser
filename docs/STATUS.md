@@ -1,24 +1,24 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-28（+08:00；1.2.12 及更早的段落为历史记录）
+更新时间：2026-12-29（1.2.12 及更早的段落为历史记录）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.44**，包 `dist/debug/fn-agent-browser-1.2.44-unsigned-debug.fpk`（未签名调试包，已发布 `v1.2.44-rc.1`）。
-- 内测文档：`docs/BETA.md`（内测说明 1.2.44，含 QA 清单第 6 节）
+- 当前版本 **1.2.45**，签名构建产物为 `dist/signed/fn-agent-browser-1.2.45-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.45-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
+- 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.45）
 - 1.2.12：补安装引导 wizard/install 与卸载向导 wizard/uninstall（保留/删除数据），uninstall_init 停服务、uninstall_callback 按选择清理数据；1.2.11 处理了 1914 报告附带观察（跨宿主迟到回答串线等），已安装。
 - 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
-- 交付判定（测试轮询用）：`dist/debug/` 里有当前版本的 `fn-agent-browser-<版本>-unsigned-debug.fpk`、`应用目录 `version.txt`` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
+- 交付判定：有对应版本的签名包、`应用目录 version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
 - 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
 
 ## 怎么装/重启（开发侧）
 
-> **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/debug/fn-agent-browser-1.2.44-unsigned-debug.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
+> **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/signed/fn-agent-browser-1.2.45-signed-local.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
 
 ```bash
-node scripts/build-fpk.mjs
+npm run build-fpk -- signed
 sudo -n /usr/trim/bin/appcenter-cli stop fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/debug/fn-agent-browser-1.2.44-unsigned-debug.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/signed/fn-agent-browser-1.2.45-signed-local.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 # 注意：1.2.12 起有 wizard/uninstall，`appcenter-cli uninstall` 会提示从 Web UI 卸载
 # （Web/App 应用中心卸载时可选择保留数据或删除全部数据）
