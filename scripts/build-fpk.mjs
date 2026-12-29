@@ -59,11 +59,10 @@ function dirSize(dir) {
   return total;
 }
 
-function main() {
-  const args = process.argv.slice(2);
+export function parseBuild(args, env = {}, warn = console.warn) {
   let mode = "debug";
   let modeSeen = false;
-  let acceptRisk = process.env.FNAB_ACCEPT_REDISTRIBUTION_RISK === "1";
+  let acceptRisk = env.FNAB_ACCEPT_REDISTRIBUTION_RISK === "1";
   for (const arg of args) {
     if (arg === "--accept-redistribution-risk") {
       acceptRisk = true;
@@ -74,15 +73,20 @@ function main() {
       throw new Error("Usage: build-fpk.mjs [debug|signed|store] [--accept-redistribution-risk]");
     }
   }
-  if (mode === "store" || process.env.FNAB_STORE_CHECK === "1") {
+  if (mode === "store" || env.FNAB_STORE_CHECK === "1") {
     const notice = `Redistribution risk notice (${STORE_BLOCKERS.length} unconfirmed items):\n- ${STORE_BLOCKERS.join("\n- ")}\nSee docs/DISTRIBUTION.md`;
     if (!acceptRisk) {
       throw new Error(
         `${notice}\nRefusing to proceed without explicit risk acknowledgment. Re-run with --accept-redistribution-risk or FNAB_ACCEPT_REDISTRIBUTION_RISK=1.`,
       );
     }
-    console.warn(`WARNING: Proceeding with explicit redistribution risk acknowledgment.\n${notice}`);
+    warn(`WARNING: Proceeding with explicit redistribution risk acknowledgment.\n${notice}`);
   }
+  return mode;
+}
+
+function main() {
+  const mode = parseBuild(process.argv.slice(2), process.env);
   if (mode === "signed" || mode === "store") run("fnpack", ["cert", "status"]);
   for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium"]) {
     for (const entry of readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
@@ -238,4 +242,4 @@ function main() {
   console.log(`built ${target} (${mb(statSync(target).size)}; app payload ${mb(dirSize(app))})`);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

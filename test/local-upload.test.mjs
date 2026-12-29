@@ -139,14 +139,15 @@ test("upload paths are scoped to one caller and one round, with actionable error
   const state = createState({ stateFile: null });
   state.setAllowUploads(true);
   state.addSpace(createSpace({ id: 1, name: "test", profileId: "default", tabs: ["tab"] }));
-  let event, forwarded = 0;
+  let event, delivered, forwarded = 0;
   const cdp = {
     onEvent() {}, onSdkResponse() {}, onSdkSendError() {},
     onSdkMessage(fn) { event = fn; },
     async send() { return {}; },
-    forwardSdkMessage() { forwarded++; },
+    forwardSdkMessage(raw) { delivered = JSON.parse(raw).params.files[0]; forwarded++; },
   };
-  const bindings = createBindings({ cdp, state, allowLoopback: true, uploadRootsFor: key => [home + "/" + key] });
+  const staging = await createStaging(home + "/private", () => true);
+  const bindings = createBindings({ staging, cdp, state, allowLoopback: true, uploadRootsFor: key => [home + "/" + key] });
   const errors = [];
   const ctx = { caller: { kind: "local", uid: 11 }, sendToHost: m => {
     if (m.type === "cdpSendError") errors.push(m.message);
@@ -164,6 +165,11 @@ test("upload paths are scoped to one caller and one round, with actionable error
   await mkdir(home + "/uid:11");
   await writeFile(home + "/uid:11/own.fpk", "ok");
   await send(ctx, [home + "/uid:11/own.fpk"]);
+  assert.ok(delivered.startsWith(home + "/private/file-"));
+  await writeFile(home + "/uid:11/own.fpk", "changed");
+  assert.equal(await readFile(delivered, "utf8"), "ok");
+  await staging.stop();
+  await assert.rejects(readFile(delivered), { code: "ENOENT" });
   await symlink(home + "/uid:11/own.fpk", home + "/uid:11/sym");
   await link(home + "/uid:11/own.fpk", home + "/uid:11/hard");
   for (const name of ["sym", "hard", "../uid:11/own.fpk", "missing"]) {
@@ -210,4 +216,46 @@ test("live listing queries only visible profiles and never substitutes stale cou
   const cached = await list({ cachedOnly: true });
   assert.deepEqual(cached.value.taskSpaces.map(s => [s.id, s.tabInfoCached]), [[11, true]]);
   assert.deepEqual(probes, [["11", "Target.getTargets", 750]]);
+});
+
+test("global reservations, total receive limit and a separate completed queue lease", async t => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const staging = await createStaging(home + "/stage", () => true,
+    { maxBytes: 3, idleMs: 100, receiveMs: 160, queueMs: 500 });
+  const start = async (uid, size) => {
+    const socket = Object.assign(new EventEmitter(), {
+      write() {}, end(raw) { this.error = JSON.parse(raw).message; }, destroy() { this.emit("close"); },
+    });
+    const stage = staging(socket, { kind:"local", uid });
+    await stage.receive({ type:"stage", name:"fixture", size });
+    return { stage, socket };
+  };
+  const a = await start(11, 3);
+  assert.match((await start(12, 1)).socket.error, /capacity/);
+  const chunk = { type:"stageChunk", data:"YQ==" };
+  await delay(65); await a.stage.receive(chunk);
+  await delay(65); await a.stage.receive(chunk);
+  await delay(65);
+  assert.match(a.socket.error, /deadline/);
+  const b = await start(12, 1);
+  await b.stage.receive(chunk);
+  await delay(200);
+  assert.equal(await readFile(b.stage.take(), "utf8"), "a");
+  await staging.stop();
+  assert.deepEqual(await readdir(home + "/stage"), []);
+});
+
+test("snapshot refuses a changed source identity before allocating a lease", async t => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const staging = await createStaging(home + "/stage", () => true);
+  const source = home + "/source";
+  await writeFile(source, "verified");
+  const checked = { expected: source, stat: await stat(source, { bigint:true }) };
+  const { rename } = await import("node:fs/promises");
+  await rename(source, home + "/previous");
+  await writeFile(source, "replacement");
+  await assert.rejects(staging.snapshot(source, checked, 11), /invalid upload source/);
+  assert.deepEqual(await readdir(home + "/stage"), []);
 });

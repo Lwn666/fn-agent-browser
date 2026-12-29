@@ -384,13 +384,6 @@ async function main() {
       cdp, state, allowLoopback: loopbackAllowed,
       hasOverrides: (id) => bindingsRef?.hasSessionOverrides(id),
     });
-    const bindings = createBindings({ receiving: id => transfers?.receiving(id), idle, state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
-    bindingsRef = bindings;
-    // Route each CDP event to the caller that owns its page (browser-wide
-    // events are broadcast). Without this the bridge cannot tell whose event
-    // it is and would have to drop or guess.
-    cdp.setEventOwnerResolver(bindings.resolveEventOwner);
-
     // The app user owns the sockets, and remote agent scripts run as that user,
     // so "the app user itself" is not a local human: it must not be treated as
     // a trusted local caller (that would hand a remote token the local path).
@@ -400,7 +393,14 @@ async function main() {
       : undefined;
     const peerSecret = publicSocket ? randomBytes(24).toString("hex") : null;
     const staging = await createStaging(path.resolve(fnbHome(), "cli-staging"),
-      uid => state.allowUploads() && (!authorizePeer || authorizePeer(uid)));
+      uid => state.allowUploads() && (typeof uid === "string" || !authorizePeer || authorizePeer(uid)));
+    const bindings = createBindings({ staging, receiving: id => transfers?.receiving(id), idle, state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
+    bindingsRef = bindings;
+    // Route each CDP event to the caller that owns its page (browser-wide
+    // events are broadcast). Without this the bridge cannot tell whose event
+    // it is and would have to drop or guess.
+    cdp.setEventOwnerResolver(bindings.resolveEventOwner);
+
     bridge = createBridge({
       staging,
       idle,
@@ -539,7 +539,11 @@ async function main() {
       transfers = createTransfers({ viewer, state, idle, trimApi, defaultDownloadDir,
         root: path.join(fnbHome(), "manual-transfers") });
       gateway = createGateway({
-        onUploadPolicyChange: staging.policyChanged,
+        onUploadPolicyChange: async (removed = []) => {
+          const keys = removed.filter(uid => authorizePeer && !authorizePeer(uid)).map(uid => "uid:" + uid);
+          for (const key of keys) bridge.forgetCaller(key);
+          await Promise.all([staging.policyChanged(), ...keys.map(key => bindingsRef.cleanupSpacesForCaller(key))]);
+        },
         transfers,
         idle,
         state,
@@ -569,7 +573,7 @@ async function main() {
           try { if (bridge && typeof bridge.forgetCaller === "function") bridge.forgetCaller(revokedKey); } catch { /* ignore */ }
           // Remove only the revoked token's task spaces. A profile may be shared
           // with a local caller, so never delete spaces owned by someone else.
-          await bindingsRef.cleanupSpacesForCaller(revokedKey);
+          await Promise.all([staging.revoke(revokedKey), bindingsRef.cleanupSpacesForCaller(revokedKey)]);
           if (state.profileTokenBound(profileId)) return;
           if (state.spaces().some((s) => s.profileId === profileId)) return;
           await cdp.remove(profileId);

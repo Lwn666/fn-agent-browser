@@ -3491,7 +3491,13 @@
   if ($("navReloadHeader")) $("navReloadHeader").addEventListener("click", function () { navAction(session && session.nav && session.nav.loading ? "stop" : "reload"); });
   if ($("addrReloadMobile")) $("addrReloadMobile").addEventListener("click", function () { navAction(session && session.nav && session.nav.loading ? "stop" : "reload"); });
   if ($("fsQuickBtn")) $("fsQuickBtn").addEventListener("click", function () { $("fsBtn").click(); });
-  if ($("newTabQuick")) $("newTabQuick").addEventListener("click", function () { $("homeBtn").click(); });
+  if ($("newTabQuick")) $("newTabQuick").addEventListener("click", function () { navAction("new"); });
+  document.addEventListener("keydown", function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat || e.isComposing ||
+        !/^[tT]$/.test(e.key) || topDialog() || !isUserControl() || $("newTabQuick").disabled) return;
+    e.preventDefault();
+    navAction("new");
+  });
   if ($("filesQuickBtn")) $("filesQuickBtn").addEventListener("click", function () {
     var space = selectedSpace();
     if (!isUserControl() || !space || this.hidden) return;
@@ -3539,7 +3545,19 @@
     var menu = topDialog() === $("morePanel");
     if (!menu && (topDialog() || document.activeElement === $("address") || pointers.size)) return;
     owner.checking = true;
-    var ticket = focusTicket;
+    var ticket = focusTicket, target = owner.target;
+    if (!menu && $("navBackHeader").offsetWidth && !owner.navChecking) {
+      owner.navChecking = true;
+      api("space/" + owner.id + "/nav", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ action:"status", targetId:target })
+      }).then(function (nav) {
+        if (session === owner && owner.target === target && isUserControl()) {
+          owner.nav = nav;
+          updateActions();
+        }
+      }).catch(function () {}).finally(function () { owner.navChecking = false; });
+    }
     try {
       var data = await api("space/" + owner.id + (menu ? "/nav" : "/focus"), {
         method:"POST", headers:{"Content-Type":"application/json"},
@@ -4803,7 +4821,7 @@
           if ((key === "extraUids" || key.startsWith("uid:")) && drafts.get(key) === value) drafts.delete(key);
         });
         if (sheetTab === "auth") renderSheet();
-        toast("授权已保存");
+        toast(d.cleanupFailed ? "授权已保存，任务清理未完成" : "授权已保存");
       })
       .catch(function (e) { toast(e.message); })
       .finally(function () { if ($("saveAuth")) $("saveAuth").disabled = false; });
@@ -4949,7 +4967,7 @@
           directoryDraft = null;
           directoryError = "";
         }
-        toast(d.downloadDir ? "已保存：下载目录 " + d.downloadDir : "已保存");
+        toast(d.cleanupFailed ? "已保存，文件清理未完成" : d.downloadDir ? "已保存：下载目录 " + d.downloadDir : "已保存");
         updateDirectoryStatus();
         renderSharedPathList();
         if (typeof done === "function") done(d);

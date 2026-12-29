@@ -296,3 +296,55 @@ test("CDP explicitly closes pending calls and reclaims abandoned SDK targets", a
   await assert.rejects(pending, /connection closed/);
   assert.equal(closes, 1);
 });
+
+test("revoking a UID aborts its active and queued rounds only", { timeout }, async t => {
+  const started = Promise.withResolvers(), gate = Promise.withResolvers();
+  const calls = [];
+  const { bridge, socketPath } = await startBridge(t, {
+    authorizePeer: uid => [11, 12].includes(uid),
+    async handleEgoCall({ args }, ctx) {
+      calls.push(args[0]);
+      if (args[0] === "first") { started.resolve(ctx.signal); await gate.promise; }
+      return { ok: true };
+    },
+  });
+  const run = (uid, script) => {
+    const client = connect(socketPath);
+    client.send({ type: "peer", uid });
+    client.send({ type: "run", script });
+    return client;
+  };
+  const first = run(11, "first");
+  const signal = await started.promise;
+  const queued = run(11, "queued");
+  queued.send({ type: "ping" });
+  assert.equal((await queued.read()).type, "pong");
+  const closed = Promise.all([first, queued].map(c => once(c.socket, "close")));
+  const other = run(12, "other");
+  bridge.forgetCaller("uid:11");
+  assert.ok(signal.aborted);
+  gate.resolve();
+  await closed;
+  assert.equal((await other.read()).code, 0);
+  assert.deepEqual(calls, ["first", "other"]);
+});
+
+test("CDP isolates listeners and answers failed writes and disconnects once per owner", () => {
+  let receive, close, id;
+  const conn = new CdpConnection({
+    setHandlers(fn, end) { receive = fn; close = end; },
+    send(raw) { id = JSON.parse(raw).id; if (JSON.parse(raw).method === "fail") throw Error("synthetic"); },
+  });
+  const replies = [];
+  for (const register of ["onEvent", "onSdkResponse", "onSdkMessage"]) conn[register](() => { throw Error("observer"); });
+  conn.onSdkMessage((raw, owner) => replies.push([JSON.parse(raw).id, owner, !!JSON.parse(raw).error]));
+  const send = (id, method) => conn.forwardSdkMessage(JSON.stringify({ id, method }), { callerKey: "uid:" + id });
+  send(1, "fail");
+  receive(JSON.stringify({ id, result: {} }));
+  send(2, "ok");
+  receive(JSON.stringify({ id, result: {} }));
+  receive('{"method":"event"}');
+  send(3, "pending");
+  close(); close();
+  assert.deepEqual(replies, [[1,"uid:1",true],[2,"uid:2",false],[undefined,null,false],[3,"uid:3",true]]);
+});
