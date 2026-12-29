@@ -18,11 +18,32 @@ export async function createStaging(root, allowed, {
   }
   const active = new Map();
   let reserved = 0, count = 0;
-  function reserve(size) {
+  const usage = new Map();
+  function reserve(key, size, snapshot = false) {
+    const user = usage.get(key) || { bytes: 0, copies: 0, cli: 0, copyBytes: 0 };
+    if (!snapshot && user.cli >= 4) throw new Error("upload staging slot busy");
+    // Reserve room for other callers and leave a CLI allowance even at the snapshot limit.
+    if (user.bytes + size > 1024 ** 3 ||
+        (snapshot && (user.copies >= 24 || user.copyBytes + size > 768 * 1024 ** 2)))
+      throw new Error("upload staging caller capacity exhausted");
     if (count >= 64 || size > maxBytes - reserved) throw new Error("upload staging capacity exhausted");
     reserved += size;
     count++;
-    return () => { reserved -= size; count--; };
+    usage.set(key, user);
+    function account(delta) {
+      user.bytes += delta * size;
+      if (snapshot) {
+        user.copies += delta;
+        user.copyBytes += delta * size;
+      } else user.cli += delta;
+    }
+    account(1);
+    return () => {
+      reserved -= size;
+      count--;
+      account(-1);
+      if (!user.cli && !user.copies) usage.delete(key);
+    };
   }
 
   // Open once, verify the descriptor against the permitted physical path,
@@ -52,7 +73,7 @@ export async function createStaging(root, allowed, {
       const size = Number(before.size);
       signal?.throwIfAborted();
       if (!allowed(key)) throw new Error("upload unavailable");
-      release = reserve(size);
+      release = reserve(key, size, true);
       const slots = active.get(key) || new Set();
       slots.add(cancel);
       active.set(key, slots);
@@ -155,11 +176,10 @@ export async function createStaging(root, allowed, {
           timer = setTimeout(() => fail("upload staging timed out"), idleMs).unref();
           if (msg.type === "stage" && !dir) {
             const slots = active.get(caller.uid) || new Set();
-            if (slots.size >= 4) throw new Error("upload staging slot busy");
             if (typeof msg.name !== "string" || !msg.name || /[\\/\x00-\x1f]/.test(msg.name) ||
                 [".",".."].includes(msg.name) || !Number.isSafeInteger(msg.size) || msg.size < 0 ||
                 msg.size > 512 * 1024 ** 2) throw new Error("invalid upload name or size (maximum 512 MiB)");
-            release = reserve(msg.size);
+            release = reserve(caller.uid, msg.size);
             deadline = setTimeout(() => fail("upload receive deadline exceeded"), receiveMs).unref();
             slots.add(cancel);
             active.set(caller.uid, slots);

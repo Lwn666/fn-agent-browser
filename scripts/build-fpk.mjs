@@ -5,7 +5,7 @@
 import { checkPackage } from "./check-fpk.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { realpathSync, lstatSync, cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHROMIUM_VERSION, CHROME_SHA256 } from "./fetch-chromium.mjs";
@@ -73,7 +73,9 @@ export function parseBuild(args, env = {}, warn = console.warn) {
       throw new Error("Usage: build-fpk.mjs [debug|signed|store] [--accept-redistribution-risk]");
     }
   }
-  if (mode === "store" || env.FNAB_STORE_CHECK === "1") {
+  if (!["", "0", "1", "true", "false"].includes(env.FNAB_STORE_CHECK ?? ""))
+    throw new Error("Invalid FNAB_STORE_CHECK");
+  if (mode === "store" || ["1", "true"].includes(env.FNAB_STORE_CHECK)) {
     const notice = `Redistribution risk notice (${STORE_BLOCKERS.length} unconfirmed items):\n- ${STORE_BLOCKERS.join("\n- ")}\nSee docs/DISTRIBUTION.md`;
     if (!acceptRisk) {
       throw new Error(
@@ -85,16 +87,29 @@ export function parseBuild(args, env = {}, warn = console.warn) {
   return mode;
 }
 
+export function checkInputs(dir) {
+  if (!lstatSync(dir).isDirectory()) throw new Error("Unsafe package directory");
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if ((!entry.isFile() && !entry.isDirectory()) ||
+        /\.(key|pem|pfx|p12|crt|csr|der|p8|jks|keystore|cer|pkcs8)(\.|$)/i.test(entry.name))
+      throw new Error("Links and signing material forbidden in package inputs: " + entry.name);
+    if (entry.isDirectory()) checkInputs(path.join(dir, entry.name));
+  }
+}
+
 function main() {
   const mode = parseBuild(process.argv.slice(2), process.env);
-  if (mode === "signed" || mode === "store") run("fnpack", ["cert", "status"]);
-  for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium"]) {
-    for (const entry of readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })) {
-      if (entry.isSymbolicLink() || /\.(key|pem|pfx|p12|crt|csr)$/i.test(entry.name)) {
-        throw new Error("Links and signing material forbidden in package inputs");
-      }
-    }
+  for (const name of ["src", "web", "fpk", "vendor", "vendor/ego-sdk", "vendor/chromium", "skill",
+    "fnab-mcp.mjs", "docs", "licenses", "LICENSE", "BUILD.md", "README.md", ".build", "vendor/ego-lite",
+    "vendor/ego-lite/package", "vendor/ego-lite/package/ego-browser", "vendor/ego-lite/package/ego-browser/node_modules",
+    "vendor/ego-lite/package/ego-browser/node_modules/acorn"]) {
+    if (lstatSync(path.join(root, name), { throwIfNoEntry:false })?.isSymbolicLink())
+      throw new Error("Linked package input: " + name);
   }
+  for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium", "skill", "docs", "licenses",
+    "vendor/ego-lite/package/ego-browser/node_modules/acorn"]) checkInputs(path.join(root, dir));
+  if (lstatSync(path.join(root, ".build/credits.html"), { throwIfNoEntry:false })?.isSymbolicLink())
+    throw new Error("Linked credits file");
   const manifest = readFileSync(path.join(root, "fpk/manifest"), "utf8");
   const version = (manifest.match(/^version\s*=\s*(\S+)/m) || [])[1] || "0.0.0";
   // C8: release hygiene — the changelog must start with this version and must
@@ -220,14 +235,13 @@ function main() {
   run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin"), path.join(app, "licenses"), path.join(app, "docs")]);
   run("chmod", ["+x", path.join(app, "bin/fn-agent-browser"), path.join(app, "src/fpk/peercred-proxy.py")]);
 
-  for (const name of readdirSync(stage, { recursive: true })) {
-    if (/\.(key|pem|pfx|p12|crt|csr)$/i.test(name)) throw new Error("Signing material forbidden in payload");
-  }
+  checkInputs(stage);
   const outputDir = path.join(dist, mode);
   mkdirSync(outputDir, { recursive: true });
   const out = path.join(root, ".build/fn-agent-browser.fpk");
   rmSync(out, { force: true });
   const packMode = mode === "debug" ? "debug" : "signed";
+  if (packMode === "signed") run("fnpack", ["cert", "status"]);
   run("fnpack", ["build", "-d", stage, ...(packMode === "debug" ? ["--nosign"] : [])], { cwd: path.dirname(out) });
   checkPackage(out, packMode);
   const suffix = mode === "debug" ? "unsigned-debug" : mode === "store" ? "store-signed" : "signed-local";
@@ -242,4 +256,4 @@ function main() {
   console.log(`built ${target} (${mb(statSync(target).size)}; app payload ${mb(dirSize(app))})`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

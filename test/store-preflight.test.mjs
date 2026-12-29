@@ -1,7 +1,7 @@
-import { parseBuild } from "../scripts/build-fpk.mjs";
+import { parseBuild, checkInputs } from "../scripts/build-fpk.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
+import { symlinkSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -22,7 +22,7 @@ function setup(t) {
   return { dir, root, hook, stateFile: join(dir, "state.json") };
 }
 
-test("fresh install and upgrade preserve profile, credentials, consent and restrictive defaults", async t => {
+test("fresh install and upgrade preserve state, token and authorization and restrictive defaults", async t => {
   const { dir, hook, stateFile } = setup(t);
   hook("install_init"); hook("install_callback");
   const old = process.env.FNAB_PREVIOUS_STATE ? await import(process.env.FNAB_PREVIOUS_STATE) : { createState };
@@ -54,6 +54,7 @@ test("uninstall keeps data by default and deletes only private files on request"
   for (const name of ["state.json", ".hidden", "..hidden"]) writeFileSync(join(dir, name), "data");
   // Exercise an isolated copy without touching the host CLI link.
   const source = readFileSync("fpk/cmd/uninstall_callback", "utf8");
+  assert.ok(source.includes("LINK=/usr/local/bin/fn-agent-browser"));
   const run = action => {
     const result = spawnSync("bash", ["-c", source.replace("LINK=/usr/local/bin/fn-agent-browser", "LINK=" + shared)], {
       env: { PATH: "/usr/bin:/bin", TRIM_PKGVAR: dir, wizard_data_action: action },
@@ -86,7 +87,7 @@ test("store gate warns and requires explicit confirmation flag, unknown build fl
 test("stale watchdog pid never terminates an unrelated process", async t => {
   const { dir, root } = setup(t);
   const { spawn } = await import("node:child_process");
-  const child = spawn("sleep", ["30"]);
+  const child = spawn("sleep", ["30"], { argv0: join(dir, "watchdog.enabled") });
   t.after(() => child.kill());
   writeFileSync(join(dir, "watchdog.pid"), String(child.pid));
   mkdirSync(join(root, "src"));
@@ -103,4 +104,68 @@ test("file badge label is rendered as text node, never concatenated into innerHT
   const html = readFileSync("web/index.html", "utf8");
   assert.ok(!/bEl\.innerHTML\s*=\s*libIcon\([^)]*\)\s*\+\s*badge\.label/.test(html));
   assert.match(html, /bEl\.appendChild\(document\.createTextNode\(badge\.label\)\)/);
+});
+
+test("direct and linked store CLI fail before fnpack, imports stay inert", t => {
+  const { root, dir } = setup(t);
+  const script = join(process.cwd(), "scripts/build-fpk.mjs");
+  const link = join(root, "build.mjs");
+  symlinkSync(script, link);
+  for (const file of [script, link]) {
+    const result = spawnSync(process.execPath, [file, "store"], { env:{ HOME:root, PATH:dir } });
+    assert.equal(result.status, 1);
+    assert.match(String(result.stderr), /Redistribution risk notice/);
+  }
+  assert.equal(spawnSync(process.execPath, ["-e", 'import("./scripts/build-fpk.mjs")'], { env:{ HOME:root, PATH:dir } }).status, 0);
+  assert.throws(() => parseBuild([], { FNAB_STORE_CHECK:"true" }), /Redistribution/);
+  assert.equal(parseBuild(["store"], { FNAB_ACCEPT_REDISTRIBUTION_RISK:"1" }, () => {}), "store");
+  writeFileSync(join(dir, "fixture.KEY.bak"), "dummy");
+  assert.throws(() => checkInputs(dir), /signing material/);
+  symlinkSync(dir, join(root, "linked"));
+  assert.throws(() => checkInputs(join(root, "linked")), /Unsafe/);
+  assert.throws(() => checkInputs(root), /Links/);
+});
+
+test("package checks reject stale inner versions, links and synthetic signature metadata", t => {
+  const { root, dir } = setup(t);
+  const app = join(root, "inner"), file = join(root, "fixture.fpk");
+  const put = (base, name, data = "fixture") => {
+    const path = join(base, name);
+    mkdirSync(join(path, ".."), { recursive:true });
+    writeFileSync(path, data, { mode:0o755 });
+  };
+  const tar = (base, output) => {
+    const result = spawnSync("tar", ["-czf", output, "-C", base, "."]);
+    assert.equal(result.status, 0, String(result.stderr));
+  };
+  put(dir, "manifest", "appname = fn-agent-browser\nversion = 1.2.47");
+  for (const name of ["ICON.PNG", "cmd/main"]) put(dir, name);
+  for (const name of ["www/index.html", "src/bridge/main.mjs", "vendor/ego-sdk/index.js",
+    "vendor/chromium/chrome", "bin/fn-agent-browser"]) put(app, name);
+  const pack = () => { tar(app, join(dir, "app.tgz")); tar(dir, file); };
+  put(app, "version.txt", "1.2.47");
+  pack();
+  checkPackage(file, "debug");
+  const manifest = readFileSync(join(dir, "manifest"), "utf8");
+  put(dir, "manifest", manifest + "\nchecksum = incorrect");
+  pack();
+  assert.throws(() => checkPackage(file, "debug"), /checksum mismatch/);
+  put(dir, "manifest", manifest);
+  put(app, "version.txt", "1.2.46");
+  pack();
+  assert.throws(() => checkPackage(file, "debug"), /version mismatch/);
+  put(app, "version.txt", "1.2.47");
+  symlinkSync("version.txt", join(app, "linked"));
+  pack();
+  assert.throws(() => checkPackage(file, "debug"), /unsafe or duplicate/);
+  rmSync(join(app, "linked"));
+  put(dir, "META-INF/signature.json", "[]");
+  pack();
+  assert.throws(() => checkPackage(file, "debug"));
+  assert.throws(() => checkPackage(file, "signed"), { code:"ERR_ASSERTION", message:"META-INF/signature.json" });
+  put(dir, "META-INF/signature.json", '{"fixture":true}');
+  put(dir, "META-INF/checksums.json", '{"fixture":true}');
+  put(dir, "META-INF/developer.crt", "invalid fixture");
+  pack();
+  assert.throws(() => checkPackage(file, "signed"), /openssl/);
 });

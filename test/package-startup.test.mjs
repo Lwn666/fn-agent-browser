@@ -59,6 +59,7 @@ test("package rejects an occupied service port before enabling watchdog", async 
   const app = await makeHome();
   t.after(() => stopBridge(app));
   for (const dir of ["src", "vendor"]) await symlink(root + dir, app + "/" + dir);
+  await writeFile(app + "/bridge.pid", "999999");
   const server = net.createServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -68,7 +69,7 @@ test("package rejects an occupied service port before enabling watchdog", async 
   await assert.rejects(promisify(execFile)("bash", [root + "fpk/cmd/main", "start"], { env }), { code: 1 });
   assert.match(await readFile(app + "/error", "utf8"), new RegExp(port + " 已被占用"));
   assert.ok(server.listening);
-  for (const file of ["app.pid", "watchdog.enabled"]) await assert.rejects(stat(app + "/" + file), { code: "ENOENT" });
+  for (const file of ["app.pid", "bridge.pid", "watchdog.enabled"]) await assert.rejects(stat(app + "/" + file), { code: "ENOENT" });
 });
 
 test("startup polls beyond 20s and escalates a stalled child without an unbounded wait", async t => {
@@ -118,4 +119,30 @@ setTimeout(() => {
   await run("start");
   await run("status");
   assert.ok((await stat(app + "/watchdog.enabled")).isFile());
+});
+
+test("package applies public and private socket modes and ignores a stopped watchdog restart", { timeout:45000 }, async t => {
+  const app = await makeHome(), data = await makeHome();
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  for (const dir of ["src", "vendor"]) await symlink(root + dir, app + "/" + dir);
+  const server = net.createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  const env = { PATH:"/usr/bin:/bin", TRIM_APPDEST:app, TRIM_PKGVAR:data,
+    FNAB_NODE_BIN:process.execPath, FNAB_REMOTE_HOST:"127.0.0.1", FNAB_REMOTE_PORT:String(port) };
+  const run = (...args) => promisify(execFile)("bash", ["fpk/cmd/main", ...args], { env, timeout:30000 });
+  t.after(async () => { await run("stop"); await stopBridge(data); await stopBridge(app); });
+  await run("start");
+  await run("status");
+  const watchdog = (await readFile(data + "/watchdog.pid", "utf8")).trim();
+  for (const [file, mode] of [[app + "/run", 0o755], [app + "/run/bridge.sock", 0o666],
+    [app + "/app.sock", 0o660], [data + "/run", 0o700], [data + "/bridge.log", 0o600]]) {
+    assert.equal((await stat(file)).mode & 0o777, mode, file);
+  }
+  await run("stop");
+  await run("watchdog-start", watchdog);
+  await assert.rejects(run("status"), { code:3 });
+  await assert.rejects(stat(data + "/watchdog.enabled"), { code:"ENOENT" });
 });

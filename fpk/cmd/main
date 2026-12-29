@@ -35,12 +35,16 @@ INTERNAL_SOCKET="$DATA_DIR/run/internal.sock"
 mkdir -p "$DATA_DIR" "$DATA_DIR/run" "$APP_DIR/run" 2>/dev/null || true
 # S-M4: the private data socket dir is 0700; only the public proxy dir stays
 # traversable for authorized callers.
-if [ -L "$LOG_FILE" ] || { [ -f "$LOG_FILE" ] && ! chmod 600 "$LOG_FILE"; }; then
+if [ -L "$LOG_FILE" ] || { [ -e "$LOG_FILE" ] && [ ! -f "$LOG_FILE" ]; } || { [ -f "$LOG_FILE" ] && ! chmod 600 "$LOG_FILE"; }; then
     echo "Cannot secure bridge log" >&2
     case "$1" in stop|status) LOG_FILE=/dev/null ;; *) exit 1 ;; esac
 fi
-chmod 700 "$DATA_DIR/run" 2>/dev/null || true
-chmod 755 "$APP_DIR/run" 2>/dev/null || true
+secure_socket_dirs() {
+    [ ! -L "$DATA_DIR/run" ] && [ ! -L "$APP_DIR/run" ] || return 1
+    chmod 700 "$DATA_DIR/run" || return 1
+    # In a single-directory development install, keep the private mode.
+    [ "$DATA_DIR/run" -ef "$APP_DIR/run" ] || chmod 755 "$APP_DIR/run"
+}
 
 log_msg() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null || true
@@ -58,9 +62,13 @@ fail() {
 
 pid_is_bridge() {
     p="$1"
-    [ -n "$p" ] || return 1
+    [[ "$p" =~ ^[1-9][0-9]*$ ]] || return 1
     [ -r "/proc/$p/cmdline" ] || return 1
-    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -Fq "$APP_DIR/src/bridge/main.mjs"
+    local -a argv
+    mapfile -d '' -t argv < "/proc/$p/cmdline" || return 1
+    # A configured shebang runtime adds its own path before the bridge script.
+    [[ ( /proc/$p/exe -ef "$NODE_BIN" && "${argv[1]}" == "$APP_DIR/src/bridge/main.mjs" ) ||
+       ( "${argv[1]}" == "$NODE_BIN" && "${argv[2]}" == "$APP_DIR/src/bridge/main.mjs" ) ]]
 }
 
 is_running() {
@@ -82,6 +90,8 @@ start_process() {
         fail "app files incomplete: $APP_DIR"
         return 1
     fi
+    secure_socket_dirs || { fail "Cannot secure socket directories"; return 1; }
+    rm -f "$DATA_DIR/bridge.pid" || return 1
     log_msg "starting: app_dir=$APP_DIR node=$NODE_BIN uid=$(id -u)"
     rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
     FNAB_HOME="$DATA_DIR" \
@@ -92,7 +102,7 @@ start_process() {
     FNAB_REMOTE_PORT="${FNAB_REMOTE_PORT:-18770}" \
     FNAB_REMOTE_HOST="${FNAB_REMOTE_HOST:-}" \
     PATH="/var/apps/nodejs_v22/target/bin:$PATH" \
-        nohup "$NODE_BIN" "$APP_DIR/src/bridge/main.mjs" </dev/null >> "$LOG_FILE" 2>&1 &
+        nohup "$NODE_BIN" "$APP_DIR/src/bridge/main.mjs" 9>&- </dev/null >> "$LOG_FILE" 2>&1 &
     child=$!
     echo "$child" > "$PID_FILE"
     i=0
@@ -141,7 +151,11 @@ start_process() {
 pid_is_watchdog() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "/proc/$1/cmdline" ] || return 1
-    tr '\0' '\n' < "/proc/$1/cmdline" | grep -Fxq -- "$WATCHDOG_ENABLED"
+    local -a argv
+    [[ /proc/$1/exe -ef /proc/$$/exe ]] || return 1
+    mapfile -d '' -t argv < "/proc/$1/cmdline" || return 1
+    [[ "${argv[1]}" == -c && "${argv[3]}" == _ && "${argv[5]}" == "$WATCHDOG_ENABLED" &&
+       "${argv[6]}" == "$PID_FILE" && "${argv[8]}" == "$APP_DIR/src/bridge/main.mjs" ]]
 }
 
 start_watchdog() {
@@ -163,9 +177,9 @@ start_watchdog() {
                 continue
             fi
             echo "$(date "+%Y-%m-%d %H:%M:%S") - watchdog: bridge not running, restarting" >> "$log"
-            "$self" start >> "$log" 2>&1 || true
+            "$self" watchdog-start "$$" >> "$log" 2>&1 || true
         done
-    ' _ "$SCRIPT_DIR/$(basename -- "$0")" "$WATCHDOG_ENABLED" "$PID_FILE" "$LOG_FILE" "$APP_DIR/src/bridge/main.mjs" </dev/null >/dev/null 2>&1 &
+    ' _ "$SCRIPT_DIR/$(basename -- "$0")" "$WATCHDOG_ENABLED" "$PID_FILE" "$LOG_FILE" "$APP_DIR/src/bridge/main.mjs" 9>&- </dev/null >/dev/null 2>&1 &
     echo $! > "$WATCHDOG_FILE"
 }
 
@@ -202,11 +216,26 @@ stop_process() {
     # on the deleted sockets; kill them by their socket arguments.
     if [ -n "$GATEWAY_SOCKET" ]; then pkill -f "peercred-proxy.py .*${GATEWAY_SOCKET}" 2>/dev/null || true; fi
     if [ -n "$PUBLIC_SOCKET" ]; then pkill -f "peercred-proxy.py .*${PUBLIC_SOCKET}" 2>/dev/null || true; fi
-    rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
+    rm -f "$GATEWAY_SOCKET"
+    [ -L "$APP_DIR/run" ] || rm -f "$PUBLIC_SOCKET"
+    [ -L "$DATA_DIR/run" ] || rm -f "$INTERNAL_SOCKET"
     return 0
 }
 
+# Serialize lifecycle changes. A queued watchdog must still own its flag
+# after taking the lock. Neither long-lived child inherits descriptor 9.
 case "$1" in
+    start|stop|restart|watchdog-start)
+        exec 9>"$DATA_DIR/lifecycle.lock" || exit 1
+        flock -w 110 9 || exit 1
+        ;;
+esac
+case "$1" in
+    watchdog-start)
+        [ -f "$WATCHDOG_ENABLED" ] && [ "$(cat "$WATCHDOG_FILE")" = "$2" ] &&
+            pid_is_watchdog "$2" || exit 0
+        start_process
+        ;;
     start)
         start_process
         ;;
