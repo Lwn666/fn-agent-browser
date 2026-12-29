@@ -76,7 +76,7 @@ JS
 
 - 远程端口（18770）默认只绑定 `127.0.0.1`；在「设置 → 安全」打开「允许局域网访问远程端口」后才会监听 `0.0.0.0`（明文 TCP、无 TLS，可随时关回）。**只在内网使用**；外网访问用 SSH 隧道（`ssh -L 18770:127.0.0.1:18770 nas`）或 Tailscale/WireGuard。
 - 持有远程令牌的 Agent 可以在 NAS 上运行 Node 脚本，但宿主进程运行在独立的用户+网络命名空间里（`unshare -rn`）并受 Node 权限模型限制：**不能直连网络**（访问网页只能通过策略受控的浏览器）、读不到应用私有数据（`state.json`/`audit.log`）、Chrome Profile 与 `/etc/passwd`、不能起子进程。仍只把令牌发给可信的 Agent，不用时及时吊销。
-- **已知边界（1.2.46）**：回环拦截在 Node 侧与 Chrome 侧各自解析 DNS，理论上仍受 DNS rebinding（同一域名先后解析到公网/127.0.0.1）影响；浏览器新 iframe/popup 在 `Fetch.enable` 生效前存在极短的初始请求竞态，字面量 `file://`/`127.*` 仍由 `Network.setBlockedURLs` 拦截。远程宿主的网络隔离依赖内核允许 `unshare -rn`；不可用时会在日志与 `bridgeInfo().networkIsolated` / 设置页给出降级提示。远程宿主运行在独立用户+网络命名空间与 Node 权限模型下，但不能读取宿主机文件系统、不能起子进程；文件型 Unix socket 不受 unshare/--permission 限制，因此 `TRIM_API_TOKEN` 等敏感环境变量已在 1.2.31 从宿主/Chrome/MCP 环境中剔除。
+- **已知边界（1.2.48）**：回环拦截在 Node 侧与 Chrome 侧各自解析 DNS，理论上仍受 DNS rebinding（同一域名先后解析到公网/127.0.0.1）影响；浏览器新 iframe/popup 在 `Fetch.enable` 生效前存在极短的初始请求竞态，字面量 `file://`/`127.*` 仍由 `Network.setBlockedURLs` 拦截。远程宿主的网络隔离依赖内核允许 `unshare -rn`；不可用时会在日志与 `bridgeInfo().networkIsolated` / 设置页给出降级提示。远程宿主运行在独立用户+网络命名空间与 Node 权限模型下，但不能读取宿主机文件系统、不能起子进程；文件型 Unix socket 不受 unshare/--permission 限制，因此 `TRIM_API_TOKEN` 等敏感环境变量已在 1.2.31 从宿主/Chrome/MCP 环境中剔除。
 - 面板创建的每个远程令牌都会新建独立浏览器环境（独立 user-data-dir 与 Chrome 进程），看不到默认环境的登录态；仅当通过 API 将多个令牌绑定到同一已有 `profileId` 时才共享该环境的 Cookie/登录态（令牌页会标记「共享」）。本机也可在「安全 → 浏览器环境」新建多个环境，用 `createTaskSpace(name, { profileId })` 指定。
 - 浏览器默认拦截回环地址、链路本地元数据地址与 `file://`/`chrome://`/`view-source:` 等本地协议；下载/上传默认拒绝，由管理员开关控制。
 - 截图/PDF 等文件：本机调用方写入 NAS 上 `shots/`；远程调用方默认返回 base64，显式 `path` 只能写自己的输出目录。

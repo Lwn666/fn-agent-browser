@@ -1,4 +1,4 @@
-# 1.2.46 第三方许可、商店先例与再分发风险记录
+# 1.2.48 第三方许可、商店先例与再分发风险记录
 
 当前**未取得 Google 或飞牛对以下两项第三方组件的书面再分发授权**。根据维护者决策，`1.2.45` 保留现有 Chrome for Testing 内核与 `@trimjs/web-app` 桥接 SDK，并由维护者在知悉残留风险的前提下承担提交审核风险。`scripts/build-fpk.mjs` 的 `store` 模式与 `FNAB_STORE_CHECK=1` 会输出完整风险提示；默认拒绝继续，仅在显式传入 `--accept-redistribution-risk`（或 `FNAB_ACCEPT_REDISTRIBUTION_RISK=1`）时允许继续打包，其余签名、密钥排除、哈希与完整性校验全部保留。
 
@@ -167,7 +167,7 @@ Best regards,
 
 感谢支持！
 [开发者名称 / 联系邮箱]
-[应用名：fn-agent-browser / 当前版本：1.2.46]
+[应用名：fn-agent-browser / 当前版本：1.2.48]
 ```
 
 ## 1.2.44–1.2.45 复核与官方条款更新（2026-12-28 / 2026-12-29）

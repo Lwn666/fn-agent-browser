@@ -9,8 +9,9 @@ import { CdpConnection } from "./cdp.mjs";
  * the app answering every round with "CDP connection closed" until someone
  * restarts the whole package (finding G17).
  */
-export function createCdpHub({ launch, onRestart = null, onLost = null, retryDelayMs = 1000, maxRetries = 5 }) {
+export function createCdpHub({ launch, onReady = null, onRestart = null, onLost = null, retryDelayMs = 1000, maxRetries = 5 }) {
   let conn = null;
+  let hasConnected = false;
   let closing = false;
   let ownerResolver = null;
   let recovering = null;
@@ -24,6 +25,7 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
 
   function attach(connection) {
     conn = connection;
+    hasConnected = true;
     if (ownerResolver && connection.setEventOwnerResolver) connection.setEventOwnerResolver(ownerResolver);
     for (const fn of listeners.event) connection.onEvent(fn);
     for (const fn of listeners.sdk) connection.onSdkMessage(fn);
@@ -55,8 +57,10 @@ export function createCdpHub({ launch, onRestart = null, onLost = null, retryDel
             next.close();
             return;
           }
+          const restarted = hasConnected;
           attach(next);
-          if (onRestart) onRestart(chrome);
+          if (onReady) onReady(chrome);
+          if (restarted && onRestart) onRestart(chrome);
           return;
         } catch (error) {
           if (closing) return;
