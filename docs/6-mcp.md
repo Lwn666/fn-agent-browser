@@ -59,7 +59,7 @@ claude mcp add --transport http fn-agent-browser http://<NAS-IP>:18771/mcp \
 ## 2. 工具清单
 
 页面级工具都需要 `space`（任务空间名，先 `create_task_space`），`page` 默认 `"p1"`
-（标签不存在时会自动 `newPage()` 并在结果里返回实际标签）。
+（标签不存在时会复用该空间的第一页，并在结果里返回实际标签；仅当空间没有任何页面时才 `newPage()`）。
 
 **只读（默认开）**
 
@@ -132,6 +132,6 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 
 - `set_user_agent`：参数 `{ space, preset? | userAgent?, applyViewport?, reload? }`；预设 `default`、`desktop-chrome`、`desktop-safari`、`macos-chrome`、`linux-chrome`、`android-chrome`（412×915）、`mobile`、`ios-safari`（390×844）、`ipad-safari`（820×1180）。默认联动设置视口与触控；`applyViewport:false` 只改 UA；只影响该任务空间。
 - `get_user_agent`：`{ space }` 返回当前空间的 UA/视口配置。
-- `reset_user_agent`：`{ space, reload? }` 恢复默认 Chrome UA 并清除视口/触控模拟。
+- `reset_user_agent`：`{ space, reload? }` 恢复默认 Chrome UA 并清除预设的视口/触控模拟（若此前有 `page.setViewport` 记录的手动视口则保留）。
 
-补充（1.2.27）：`set_user_agent` 支持自定义视口参数 `width`/`height`/`deviceScaleFactor`/`mobile`/`touch`；未知预设会返回 `EGO_INVALID_ARGUMENT`（自定义 UA 必须 `preset:"custom"` 并给 `userAgent`）；`reset_user_agent` 会恢复默认 UA，并保留此前由 `page.setViewport` 手动设置的视口。
+补充（1.2.27）：`set_user_agent` 支持自定义视口参数 `width`/`height`/`deviceScaleFactor`/`mobile`/`touch`；未知预设会返回 `EGO_INVALID_ARGUMENT`（自定义 UA 可只给 `userAgent`，也可同时给 `preset:"custom"` 与 `userAgent`）；`reset_user_agent` 会恢复默认 UA，并保留此前由 `page.setViewport` 手动设置的视口。
