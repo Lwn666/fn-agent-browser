@@ -255,7 +255,97 @@
   .badge.agent::before { background: var(--agent-dot); box-shadow: 0 0 0 2px rgba(18, 165, 148, 0.18); }
   .badge.user { color: var(--you); background: var(--warm-bg); }
   .badge.user::before { background: var(--you-dot); box-shadow: 0 0 0 2px rgba(230, 138, 25, 0.18); }
+  .badge.paused { color: var(--muted); background: var(--fill-hover); }
+  .badge.paused::before { background: var(--faint); }
+  .badge.browse { color: var(--blue); background: var(--accent-soft); }
+  .badge.browse::before { background: var(--blue); }
   @media (min-width: 960px) { .badge.user::after { content: " · Agent 暂停"; } }
+
+  /* Pause / Resume compact pill next to controlBtn */
+  #pauseBtn {
+    width: auto; min-width: 30px; height: 30px; padding: 0 10px;
+    border-radius: var(--r-pill); gap: 4px;
+    border: 1px solid var(--line-2); background: var(--fill); color: var(--text);
+    font-size: 12px; font-weight: 540; white-space: nowrap;
+  }
+  #pauseBtn .ico { width: 13px; height: 13px; flex: none; stroke-width: 1.9; }
+  #pauseBtn:hover:not(:disabled) { background: var(--fill-hover); }
+  @media (max-width: 759px) {
+    #pauseBtn { padding: 0 8px; }
+    #pauseBtn .pause-lbl { display: none; }
+  }
+
+  /* Delegate-to-AI modal */
+  #delegateSheet {
+    position: fixed; inset: 0; z-index: 48; display: none; align-items: center; justify-content: center;
+    background: var(--mask); padding: 16px;
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  }
+  #delegateSheet.open { display: flex; }
+  #delegateBox {
+    width: 100%; max-width: 440px; max-height: 82dvh;
+    background: var(--panel); border-radius: var(--r-xl);
+    box-shadow: var(--shadow-modal); border: 1px solid var(--glass-edge);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .delegate-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 16px 18px 10px; }
+  .delegate-head h2 { margin: 0; font-size: 16px; font-weight: 640; flex: 1; }
+  .delegate-head .sheet-close { position: static; flex: none; width: 32px; height: 32px; font-size: 20px; }
+  #delegateBody { padding: 0 18px 14px; overflow: auto; -webkit-overflow-scrolling: touch; }
+  #delegateBody > p { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+  .agent-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .agent-opt {
+    display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px;
+    border-radius: var(--r-md); border: 1px solid var(--line-2);
+    background: var(--raise); cursor: pointer; text-align: left; width: 100%;
+    transition: border-color .14s, background .14s;
+  }
+  .agent-opt:hover { background: var(--fill); }
+  .agent-opt.selected { border-color: var(--blue); background: var(--accent-soft); }
+  .agent-opt input[type="radio"] { margin: 3px 0 0; flex: none; accent-color: var(--blue); }
+  .agent-meta { flex: 1; min-width: 0; }
+  .agent-title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 580; color: var(--text); flex-wrap: wrap; }
+  .agent-sub { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+  .agent-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 7px; border-radius: var(--r-pill); font-size: 10.5px; font-weight: 560;
+    background: var(--fill); color: var(--muted);
+  }
+  .agent-pill.live { background: var(--green-bg); color: var(--agent); }
+  .agent-pill.warm { background: var(--accent-soft); color: var(--blue); }
+  .delegate-confirm {
+    display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 4px;
+    padding: 10px 12px; border-radius: var(--r-md); background: var(--you-wash);
+    border: 1px solid var(--you-edge-2); font-size: 12px; color: var(--text); line-height: 1.5;
+  }
+  .delegate-confirm input { margin-top: 2px; flex: none; accent-color: var(--blue); }
+  .delegate-empty {
+    padding: 14px; border-radius: var(--r-md); background: var(--raise);
+    border: 1px dashed var(--line-2); font-size: 12.5px; color: var(--muted); line-height: 1.6;
+  }
+  .delegate-empty b { color: var(--text); display: block; margin-bottom: 4px; }
+  .delegate-empty .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .delegate-actions {
+    display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px 16px;
+    border-top: 1px solid var(--line);
+  }
+  .delegate-actions button { min-height: 36px; border-radius: var(--r-pill); padding: 0 16px; }
+  .guide-notice {
+    margin: 0 0 12px; padding: 9px 12px; border-radius: var(--r-md);
+    background: var(--you-wash); border: 1px solid var(--you-edge-2);
+    font-size: 12.5px; color: var(--text); line-height: 1.5;
+  }
+  .guide-browse-cta {
+    display: flex; gap: 8px; align-items: center; margin: 0 0 16px; flex-wrap: wrap;
+  }
+  .guide-browse-cta button.primary {
+    min-height: 40px; padding: 0 18px; border-radius: var(--r-pill);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  @media (max-width: 680px) {
+    #delegateSheet { align-items: flex-end; padding: 0; }
+    #delegateBox { max-width: none; border-radius: 24px 24px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  }
 
   /* Refined Primary Takeover / Hand-back Pill */
   #controlBtn {
@@ -1331,6 +1421,8 @@
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M18 6l-1.6 1.6M7.6 16.4L6 18"/></symbol>
   <symbol id="i-takeover" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-handback" viewBox="0 0 24 24"><path d="M8.5 14L4 9.5 8.5 5"/><path d="M4.5 9.5h10a4.75 4.75 0 0 1 0 9.5h-2"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.6-5 2.6.9-5.6-4-4 5.6-.8z"/></symbol>
@@ -1366,6 +1458,7 @@
     <span class="v-sep" aria-hidden="true"></span>
     <span class="badge" id="modeBadge" role="status">连接中</span>
     <button class="primary" id="controlBtn" disabled hidden><svg class="ico" aria-hidden="true"><use id="controlIcon" href="#i-takeover"/></svg><span id="controlLabel">接管</span></button>
+    <button class="hdr-icon-btn" id="pauseBtn" disabled hidden aria-label="暂停" title="暂停当前操作"><svg class="ico" aria-hidden="true"><use id="pauseIcon" href="#i-pause"/></svg><span class="pause-lbl" id="pauseLabel">暂停</span></button>
     <button class="hdr-icon-btn" id="helpQuickBtn" aria-label="接入说明" title="接入说明"><svg class="ico"><use href="#i-help"/></svg></button>
     <button id="settingsBtn" aria-label="设置" title="设置"><svg class="ico"><use href="#i-settings"/></svg></button>
     <div id="chromeToggle"><button id="chromeToggleBtn" aria-controls="tabRow addressBar tools">工具栏</button></div>
@@ -1415,16 +1508,23 @@
   </section>
   <section id="empty" hidden>
       <div class="guide">
-        <h3>还没有 Agent 任务</h3>
-        <p>Agent 创建任务空间后，这里会实时显示它正在看的页面，你可以随时接管操作。</p>
-        <div class="step"><span class="num">01</span><div><b>授权本机用户，或创建远程令牌</b><div class="sub">本机使用系统账号，远程接入请妥善保管令牌。</div></div></div>
-        <div class="step"><span class="num">02</span><div><b>让 Agent 运行接入命令</b><pre id="guideCmd"></pre></div></div>
-        <div class="step"><span class="num">03</span><div><b>回到这里观察或接管</b><div class="sub">点「接管」后可触屏、键盘、鼠标操作，交还后 Agent 继续。</div></div></div>
-        <div class="btns">
-          <button class="primary" id="guideSettings">本机授权</button>
-          <button class="ghost" id="guideRemote">远程令牌</button>
-          <button class="ghost" id="guideCopy">复制接入命令</button>
-          <button class="ghost" id="guideHelp">完整说明</button>
+        <div id="emptyNotice" class="guide-notice" hidden role="status"></div>
+        <h3 id="emptyTitle">开始浏览，或交给 AI</h3>
+        <p id="emptyDesc">普通用户可直接打开独立浏览空间，登录态按用户隔离保存；需要自动化时可随时交给已授权的 AI Agent 继续操作。</p>
+        <div class="guide-browse-cta">
+          <button class="primary" id="guideBrowse"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-compass"/></svg>开始独立浏览</button>
+        </div>
+        <div id="guideUserNote" class="sub" hidden>如需让 AI Agent 接续操作，请联系管理员授权本机 Agent 或配置接入。</div>
+        <div id="guideAiWrap">
+          <div class="step"><span class="num">01</span><div><b>授权本机用户，或创建远程令牌</b><div class="sub">本机使用系统账号，远程接入请妥善保管令牌。</div></div></div>
+          <div class="step"><span class="num">02</span><div><b>让 Agent 运行接入命令</b><pre id="guideCmd"></pre></div></div>
+          <div class="step"><span class="num">03</span><div><b>回到这里观察、接管或交还</b><div class="sub">点「接管」后可触屏、键盘、鼠标操作，也可随时暂停或交给 AI 继续。</div></div></div>
+          <div class="btns">
+            <button class="primary" id="guideSettings">本机授权</button>
+            <button class="ghost" id="guideRemote">远程令牌</button>
+            <button class="ghost" id="guideCopy">复制接入命令</button>
+            <button class="ghost" id="guideHelp">完整说明</button>
+          </div>
         </div>
       </div>
   </section>
@@ -1465,6 +1565,8 @@
   <div class="grid">
     <button id="newPage" data-control><span class="kbd">＋</span>新建标签</button>
     <button id="others" data-control><span class="kbd">×</span>关闭其他</button>
+    <button id="browseMoreBtn"><svg class="ico"><use href="#i-compass"/></svg>独立浏览</button>
+    <button id="delegateMoreBtn"><svg class="ico"><use href="#i-spark"/></svg>交给 AI</button>
     <button id="dragMode" data-control><span class="kbd">↗</span>拖拽</button>
     <button id="pasteRemote" data-control><span class="kbd">粘</span>粘贴到网页</button>
     <button id="selBtn"><svg class="ico"><use href="#i-text"/></svg>选字</button>
@@ -1524,6 +1626,19 @@
       <button id="readerClose" aria-label="关闭阅读视图">×</button>
     </div>
     <div id="readerBody" tabindex="0"></div>
+  </div>
+</div>
+<div id="delegateSheet" role="dialog" aria-modal="true" aria-label="交给 AI Agent">
+  <div id="delegateBox">
+    <div class="delegate-head">
+      <h2>交给 AI Agent</h2>
+      <button class="sheet-close" id="delegateClose" aria-label="关闭">×</button>
+    </div>
+    <div id="delegateBody"></div>
+    <div class="delegate-actions">
+      <button class="ghost" id="delegateCancel">取消</button>
+      <button class="primary" id="delegateSubmit" disabled>确认交给 AI</button>
+    </div>
   </div>
 </div>
 <div id="confirmMask" role="presentation">
@@ -1670,7 +1785,7 @@
   var dialogs = [];
   function topDialog() { return dialogs[dialogs.length - 1]; }
   function syncDialogs() {
-    [app, ime, $("library"), $("sheet"), $("helpSheet"), $("reader"), $("morePanel"), $("copyPanel"), $("confirmMask")].forEach(function (el) {
+    [app, ime, $("library"), $("sheet"), $("helpSheet"), $("reader"), $("morePanel"), $("copyPanel"), $("delegateSheet"), $("confirmMask")].forEach(function (el) {
       el.inert = !!topDialog() && el !== topDialog();
     });
   }
@@ -1955,19 +2070,87 @@
   var previousId = null, paused = false;
   var changes = new Map(); // one outstanding mutation per space, including confirmation
   var failedReturns = new Set();
-  // Disabling a keyboard-activated button moves focus to body. Restore only
-  // while the same operation still owns the user's focus intent.
-  var pendingFocus = null;
-  function cancelRestore() { pendingFocus = null; }
-  document.addEventListener("focusin", cancelRestore, true);
-  document.addEventListener("pointerdown", cancelRestore, true);
-  document.addEventListener("keydown", function (e) { if (!e.repeat) cancelRestore(); }, true);
-  window.addEventListener("blur", cancelRestore);
+  var SESSION_STORE_KEY = "fnab:session:v1";
+  var RECONNECT_DELAYS = [1500, 3000, 6000, 10000];
+  var reconnectTimer = null, reconnectAttempt = 0, wasDisconnected = false;
+  var sessionRestoreDone = false, sessionExpiredNotice = "";
+  var lastKnownStateBySpace = new Map();
+  var browsingInFlight = false, autoBrowseTried = false;
+  var positionSaveTimer = null;
+  function spaceControlState(s) {
+    if (!s) return "agent";
+    return s.controlState || (s.paused ? "paused" : s.control);
+  }
+  function saveSessionPointer() {
+    var s = selectedSpace();
+    if (!s) return;
+    try {
+      sessionStorage.setItem(SESSION_STORE_KEY, JSON.stringify({
+        spaceId: s.id,
+        targetId: currentTarget(s) || "",
+        zoom: Number(view.zoom) || 1,
+        panX: Number(view.panX) || 0,
+        panY: Number(view.panY) || 0,
+        savedAt: Date.now(),
+      }));
+    } catch (e) {}
+  }
+  function loadSessionPointer() {
+    try {
+      var raw = sessionStorage.getItem(SESSION_STORE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Number.isSafeInteger(parsed.spaceId)) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+  function clearSessionPointer() {
+    try { sessionStorage.removeItem(SESSION_STORE_KEY); } catch (e) {}
+  }
+  function schedulePositionSave() {
+    var s = selectedSpace();
+    if (!s || !s.isPersonal) return;
+    saveSessionPointer();
+    clearTimeout(positionSaveTimer);
+    positionSaveTimer = setTimeout(function () {
+      var cur = selectedSpace();
+      if (!cur || !cur.isPersonal) return;
+      var tid = currentTarget(cur);
+      if (!tid) return;
+      api("space/" + cur.id + "/position", {
+        method: "GET",
+      }).then(function (pos) {
+        if (!pos || pos.sensitive) return;
+        return api("space/" + cur.id + "/position", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetId: pos.targetId || tid, scrollX: pos.scrollX || 0, scrollY: pos.scrollY || 0 }),
+        });
+      }).catch(function () {});
+    }, 800);
+  }
+  function clearReconnectTimer() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+  function scheduleAutoReconnect() {
+    if (document.hidden || paused || reconnectTimer) return;
+    var waitMs = RECONNECT_DELAYS[Math.min(reconnectAttempt, RECONNECT_DELAYS.length - 1)];
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(function () {
+      reconnectTimer = null;
+      if (!document.hidden && !paused && !stateRequest) refreshState();
+    }, waitMs);
+  }
   function frameReady() {
     return !!(session && session.ready && !paused && !document.hidden && stateStatus === "ok");
   }
   function isUserControl() {
-    return frameReady() && session.control === "user";
+    return frameReady() && session.control === "user" && !session.paused;
   }
   function resetInput() {
     inputEpoch++;
@@ -2006,10 +2189,17 @@
   function currentTarget(space) {
     return space && space.tabs.some(function (t) { return t.targetId === space.activeTargetId; }) ? space.activeTargetId : null;
   }
+  var pendingFocus = null;
+  function cancelRestore() { pendingFocus = null; }
+  document.addEventListener("focusin", cancelRestore, true);
+  document.addEventListener("pointerdown", cancelRestore, true);
+  document.addEventListener("keydown", function (e) { if (!e.repeat) cancelRestore(); }, true);
+  window.addEventListener("blur", cancelRestore);
   function syncView() {
     var s = selectedSpace(), target = currentTarget(s);
+    var cState = spaceControlState(s);
     var active = !(s && s.sleeping) && !resourceOpen() && !paused && !document.hidden && stateStatus === "ok" && target && !changes.has(s.id);
-    if (session && (!active || session.id !== s.id || session.target !== target || session.control !== s.control)) invalidateView();
+    if (session && (!active || session.id !== s.id || session.target !== target || session.control !== s.control || session.controlState !== cState)) invalidateView();
     if (!session && active) startSession(s, target);
     renderWorkspace();
   }
@@ -2041,14 +2231,56 @@
       data.sharedPathsError = state.sharedPathsError;
       data.sharedPathsLoading = state.sharedPathsLoading;
       state = data;
+      clearReconnectTimer();
+      var recoveredFromDisconnect = wasDisconnected;
+      wasDisconnected = false;
+      reconnectAttempt = 0;
       if (resourceOpen()) updateResources();
       stateStatus = "ok";
       updateDirectoryStatus();
+      if (!sessionRestoreDone) {
+        sessionRestoreDone = true;
+        var savedPtr = loadSessionPointer();
+        if (savedPtr) {
+          var matched = state.spaces.find(function (s) { return s.id === savedPtr.spaceId; });
+          if (matched) {
+            selectedId = matched.id;
+            sessionExpiredNotice = "";
+            if (savedPtr.targetId && currentTarget(matched) !== savedPtr.targetId) {
+              var hasSavedTab = matched.tabs.some(function (t) { return t.targetId === savedPtr.targetId; });
+              if (!hasSavedTab) toast("原标签页已关闭，已切换到当前标签页");
+            }
+            if (Number.isFinite(savedPtr.zoom) && savedPtr.zoom > 1) {
+              view.zoom = Math.max(1, Math.min(4, savedPtr.zoom));
+              view.panX = Number.isFinite(savedPtr.panX) ? savedPtr.panX : 0;
+              view.panY = Number.isFinite(savedPtr.panY) ? savedPtr.panY : 0;
+            }
+          } else {
+            clearSessionPointer();
+            sessionExpiredNotice = "原会话已失效或已关闭，未重复执行任何操作。";
+          }
+        }
+      }
       if (!selectedSpace()) {
         cancelRestore();
         selectedId = state.spaces.length ? state.spaces[0].id : null;
         previousId = null;
       }
+      // Track control/tab changes across disconnects and inform the user clearly.
+      var curSpace = selectedSpace();
+      if (curSpace) {
+        var curCState = spaceControlState(curSpace);
+        var prevSnap = lastKnownStateBySpace.get(curSpace.id);
+        if (recoveredFromDisconnect && prevSnap && (prevSnap.controlState !== curCState || prevSnap.targetId !== currentTarget(curSpace))) {
+          var labelMap = { agent: "Agent 操作中", user: curSpace.isPersonal && !curSpace.canHandBack ? "独立浏览" : "你已接管", paused: "已暂停" };
+          toast("已重连，状态已同步为「" + (labelMap[curCState] || curCState) + "」");
+        }
+      }
+      lastKnownStateBySpace.clear();
+      state.spaces.forEach(function (s) {
+        lastKnownStateBySpace.set(s.id, { controlState: spaceControlState(s), revision: s.revision || 0, targetId: currentTarget(s) });
+      });
+      if (curSpace) saveSessionPointer();
       failedReturns.forEach(function (id) {
         if (!state.spaces.some(function (s) { return s.id === id && s.control === "user"; })) failedReturns.delete(id);
       });
@@ -2065,21 +2297,32 @@
           return;
         }
         if (selectedId !== id) return;
-        var confirmed = op.tab ? currentTarget(s) === op.tab : s.control === op.control;
-        if (!confirmed || op.error) toast(op.label + "未确认，已重新读取当前状态");
+        var sState = spaceControlState(s);
+        var confirmed = op.tab ? currentTarget(s) === op.tab : (op.controlState ? sState === op.controlState : s.control === op.control);
+        if (!confirmed || op.error) toast(op.label + "未确认" + (op.errorMsg ? "（" + op.errorMsg + "）" : "") + "，已重新读取当前状态");
       });
+      // Auto-open independent browsing once for regular users on first visit.
+      if (state.isAdmin === false && !state.hasPersonalSpace && state.canBrowse && !autoBrowseTried && !browsingInFlight) {
+        autoBrowseTried = true;
+        openBrowse(true);
+      }
       syncView();
     }).catch(function (err) {
       if (stateRequest !== request) return;
       stateStatus = err.status === 403 ? "denied" : "error";
       if (stateStatus === "denied") {
+        clearReconnectTimer();
         failedReturns.clear();
         cancelRestore();
         closeConfirm(false);
         hideDialog("copyPanel");
+        closeDelegateSheet();
         closeHelp();
         closeSheet();
         closeMore();
+      } else {
+        wasDisconnected = true;
+        scheduleAutoReconnect();
       }
       invalidateView();
       renderWorkspace();
@@ -2090,15 +2333,65 @@
     cancelRestore();
     previousId = selectedId;
     selectedId = id;
+    saveSessionPointer();
     reconnect();
   }
   function reconnect() {
+    clearReconnectTimer();
     paused = false;
     stateStatus = "loading";
     invalidateView();
     renderWorkspace();
     refreshState();
   }
+  function openBrowse(silent) {
+    if (browsingInFlight) return;
+    browsingInFlight = true;
+    var btn = $("guideBrowse");
+    if (btn) btn.disabled = true;
+    api("browse", { method: "POST", headers: { "Content-Type": "application/json", "X-FNAB-Browse": "1" }, body: "{}" })
+      .then(function (data) {
+        if (data && Number.isSafeInteger(data.spaceId)) {
+          selectedId = data.spaceId;
+          sessionExpiredNotice = "";
+          if (data.skippedSensitive > 0) {
+            toast("已恢复安全页面；" + data.skippedSensitive + " 个敏感或含参数页面未自动重开");
+          } else if (data.restored) {
+            toast("已恢复上次的独立浏览会话");
+          }
+          // Restore safe non-sensitive scroll positions after state refresh.
+          var posMap = data.positions || {};
+          var keys = Object.keys(posMap);
+          if (keys.length) {
+            setTimeout(function () {
+              keys.forEach(function (tid) {
+                var p = posMap[tid];
+                if (!p || p.skippedSensitive || (!p.scrollX && !p.scrollY)) return;
+                api("space/" + data.spaceId + "/position", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ restore: true, targetId: tid, scrollX: p.scrollX || 0, scrollY: p.scrollY || 0 }),
+                }).catch(function () {});
+              });
+            }, 600);
+          }
+        }
+        return refreshState();
+      })
+      .catch(function (err) {
+        if (!silent) toast((err && err.message) || "无法打开独立浏览");
+      })
+      .finally(function () {
+        browsingInFlight = false;
+        if (btn) btn.disabled = false;
+      });
+  }
+  window.addEventListener("online", function () {
+    if (!document.hidden && !paused && stateStatus !== "ok") {
+      reconnectAttempt = 0;
+      reconnect();
+    }
+  });
   $("retryBtn").addEventListener("click", function () {
     var s = selectedSpace();
     if (s && s.sleeping) { paused = false; resourceAction({ id:s.resourceId, action:"wake" }); }
@@ -2136,14 +2429,20 @@
   function renderWorkspace() {
     var space = selectedSpace(), op = changes.get(selectedId);
     var ok = stateStatus === "ok", denied = stateStatus === "denied";
-    var ready = frameReady(), user = space && space.control === "user";
-    var btn = $("controlBtn"), badge = $("modeBadge"), sel = $("spaceSelect");
+    var ready = frameReady();
+    var cState = spaceControlState(space);
+    var user = space && cState === "user";
+    var isPaused = space && cState === "paused";
+    var isPersonal = !!(space && space.isPersonal);
+    var canHandBack = space ? (space.canHandBack !== undefined ? !!space.canHandBack : !isPersonal) : false;
+    var isAdminUser = state.isAdmin !== false;
+    var btn = $("controlBtn"), pbtn = $("pauseBtn"), badge = $("modeBadge"), sel = $("spaceSelect");
     var task = space && !denied ? shortName(space.name || "任务 " + space.id) : "";
     var showSpace = !!space && !denied;
     var idle = ok && !space && !paused;
     var handing = op && !op.tab;
     document.body.classList.toggle("has-space", showSpace);
-    document.body.dataset.control = !ok || handing ? "unknown" : space ? space.control : "idle";
+    document.body.dataset.control = !ok || handing ? "unknown" : space ? (isPaused ? "paused" : space.control) : "idle";
     document.title = (task ? task + " · " : "") + "Agent 浏览器";
     $("picker").hidden = !showSpace;
     updateList(sel, denied ? [] : state.spaces, "option", "id", function (el, s) {
@@ -2154,18 +2453,55 @@
     sel.title = task || "选择任务空间";
     var frameDenied = session && session.error === "denied";
     var status = denied || frameDenied ? "无权限" : stateStatus === "error" ? "状态未知" : !ok ? "连接中" :
-      !space ? "空闲" : handing ? "确认中" : space.sleeping ? "已休眠" : user ? "你已接管" : "Agent 操作中";
+      !space ? "空闲" : handing ? "确认中" : space.sleeping ? "已休眠" : isPaused ? "已暂停" :
+      isPersonal && !canHandBack ? "独立浏览" : user ? "你已接管" : "Agent 操作中";
     setText(badge, status);
-    badge.className = "badge" + (!frameDenied && ok && space && !handing ? user ? " user" : " agent" : "");
-    badge.title = !frameDenied && ok && space && !space.sleeping && !handing ? (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
+    badge.className = "badge" + (!frameDenied && ok && space && !handing ?
+      isPaused ? " paused" : isPersonal && !canHandBack ? " browse" : user ? " user" : " agent" : "");
+    badge.title = !frameDenied && ok && space && !space.sleeping && !handing ?
+      isPaused ? "已暂停所有操作，点击「继续」恢复" :
+      isPersonal && !canHandBack ? "你的独立浏览空间，可随时交给已授权的 AI 继续" :
+      (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
     btn.hidden = !showSpace;
-    btn.disabled = !ok || !space || !!op || (!user && !ready);
+    btn.disabled = !ok || !space || !!op || (!user && !isPaused && !ready);
     btn.setAttribute("aria-busy", String(!!handing));
     var ctlIcon = $("controlIcon");
-    if (ctlIcon) ctlIcon.setAttribute("href", user ? "#i-handback" : "#i-takeover");
-    setText($("controlLabel") || btn, handing ? op.label + "中…" : failedReturns.has(selectedId) ? "重试交还" : user ? "交还" : "接管");
-    btn.title = handing ? "正在确认控制权" : user ? "交还给 Agent" : "暂停 Agent 调用并接管";
-    $("settingsBtn").disabled = !ok;
+    if (ctlIcon) {
+      if (isPaused) ctlIcon.setAttribute("href", "#i-play");
+      else if (isPersonal && !canHandBack) ctlIcon.setAttribute("href", "#i-spark");
+      else ctlIcon.setAttribute("href", user ? "#i-handback" : "#i-takeover");
+    }
+    var ctlText = handing ? op.label + "中…" :
+      failedReturns.has(selectedId) ? "重试交还" :
+      isPaused ? "继续" :
+      isPersonal && !canHandBack ? "交给 AI" :
+      user ? "交还" : "接管";
+    setText($("controlLabel") || btn, ctlText);
+    btn.title = handing ? "正在确认控制权" :
+      isPaused ? "继续之前的操作" :
+      isPersonal && !canHandBack ? "选择已授权的 AI Agent 并从当前页面继续" :
+      user ? "交还给 Agent" : "暂停 Agent 调用并接管";
+    if (pbtn) {
+      pbtn.hidden = !showSpace || space.sleeping || isPaused;
+      pbtn.disabled = !ok || !space || !!op || (!user && !ready);
+      pbtn.setAttribute("aria-label", "暂停");
+      pbtn.title = "暂停 AI 和手动操作";
+      var pIcon = $("pauseIcon");
+      if (pIcon) pIcon.setAttribute("href", "#i-pause");
+      if ($("pauseLabel")) setText($("pauseLabel"), "暂停");
+    }
+    $("settingsBtn").hidden = !isAdminUser;
+    $("settingsBtn").disabled = !ok || !isAdminUser;
+    if ($("helpQuickBtn")) $("helpQuickBtn").hidden = !isAdminUser;
+    if ($("guideAiWrap")) $("guideAiWrap").hidden = !isAdminUser;
+    if ($("guideUserNote")) $("guideUserNote").hidden = isAdminUser;
+    if ($("emptyTitle")) setText($("emptyTitle"), isAdminUser ? "开始浏览，或交给 AI" : "开始独立浏览");
+    if ($("emptyNotice")) {
+      $("emptyNotice").hidden = !sessionExpiredNotice;
+      setText($("emptyNotice"), sessionExpiredNotice);
+    }
+    if ($("delegateMoreBtn")) $("delegateMoreBtn").disabled = !ok || !space || !!op;
+    if ($("browseMoreBtn")) $("browseMoreBtn").disabled = !ok || browsingInFlight;
     $("tools").hidden = !showSpace;
     document.querySelectorAll("button[data-key], #mouseBtn, #kbdBtn, #selBtn, #navBackBtn, #navFwdBtn, #navTopBtn, #navReloadBtn").forEach(function (b) { b.disabled = !isUserControl(); });
     $("tabRow").hidden = !showSpace || space.sleeping || !space.tabs.length;
@@ -2216,8 +2552,8 @@
     });
     var ntb = $("newTabQuick");
     if (ntb) { ntb.hidden = !user || space.sleeping; ntb.disabled = !isUserControl() || !!op; }
-    var hText = !ready ? "输入已暂停" : user ? "可操作" : "仅查看";
-    var hIcon = !ready ? "#i-reload" : user ? "#i-cursor" : "#i-eye";
+    var hText = !ready ? "输入已暂停" : isPaused ? "已暂停" : user ? "可操作" : "仅查看";
+    var hIcon = !ready ? "#i-reload" : isPaused ? "#i-pause" : user ? "#i-cursor" : "#i-eye";
     setText($("hintText"), hText);
     $("hintIcon").setAttribute("href", hIcon);
     if ($("addrHintText")) setText($("addrHintText"), hText);
@@ -2285,7 +2621,7 @@
   // One poll per session. Decode off-screen and swap only the exact image
   // we validated; never assign an unverified JPEG to the visible element.
   function startSession(space, target, error) {
-    session = { id: space.id, target: target, control: space.control, seq: -1, jpeg: "", ready: false, error: error };
+    session = { id: space.id, target: target, control: space.control, controlState: spaceControlState(space), paused: !!space.paused, seq: -1, jpeg: "", ready: false, error: error };
     scheduleFrame(session, error ? 1000 : 0);
   }
   function scheduleFrame(owner, delay) {
@@ -2357,26 +2693,130 @@
     });
   }
 
-  function changeSpace(action, tab, trigger) {
+  function changeSpace(action, tab, trigger, extraBody) {
     var s = selectedSpace();
     if (!s || changes.has(s.id) || stateStatus !== "ok") return;
-    var op = { tab: tab, control: action === "hand-back" ? "agent" : "user",
-      label: tab ? "切换网页" : action === "hand-back" ? "交还" : "接管" };
-    pendingFocus = trigger === document.activeElement && trigger.matches(":focus-visible") ? trigger : null;
+    var labels = { "hand-off": "接管", "hand-back": "交还", pause: "暂停", resume: "继续", delegate: "交给 AI", "activate-tab": "切换网页" };
+    var targetControl = action === "hand-back" || action === "delegate" ? "agent" : action === "resume" ? (s.pausedFrom || "user") : "user";
+    var targetState = action === "pause" ? "paused" : action === "resume" ? (s.pausedFrom || "user") : targetControl;
+    var op = { tab: tab, control: targetControl, controlState: targetState, label: labels[action] || "切换" };
+    pendingFocus = trigger && trigger === document.activeElement && trigger.matches(":focus-visible") ? trigger : null;
     if (action === "hand-back") failedReturns.delete(s.id);
     changes.set(s.id, op);
     syncView();
+    var payload = tab ? { targetId: tab } : Object.assign({}, extraBody || {});
+    if (!tab && Number.isInteger(s.revision)) payload.revision = s.revision;
     withDeadline(api("space/" + s.id + "/" + action, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(tab ? { targetId: tab } : {})
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     }), 12000).then(function (data) {
-      op.error = !data.ok || (!tab && data.control !== op.control);
-    }).catch(function () { op.error = true; }).then(function () {
+      op.error = !data.ok || (!tab && action !== "resume" && data.control !== op.control);
+      if (data && data.warning) toast(data.warning);
+      if (action === "delegate" && data && data.ok) {
+        toast(data.connected
+          ? "已交给「" + (data.agentName || "AI Agent") + "」，正在等待其继续操作"
+          : "已授权给「" + (data.agentName || "AI Agent") + "」（当前待命/离线），连接后可继续空间 #" + s.id);
+      }
+      if (tab && data && data.ok) saveSessionPointer();
+    }).catch(function (err) {
+      op.error = true;
+      if (err && err.message) op.errorMsg = err.message;
+    }).then(function () {
       op.done = true;
       // Supersede every poll started before completion, even on transport
       // failure: a POST may already have reached the server. Never replay it.
       refreshState();
     });
   }
+  var selectedAgentKey = "";
+  function closeDelegateSheet() {
+    hideDialog("delegateSheet");
+  }
+  function renderDelegateSheet() {
+    var body = $("delegateBody"), submit = $("delegateSubmit");
+    var s = selectedSpace();
+    if (!body || !submit || !s) return;
+    var agents = Array.isArray(state.agents) ? state.agents : [];
+    var isAdminUser = state.isAdmin !== false;
+    if (!agents.length) {
+      submit.disabled = true;
+      body.innerHTML = '<div class="delegate-empty"><b>当前没有已授权且可用的 AI Agent</b>' +
+        (isAdminUser
+          ? '<span>请先授权本机系统用户或创建远程令牌，再回到这里一键交给 AI 继续操作。</span>' +
+            '<div class="btn-row"><button class="primary" id="delGoAuth">本机授权</button><button class="ghost" id="delGoTokens">远程令牌</button><button class="ghost" id="delGoHelp">接入说明</button></div>'
+          : '<span>请联系管理员在设置中授权本机 Agent 或配置 AI 接入。为保护安全，不会显示任何凭据或令牌。</span>') +
+        '</div>';
+      if ($("delGoAuth")) $("delGoAuth").onclick = function () { closeDelegateSheet(); openSheet("auth"); };
+      if ($("delGoTokens")) $("delGoTokens").onclick = function () { closeDelegateSheet(); openSheet("tokens"); };
+      if ($("delGoHelp")) $("delGoHelp").onclick = function () { closeDelegateSheet(); openHelp(); };
+      return;
+    }
+    if (!agents.some(function (a) { return a.key === selectedAgentKey; })) {
+      selectedAgentKey = "";
+    }
+    var rows = agents.map(function (a) {
+      var pill = a.connected ? '<span class="agent-pill live">在线</span>' :
+        a.warm ? '<span class="agent-pill warm">待命</span>' :
+        '<span class="agent-pill">离线/未连接</span>';
+      var kind = a.kind === "remote" ? "远程令牌" : "本机 Agent";
+      var desc = a.kind === "remote"
+        ? (s.isPersonal ? "将共享当前页面与登录态给该远程令牌（可随时接管或收回）" : "复用原远程令牌连接与权限继续操作")
+        : "从当前页面、登录态与浏览器环境继续操作";
+      return '<label class="agent-opt' + (selectedAgentKey === a.key ? " selected" : "") + '" data-agent="' + escHtml(a.key) + '">' +
+        '<input type="radio" name="delegateAgent" value="' + escHtml(a.key) + '"' + (selectedAgentKey === a.key ? " checked" : "") + '>' +
+        '<div class="agent-meta"><div class="agent-title"><span>' + escHtml(a.name || a.key) + '</span><span class="agent-pill">' + kind + '</span>' + pill + '</div>' +
+        '<div class="agent-sub">' + escHtml(desc) + '</div></div></label>';
+    }).join("");
+    var picked = agents.find(function (a) { return a.key === selectedAgentKey; });
+    var needsConfirm = !!(picked && s.isPersonal && picked.kind === "remote");
+    body.innerHTML = '<p>请明确选择一个已授权的 AI Agent，从当前页面、登录态与浏览器环境继续操作。不会自动连接未选中的 Agent，也不会暴露令牌或凭据。</p>' +
+      '<div class="agent-list">' + rows + '</div>' +
+      (needsConfirm
+        ? '<label class="delegate-confirm"><input type="checkbox" id="delegateConfirmLogin"><span>我确认将当前独立浏览页面及登录态临时交给此远程令牌操作，可随时接管或暂停收回。</span></label>'
+        : '');
+    submit.disabled = !selectedAgentKey || needsConfirm;
+    body.querySelectorAll('input[name="delegateAgent"]').forEach(function (radio) {
+      radio.addEventListener("change", function () {
+        selectedAgentKey = this.value || "";
+        renderDelegateSheet();
+      });
+    });
+    if ($("delegateConfirmLogin")) {
+      $("delegateConfirmLogin").addEventListener("change", function () {
+        submit.disabled = !selectedAgentKey || !this.checked;
+      });
+    }
+  }
+  function openDelegateSheet() {
+    var s = selectedSpace();
+    if (!s || changes.has(s.id) || stateStatus !== "ok") return;
+    selectedAgentKey = s.delegatedTo || (s.caller && !s.caller.startsWith("browser:") ? s.caller : "");
+    renderDelegateSheet();
+    showDialog("delegateSheet", "delegateClose");
+  }
+  $("delegateClose").addEventListener("click", closeDelegateSheet);
+  $("delegateCancel").addEventListener("click", closeDelegateSheet);
+  $("delegateSheet").addEventListener("click", function (e) { if (e.target === $("delegateSheet")) closeDelegateSheet(); });
+  $("delegateSubmit").addEventListener("click", function () {
+    var s = selectedSpace();
+    if (!s || !selectedAgentKey) return;
+    var agents = Array.isArray(state.agents) ? state.agents : [];
+    var picked = agents.find(function (a) { return a.key === selectedAgentKey; });
+    if (!picked) return;
+    var needsConfirm = !!(s.isPersonal && picked.kind === "remote");
+    var confirmed = !$("delegateConfirmLogin") || $("delegateConfirmLogin").checked;
+    if (needsConfirm && !confirmed) return;
+    closeDelegateSheet();
+    changeSpace("delegate", null, $("controlBtn"), { agentKey: selectedAgentKey, confirmLoginState: needsConfirm ? confirmed : false });
+  });
+  $("guideBrowse").addEventListener("click", function () { openBrowse(false); });
+  if ($("browseMoreBtn")) $("browseMoreBtn").addEventListener("click", function () { closeMore(); openBrowse(false); });
+  if ($("delegateMoreBtn")) $("delegateMoreBtn").addEventListener("click", function () { closeMore(); openDelegateSheet(); });
+  if ($("pauseBtn")) $("pauseBtn").addEventListener("click", function () {
+    var s = selectedSpace();
+    if (!s || this.disabled) return;
+    var cState = spaceControlState(s);
+    changeSpace(cState === "paused" ? "hand-off" : "pause", null, this);
+  });
   var closingTabs = new Set();
   $("tabs").addEventListener("click", function (e) {
     var tab = e.target.closest("button"), s = selectedSpace();
@@ -2406,8 +2846,23 @@
   });
   $("controlBtn").addEventListener("click", function () {
     var s = selectedSpace();
-    if (!s || this.disabled || (s.control !== "user" && !frameReady())) return;
-    changeSpace(s.control === "user" ? "hand-back" : "hand-off", null, this);
+    if (!s || this.disabled) return;
+    var cState = spaceControlState(s);
+    var canHandBack = s.canHandBack !== undefined ? !!s.canHandBack : !s.isPersonal;
+    if (cState === "paused") {
+      changeSpace("resume", null, this);
+      return;
+    }
+    if (cState === "user") {
+      if (!canHandBack) {
+        openDelegateSheet();
+        return;
+      }
+      changeSpace("hand-back", null, this);
+      return;
+    }
+    if (!frameReady()) return;
+    changeSpace("hand-off", null, this);
   });
 
   // ---- pointer / touch gestures on the remote page ----
@@ -2508,6 +2963,8 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: body
+      }).then(function () {
+        if (event.type === "wheel" || event.type === "click") schedulePositionSave();
       }).catch(function (e) {
         inputError(epoch, e);
       });
@@ -3027,7 +3484,13 @@
       renderWorkspace();
     } else refreshState();
   });
-  window.addEventListener("pagehide", function () { stateRequest = null; invalidateView(); });
+  window.addEventListener("pagehide", function () {
+    saveSessionPointer();
+    schedulePositionSave();
+    stateRequest = null;
+    clearReconnectTimer();
+    invalidateView();
+  });
   window.addEventListener("pageshow", function (e) { if (e.persisted) reconnect(); });
   window.addEventListener("blur", releaseAllPointers);
   // Safari's proprietary viewport pinch gesture.
@@ -4422,6 +4885,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.isComposing || (e.key !== "Escape" && e.key !== "Esc")) return;
     if ($("confirmMask").classList.contains("open")) closeConfirm(false);
+    else if ($("delegateSheet").classList.contains("open")) closeDelegateSheet();
     else if (shelf) closeLibrary();
     else if ($("copyPanel").classList.contains("open")) hideDialog("copyPanel");
     else if ($("reader").classList.contains("open")) closeReader();
