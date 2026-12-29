@@ -528,7 +528,7 @@ export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir
 
     const profileMatch = /^\/api\/profiles\/([^/]+)$/.exec(pathname);
     if (profileMatch && req.method === "DELETE") {
-      const profileId = decodeURIComponent(profileMatch[1]);
+      const profileId = profileMatch[1];
       const inUse = state.spaces().some((s) => (s.profileId || "default") === profileId);
       if (inUse) return sendJson(res, 409, { error: "该浏览器环境仍有任务空间在使用，先关闭空间再删除" });
       // H1: a profile bound to a remote token cannot be deleted — the token
@@ -635,7 +635,7 @@ export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir
 
     const tokenMatch = /^\/api\/tokens\/([^/]+)$/.exec(pathname);
     if (tokenMatch && req.method === "DELETE") {
-      const tokenId = decodeURIComponent(tokenMatch[1]);
+      const tokenId = tokenMatch[1];
       const revoked = state.tokens().find((t) => t.id === tokenId) || null;
       const ok = state.revokeToken(tokenId);
       if (!ok) return sendJson(res, 404, { error: "token not found" });

@@ -211,3 +211,76 @@ test("gateway: shared-paths reports a clear error when no trim token is availabl
   assert.equal(body.ok, false);
   assert.match(body.error, /令牌|api-scope/);
 });
+
+test("trim-api: convertPaths handles direct array responses and special characters", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "fnb-trim-arr-"));
+  const socketPath = path.join(dir, "apiscope.sock");
+  const special = "/vol1/1000/资料 100% #1 & 测试";
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      res.setHeader("Content-Type", "application/json");
+      if (body.data.path[0] === "wrapped") {
+        res.end(JSON.stringify({ code: 0, data: { result: [{ path: special, semanticPath: "存储空间1/资料 100% #1 & 测试" }] } }));
+      } else if (body.data.path[0] === "empty") {
+        res.end(JSON.stringify({ code: 0, data: {} }));
+      } else {
+        res.end(JSON.stringify({ code: 0, data: [{ path: special, semanticPath: "存储空间1/直接数组/资料 100% #1 & 测试" }] }));
+      }
+    });
+  });
+  await new Promise((r) => server.listen(socketPath, r));
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const api = createTrimApi({ socketPath, token: "test-token", appName: "fn-agent-browser" });
+  const direct = await api.convertPaths([special], "zh-CN");
+  assert.equal(direct.ok, true);
+  assert.equal(direct.map[special], "存储空间1/直接数组/资料 100% #1 & 测试");
+
+  const wrapped = await api.convertPaths(["wrapped"], "zh-CN");
+  assert.equal(wrapped.ok, true);
+  assert.equal(wrapped.map[special], "存储空间1/资料 100% #1 & 测试");
+
+  const empty = await api.convertPaths(["empty"], "zh-CN");
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.map, {});
+});
+
+test("gateway: DELETE profile/token does not double-decode percent escapes", async (t) => {
+  const home = await makeHome();
+  const gatewayPort = await freePort();
+  const env = {
+    FNAB_HOME: home,
+    FNAB_GATEWAY_PORT: String(gatewayPort),
+    FNAB_GATEWAY_DEV: "1",
+    FNAB_WWW_DIR: path.join(root, "web"),
+  };
+  t.after(async () => {
+    await stopBridge(home);
+  });
+  const started = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: `console.log("OK");` });
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+
+  const req = (rawPath) =>
+    new Promise((resolve, reject) => {
+      const r = http.request({ host: "127.0.0.1", port: gatewayPort, path: rawPath, method: "DELETE" }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      r.on("error", reject);
+      r.end();
+    });
+
+  // Single-decoded %25 -> literal '%' (must not throw URIError 500 or double-decode).
+  assert.equal(await req("/api/profiles/p-12345678%25"), 404);
+  assert.equal(await req("/api/profiles/..%252f.."), 404);
+  assert.equal(await req("/api/profiles/bad%ZZ"), 400);
+  assert.equal(await req("/api/tokens/tok%25"), 404);
+  assert.equal(await req("/api/tokens/..%252fsecret"), 404);
+  assert.equal(await req("/api/tokens/bad%ZZ"), 400);
+});

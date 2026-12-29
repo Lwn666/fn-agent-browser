@@ -124,7 +124,11 @@ export function createTrimApi(options = {}) {
     const result = await call("trim.file.convertPath", { path: paths, language: language || "zh-CN" });
     if (!result.ok) return result;
     const map = {};
-    const items = Array.isArray(result.data.result) ? result.data.result : [];
+    const items = Array.isArray(result.data)
+      ? result.data
+      : Array.isArray(result.data.result)
+        ? result.data.result
+        : [];
     for (const item of items) {
       if (item && typeof item.path === "string" && typeof item.semanticPath === "string") {
         map[item.path] = item.semanticPath;

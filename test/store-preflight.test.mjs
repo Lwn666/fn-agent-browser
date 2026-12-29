@@ -66,10 +66,27 @@ test("uninstall keeps data by default and deletes only private files on request"
   assert.equal(readFileSync(shared, "utf8"), "keep");
 });
 
-test("store gate and unknown build flags fail closed, unsigned archive fails signed check", t => {
-  for (const mode of ["store", "--signed"]) {
-    assert.equal(spawnSync(process.execPath, ["scripts/build-fpk.mjs", mode]).status, 1);
-  }
+test("store gate warns and requires explicit confirmation flag, unknown build flags fail closed, unsigned archive fails signed check", t => {
+  const denied = spawnSync(process.execPath, ["scripts/build-fpk.mjs", "store"], { encoding: "utf8" });
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /Redistribution risk notice/);
+  assert.match(denied.stderr, /--accept-redistribution-risk/);
+
+  const deniedEnv = spawnSync(process.execPath, ["scripts/build-fpk.mjs", "debug"], {
+    encoding: "utf8",
+    env: { ...process.env, FNAB_STORE_CHECK: "1", FNAB_ACCEPT_REDISTRIBUTION_RISK: "" },
+  });
+  assert.equal(deniedEnv.status, 1);
+  assert.match(deniedEnv.stderr, /FNAB_ACCEPT_REDISTRIBUTION_RISK=1/);
+
+  // With explicit confirmation flag, the risk notice is printed and execution
+  // advances past the license gate (still enforcing fnpack cert check).
+  const ack = spawnSync(process.execPath, ["scripts/build-fpk.mjs", "store", "--accept-redistribution-risk"], { encoding: "utf8" });
+  assert.match(ack.stderr, /WARNING: Proceeding with explicit redistribution risk acknowledgment/);
+  assert.doesNotMatch(ack.stderr, /Refusing to proceed without explicit risk acknowledgment/);
+
+  assert.equal(spawnSync(process.execPath, ["scripts/build-fpk.mjs", "--signed"]).status, 1);
+
   const { root, dir } = setup(t);
   mkdirSync(join(dir, "cmd"));
   for (const name of ["manifest", "app.tgz", "ICON.PNG", "cmd/main"]) writeFileSync(join(dir, name), "fixture");
