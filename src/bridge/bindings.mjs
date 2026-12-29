@@ -127,6 +127,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
   let sdkWired = false;
   let fetchWired = false;
   const policyApplied = new Set();
+  const urlsBlocked = new Set();
   const policyPending = new Map();
   // G12 page.route(): declarative per-space request rules applied inside the
   // existing Fetch interception, after the loopback policy so a route can
@@ -415,19 +416,22 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     if (policyPending.has(sessionId)) return policyPending.get(sessionId);
     const blocked = !loopbackAllowed();
     const enable = blocked || spaceHasRoutes(sessionId);
-    if (blocked && !policyApplied.has(sessionId)) {
-      cdp.send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, sessionId).catch(() => {});
-    }
-    if (enable === policyApplied.has(sessionId)) return true;
+    const changes = [];
+    if (blocked !== urlsBlocked.has(sessionId))
+      changes.push([urlsBlocked, blocked, "Network.setBlockedURLs", { urls: blocked ? BLOCKED_URL_PATTERNS : [] }]);
+    if (enable !== policyApplied.has(sessionId))
+      changes.push([policyApplied, enable, enable ? "Fetch.enable" : "Fetch.disable", enable ? { patterns: fetchPatterns() } : {}]);
+    if (!changes.length) return true;
     const pending = (async () => {
-      try {
-        await cdp.send(enable ? "Fetch.enable" : "Fetch.disable", enable ? { patterns: fetchPatterns() } : {}, sessionId);
-      } catch {
-        return false;
-      }
+      const results = await Promise.allSettled(changes.map(async ([,, method, params]) =>
+        cdp.send(method, params, sessionId)));
       if (policyPending.get(sessionId) !== pending) return false;
-      if (enable) policyApplied.add(sessionId);
-      else policyApplied.delete(sessionId);
+      for (const [i, [applied, value]] of changes.entries()) {
+        if (results[i].status !== "fulfilled") continue;
+        if (value) applied.add(sessionId);
+        else applied.delete(sessionId);
+      }
+      if (results.some(result => result.status === "rejected")) return false;
       policyPending.delete(sessionId);
       return applyNetworkPolicy(sessionId);
     })().finally(() => {
@@ -595,6 +599,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
             sessionToTarget.delete(sid);
             policyPending.delete(sid);
             policyApplied.delete(sid);
+            urlsBlocked.delete(sid);
             uaApplied.delete(sid);
           }
         }
@@ -627,6 +632,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         sessionToTarget.delete(meta.params.sessionId);
         policyPending.delete(meta.params.sessionId);
         policyApplied.delete(meta.params.sessionId);
+        urlsBlocked.delete(meta.params.sessionId);
         uaApplied.delete(meta.params.sessionId);
       } else if (meta.method === "Target.getTargets" && response && response.result && Array.isArray(response.result.targetInfos)) {
         // S-M3: do not expose other callers' spaces in shared-profile
@@ -1062,7 +1068,8 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     }
     ctx?.signal?.throwIfAborted();
     if (msg.sessionId && !await applyNetworkPolicy(msg.sessionId)) {
-      sendError("Network interception unavailable, retry the operation", "EGO_OPERATION_FAILED");
+      ctx?.signal?.throwIfAborted();
+      sendError("Network policy update failed, retry the operation", "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
     }
     if (msg.sessionId) await applyUaForSession(msg.sessionId, ctx?.signal);
@@ -1095,7 +1102,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     // Bound inline request bodies on SDK network events. The HTTP upload
     // itself stays entirely between Chrome and the destination.
-    if (msg.method === "Network.enable" && params.maxPostDataSize === undefined) {
+    if (msg.method === "Network.enable" && (!Number.isSafeInteger(params.maxPostDataSize) || params.maxPostDataSize < 0 || params.maxPostDataSize > 64 * 1024)) {
       message = JSON.stringify({ ...msg, params: { ...params, maxPostDataSize: 64 * 1024 } });
     }
     if (msg.method === "Browser.setDownloadBehavior") {
@@ -1226,7 +1233,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         if (!await refreshNetworkPolicy(space.id)) {
           rules.splice(rules.indexOf(rule), 1);
           void refreshNetworkPolicy(space.id);
-          return fail("Network interception unavailable, retry page.route", "EGO_OPERATION_FAILED");
+          return fail("Network policy update failed, retry page.route", "EGO_OPERATION_FAILED");
         }
         return { ok: true, value: { rules: rules.length } };
       }
@@ -1571,6 +1578,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     if (!profileId) {
       sessionToTarget.clear();
       policyApplied.clear();
+      urlsBlocked.clear();
       policyPending.clear();
       uaApplied.clear();
       manualViewportBySpace.clear();
@@ -1589,6 +1597,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       sessionToTarget.delete(sessionId);
       policyPending.delete(sessionId);
       policyApplied.delete(sessionId);
+      urlsBlocked.delete(sessionId);
       uaApplied.delete(sessionId);
       automationSuppressed.delete(sessionId);
     }

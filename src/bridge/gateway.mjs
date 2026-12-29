@@ -334,14 +334,11 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
         return sendJson(res, 400, { error: error.message });
       }
       const allow = state.setAllowLoopback(!!body.allow);
-      if (audit) audit.record({ event: "admin.loopback", user: String(req.headers["x-trim-userid"] || ""), allow });
-      try {
-        bindings.refreshNetworkPolicy();
-        viewer.refreshNetworkPolicy();
-      } catch {
-        // best effort; new sessions pick up the policy on attach
-      }
-      return sendJson(res, 200, { allowLoopback: allow });
+      const results = await Promise.allSettled([bindings, viewer].map(async service =>
+        service?.refreshNetworkPolicy?.()));
+      const policyFailed = results.some(result => result.status === "rejected" || result.value === false);
+      if (audit) audit.record({ event: "admin.loopback", user: String(req.headers["x-trim-userid"] || ""), allow, policyFailed });
+      return sendJson(res, 200, { allowLoopback: allow, policyFailed });
     }
 
     const spaceUaMatch = /^\/api\/space\/([^/]+)\/user-agent$/.exec(pathname);

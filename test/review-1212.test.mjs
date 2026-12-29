@@ -377,7 +377,7 @@ test("M4: re-auth on a pooled remote connection cannot switch token identity", a
   c2.socket.destroy();
 });
 
-function makeFakeBindings({ failTargets = false } = {}) {
+function makeFakeBindings({ failTargets = false, allowLoopback = true } = {}) {
   const state = createState({ stateFile: null });
   state.addSpace(createSpace({ id: 1, name: "s", profileId: "default", profileName: "Default", tabs: ["tabA"] }));
   const sent = [];
@@ -396,7 +396,7 @@ function makeFakeBindings({ failTargets = false } = {}) {
     forwardSdkMessage() { forwarded += 1; },
     profiles: () => ["default"],
   };
-  const bindings = createBindings({ state, cdp, allowLoopback: true });
+  const bindings = createBindings({ state, cdp, allowLoopback });
   return { cdp, bindings, state, sent, handlers, forwarded: () => forwarded };
 }
 
@@ -596,4 +596,68 @@ test("saved policy, cleanup warning and audit agree after hook rejection", async
   assert.deepEqual(removed, [11]);
   assert.deepEqual(state.authorizedUids(), [12]);
   assert.ok(state.allowUploads() && state.manualFiles().manualUploads);
+});
+
+test("blocked URL failures hold SDK calls and retry only the failed policy layer", async () => {
+  let allowed = false, reject = true;
+  const { bindings, handlers, sent, forwarded, cdp } = makeFakeBindings({ allowLoopback: () => allowed });
+  const errors = [];
+  const ctx = { caller: { kind:"local" }, sendToHost(e) { errors.push(e); } };
+  const send = cdp.send;
+  cdp.send = async (...args) => {
+    const result = await send(...args);
+    if (args[0] === "Network.setBlockedURLs" && reject) throw Error("synthetic");
+    return result;
+  };
+  const probe = () => bindings.handleEgoCall({ method:"sendCDPMessage", spaceId:1,
+    args:[JSON.stringify({ id:1, method:"Runtime.evaluate", sessionId:"s", params:{} })] }, ctx);
+  await bindings.handleEgoCall({ method:"listTaskSpaces", args:[] }, ctx);
+  handlers.sdk[0](JSON.stringify({ method:"Target.attachedToTarget", params:{ sessionId:"s", targetInfo:{ targetId:"tabA", type:"page" } } }));
+  await probe();
+  assert.equal(forwarded(), 0);
+  assert.match(JSON.stringify(errors), /Network policy update failed/);
+  const attempts = () => sent.filter(x => x.method === "Network.setBlockedURLs").length;
+  const before = attempts();
+  reject = false;
+  await probe();
+  await probe();
+  assert.equal(forwarded(), 2);
+  assert.equal(attempts(), before + 1);
+  assert.equal(sent.filter(x => x.method === "Fetch.enable").length, 1);
+  allowed = true;
+  assert.equal(await bindings.refreshNetworkPolicy(), true);
+  assert.equal(attempts(), before + 2);
+});
+
+test("viewer retries failed enable and gateway reports partially applied loopback changes", async () => {
+  const { createViewer } = await import("../src/bridge/viewer.mjs");
+  const { createGateway } = await import("../src/bridge/gateway.mjs");
+  const state = createState({});
+  let attempts = 0;
+  const viewer = createViewer({ state, cdp:{ onEvent() {}, async send(method) {
+    if (method === "Fetch.enable" && ++attempts < 3) throw Error("synthetic");
+    return { sessionId:"one" };
+  } } });
+  await assert.rejects(viewer.attach("target"), /synthetic/);
+  const events = [];
+  const gateway = createGateway({ state, viewer, requireAdmin:false, audit:{record:e => events.push(e)} });
+  const result = await gateway.request({ method:"POST", path:"/api/loopback", body:{allow:false}, headers:{"content-type":"application/json"} });
+  assert.equal(result.body.policyFailed, true);
+  assert.equal(events.at(-1).policyFailed, true);
+  await viewer.attach("target");
+  assert.equal(attempts, 3);
+});
+
+test("explicit Network.enable payload limit cannot exceed 64 KiB", async () => {
+  const { bindings, cdp, handlers } = makeFakeBindings();
+  await bindings.handleEgoCall({ method:"listTaskSpaces", args:[] }, { caller:{kind:"local"} });
+  handlers.sdk[0](JSON.stringify({ method:"Target.attachedToTarget", params:{ sessionId:"s", targetInfo:{ targetId:"tabA", type:"page" } } }));
+  const values = [];
+  cdp.forwardSdkMessage = raw => values.push(JSON.parse(raw).params.maxPostDataSize);
+  for (const maxPostDataSize of [1024, 1e9, -1, "1000000"]) {
+    await bindings.handleEgoCall({ method:"sendCDPMessage", spaceId:1,
+      args:[JSON.stringify({ id:1, method:"Network.enable", sessionId:"s", params:{maxPostDataSize} })] },
+      { caller:{kind:"local"}, sendToHost() {} });
+  }
+  assert.deepEqual(values, [1024, 65536, 65536, 65536]);
 });

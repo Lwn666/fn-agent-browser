@@ -78,7 +78,6 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   const sessions = new Map();
   const attaching = new Map();
   const layouts = new Map();
-  const policyApplied = new Set();
   const sessionBySid = new Map();
 
   // Downloads are denied by default; an admin can enable them to the whitelisted
@@ -149,7 +148,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
 
   async function attach(targetId, profileId) {
     const existing = sessions.get(targetId);
-    if (existing) return existing;
+    if (existing) return ensurePolicy(existing);
     if (attaching.has(targetId)) return attaching.get(targetId);
     const hub = hubFor(profileId);
     const task = (async () => {
@@ -168,12 +167,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       sessions.set(targetId, entry);
       sessionBySid.set(entry.sessionId, entry);
       hub.send("Page.enable", {}, entry.sessionId).catch(() => {});
-      if (!isLoopbackAllowed()) {
-        policyApplied.add(entry.sessionId);
-        hub.send("Fetch.enable", { patterns: fetchPatterns() }, entry.sessionId).catch(() => {});
-      }
-
-      return entry;
+      return ensurePolicy(entry);
     })().finally(() => attaching.delete(targetId));
     attaching.set(targetId, task);
     return task;
@@ -214,7 +208,6 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     if (entry) {
       clearTimeout(entry.idle);
       entry.idle = null;
-      policyApplied.delete(entry.sessionId);
       sessionBySid.delete(entry.sessionId);
       for (const resolve of entry.waiters) resolve(null);
       entry.waiters.clear();
@@ -762,19 +755,24 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     return { ok: true };
   }
 
-  function refreshNetworkPolicy() {
-    for (const entry of sessions.values()) {
-      const sid = entry.sessionId;
-      if (isLoopbackAllowed()) {
-        if (policyApplied.has(sid)) {
-          policyApplied.delete(sid);
-          entry.hub.send("Fetch.disable", {}, sid).catch(() => {});
-        }
-      } else if (!policyApplied.has(sid)) {
-        policyApplied.add(sid);
-        entry.hub.send("Fetch.enable", { patterns: fetchPatterns() }, sid).catch(() => {});
+  async function ensurePolicy(entry) {
+    while (sessions.get(entry.targetId) === entry) {
+      if (!entry.policyPending) {
+        const enable = !isLoopbackAllowed();
+        if (enable === !!entry.intercepting) return entry;
+        entry.policyPending = entry.hub.send(enable ? "Fetch.enable" : "Fetch.disable",
+          enable ? { patterns: fetchPatterns() } : {}, entry.sessionId)
+          .then(() => { entry.intercepting = enable; })
+          .finally(() => { entry.policyPending = null; });
       }
+      await entry.policyPending;
     }
+    throw new Error("Viewer session detached");
+  }
+
+  async function refreshNetworkPolicy() {
+    const results = await Promise.allSettled([...sessions.values()].map(ensurePolicy));
+    return results.every(result => result.status === "fulfilled");
   }
 
   // Z11: reset only one profile's screencast sessions.
@@ -783,7 +781,6 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       for (const id of sessions.keys()) forget(id);
       attaching.clear();
       layouts.clear();
-      policyApplied.clear();
       sessionBySid.clear();
       applyDownloadPolicy();
       return;

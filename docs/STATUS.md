@@ -6,6 +6,10 @@
 
 - 当前版本 **1.2.47**，待真机验收，预期签名构建路径为 `dist/signed/fn-agent-browser-1.2.47-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.47-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
 - 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.47）
+- 复审基线为 c119386，见 [复审结果和待验项](QA-1247-review.md)。实际交付以提交和包摘要为准。
+
+## 历史记录（以下安装、待办与界面描述仅适用于当时的版本）
+
 - 1.2.12：补安装引导 wizard/install 与卸载向导 wizard/uninstall（保留/删除数据），uninstall_init 停服务、uninstall_callback 按选择清理数据；1.2.11 处理了 1914 报告附带观察（跨宿主迟到回答串线等），已安装。
 - 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
 - 交付判定：有对应版本的签名包、`应用目录 version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。

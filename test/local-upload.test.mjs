@@ -259,3 +259,32 @@ test("snapshot refuses a changed source identity before allocating a lease", asy
   await assert.rejects(staging.snapshot(source, checked, 11), /invalid upload source/);
   assert.deepEqual(await readdir(home + "/stage"), []);
 });
+
+test("snapshot leases leave four CLI slots and capacity for another caller", async t => {
+  const home = await makeHome();
+  t.after(() => stopBridge(home));
+  const staging = await createStaging(home + "/stage", () => true);
+  const source = home + "/source";
+  await writeFile(source, "");
+  const checked = { expected: source, stat: await stat(source, { bigint:true }) };
+  for (let i = 0; i < 24; i++) await staging.snapshot(source, checked, 11);
+  await assert.rejects(staging.snapshot(source, checked, 11), /caller capacity/);
+  const start = async (uid, size = 0) => {
+    const socket = Object.assign(new EventEmitter(), {
+      write() {}, end(raw) { this.error = JSON.parse(raw).message; }, destroy() { this.emit("close"); },
+    });
+    const stage = staging(socket, { kind:"local", uid });
+    await stage.receive({ type:"stage", name:"fixture", size });
+    return socket.error;
+  };
+  for (let i = 0; i < 4; i++) assert.equal(await start(11), undefined);
+  assert.match(await start(11), /slot busy/);
+  assert.equal(await start(12), undefined);
+  await staging.revoke(11);
+  assert.equal((await readdir(home + "/stage")).length, 1);
+  for (let i = 0; i < 2; i++) assert.equal(await start(11, 512 * 1024 ** 2), undefined);
+  assert.match(await start(11, 1), /caller capacity/);
+  assert.equal(await start(12, 1), undefined);
+  await staging.stop();
+  assert.deepEqual(await readdir(home + "/stage"), []);
+});
