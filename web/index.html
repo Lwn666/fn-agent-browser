@@ -1478,7 +1478,7 @@
     </div>
     <div class="omnibox-wrap">
       <div class="omnibox">
-        <svg class="lock ico" aria-hidden="true"><use href="#i-lock"/></svg>
+        <svg class="lock ico" aria-hidden="true"><use href="#i-globe"/></svg>
         <input id="address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="当前网址" placeholder="输入网址或 IP 地址，回车直达">
         <button type="button" class="omni-act" id="favQuickBtn" aria-label="收藏当前页" title="收藏当前页"><svg class="ico ico-sm"><use id="favQuickIcon" href="#i-star"/></svg></button>
         <button type="button" class="omni-act" id="addrReloadMobile" aria-label="刷新" title="刷新"><svg class="ico" style="width:14px;height:14px;"><use href="#i-reload"/></svg></button>
@@ -3482,7 +3482,7 @@
       stateStatus = "loading";
       invalidateView();
       renderWorkspace();
-    } else refreshState();
+    } else refreshState().then(checkActions);
   });
   window.addEventListener("pagehide", function () {
     saveSessionPointer();
@@ -3954,7 +3954,13 @@
   if ($("navReloadHeader")) $("navReloadHeader").addEventListener("click", function () { navAction(session && session.nav && session.nav.loading ? "stop" : "reload"); });
   if ($("addrReloadMobile")) $("addrReloadMobile").addEventListener("click", function () { navAction(session && session.nav && session.nav.loading ? "stop" : "reload"); });
   if ($("fsQuickBtn")) $("fsQuickBtn").addEventListener("click", function () { $("fsBtn").click(); });
-  if ($("newTabQuick")) $("newTabQuick").addEventListener("click", function () { $("homeBtn").click(); });
+  if ($("newTabQuick")) $("newTabQuick").addEventListener("click", function () { navAction("new"); });
+  document.addEventListener("keydown", function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat || e.isComposing ||
+        !/^[tT]$/.test(e.key) || topDialog() || !isUserControl() || $("newTabQuick").hidden || $("newTabQuick").disabled) return;
+    e.preventDefault();
+    navAction("new");
+  });
   if ($("filesQuickBtn")) $("filesQuickBtn").addEventListener("click", function () {
     var space = selectedSpace();
     if (!isUserControl() || !space || this.hidden) return;
@@ -3971,11 +3977,12 @@
     shelf = { spaceId: space.id, targetId: currentTarget(space), scope: space.libraryScope, list: "favorites" };
     showDialog("library", "libraryClose");
     $("libraryBody").textContent = "正在读取…";
-    libraryRequest(shelf, { action: "read" }).then(function (data) {
-      if (!shelf) return;
+    var ctx = shelf;
+    libraryRequest(ctx, { action: "read" }).then(function (data) {
+      if (shelf !== ctx) return;
       shelf.data = data;
       libraryEdit(undefined, current);
-    }).catch(function (e) { if (shelf) $("libraryError").textContent = e.message; });
+    }).catch(function (e) { if (shelf === ctx) $("libraryError").textContent = e.message; });
   });
 
   // ---- more panel ----
@@ -3998,18 +4005,40 @@
   }
   async function checkActions() {
     var owner = session;
-    if (!isUserControl() || document.hidden || owner.checking) return;
+    if (!isUserControl() || document.hidden) return;
     var menu = topDialog() === $("morePanel");
-    if (!menu && (topDialog() || document.activeElement === $("address") || pointers.size)) return;
+    var ticket = focusTicket, target = owner.target;
+    if ((menu || $("navBackHeader").offsetWidth) && !owner.navRequest) {
+      var request = owner.navRequest = new AbortController();
+      var timeout = setTimeout(function () {
+        request.abort();
+        if (owner.navRequest === request) {
+          owner.navRequest = null;
+          owner.nav = null;
+          if (owner === session) updateActions();
+        }
+      }, 3500);
+      api("space/" + owner.id + "/nav", {
+        signal:request.signal, method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ action:"status", targetId:target })
+      }).then(function (nav) {
+        if (owner.navRequest === request && session === owner && owner.target === target && isUserControl()) {
+          owner.nav = nav;
+          updateActions();
+        }
+      }).catch(function () {}).finally(function () {
+        clearTimeout(timeout);
+        if (owner.navRequest === request) owner.navRequest = null;
+      });
+    }
+    if (owner.checking || topDialog() || document.activeElement === $("address") || pointers.size) return;
     owner.checking = true;
-    var ticket = focusTicket;
     try {
-      var data = await api("space/" + owner.id + (menu ? "/nav" : "/focus"), {
+      var data = await api("space/" + owner.id + "/focus", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({ action:"status", targetId:owner.target })
+        body:JSON.stringify({ action:"status", targetId:target })
       });
       if (owner !== session || !isUserControl()) return;
-      if (menu) { owner.nav = data; updateActions(); return; }
       if (ticket !== focusTicket || topDialog() || document.activeElement === $("address") || pointers.size ||
           typeof data.editable !== "boolean" || data.editable === owner.focusKnown) return;
       var was = owner.focusKnown;
@@ -4084,6 +4113,8 @@
     if (!space) return;
     if (!isUserControl()) return;
     var epoch = inputEpoch;
+    if (session.navRequest) session.navRequest.abort();
+    session.navRequest = null;
     api("space/" + space.id + "/nav", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: action, url: url, targetId: currentTarget(space) }) })
       .then(refreshState).catch(function (e) { inputError(epoch, e); });
     closeMore();
@@ -4512,6 +4543,7 @@
     refresh();
   }
   function drawLibrary() {
+    if (!shelf || !shelf.data) return;
     var root = $("libraryBody"), list = shelf.list, home = list === "shortcuts", history = list === "history";
     root.replaceChildren();
     $("libraryError").textContent = "";
@@ -5267,7 +5299,7 @@
           if ((key === "extraUids" || key.startsWith("uid:")) && drafts.get(key) === value) drafts.delete(key);
         });
         if (sheetTab === "auth") renderSheet();
-        toast("授权已保存");
+        toast(d.cleanupFailed ? "授权已保存，任务清理未完成" : "授权已保存");
       })
       .catch(function (e) { toast(e.message); })
       .finally(function () { if ($("saveAuth")) $("saveAuth").disabled = false; });
@@ -5413,7 +5445,7 @@
           directoryDraft = null;
           directoryError = "";
         }
-        toast(d.downloadDir ? "已保存：下载目录 " + d.downloadDir : "已保存");
+        toast(d.cleanupFailed ? "已保存，文件清理未完成" : d.downloadDir ? "已保存：下载目录 " + d.downloadDir : "已保存");
         updateDirectoryStatus();
         renderSharedPathList();
         if (typeof done === "function") done(d);
@@ -5767,7 +5799,7 @@
       .then(function (d) {
         state.allowLoopback = d.allowLoopback;
         setSwitchBox(el, d.allowLoopback);
-        toast(d.allowLoopback ? "已允许访问回环地址" : "已屏蔽回环地址");
+        toast(d.policyFailed ? "设置已保存，部分会话未应用，请重试或重启服务" : d.allowLoopback ? "已允许访问回环地址" : "已屏蔽回环地址");
       })
       .catch(function (e) {
         setSwitchBox(el, prev);

@@ -96,7 +96,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
   let directory = "/share/original", frameErrors = 0, states = 0, frames = 0, nextImage;
   const images = {}, inputs = [], changes = [], auth = [], transfers = [];
   const docText = "# 示例\n\n见 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) 与 [外部](https://example.invalid)。\n" + "长段落与 **重点** <script>\n".repeat(90) + "\n```sh\necho hi\n```\n";
-  let tokenFixture, tokenRoute, library;
+  let tokenFixture, tokenRoute, library, holdNav, canGoBack = true;
   const rpc = await launch(t, (route, body, send) => {
     const [path, query] = route.split("?");
     if (path === "space/1/transfer" && ["begin", "chunk", "cancel"].includes(body.op)) {
@@ -106,6 +106,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     if (path === "space/1/transfer" && body.op === "prepare") return send({ documentId: "fixture", inputs: [3] });
     if (path === "space/1/transfer") return send({ manualUploads: true, manualDownloads: true, armed: true, jobs: [
       { id: "1", status: "下载中", name: "项目附件.zip", total: 16777216, bytes: 9437184 },
+      { id: "3", status: "待保存", name: "fixture.<b>", total: 1, bytes: 1 },
       { id: "2", status: "待保存", name: "会议纪要.pdf", total: 1048576, bytes: 1048576 },
     ] });
     if (path === "library") {
@@ -163,7 +164,8 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
       return finish();
     }
     if (action === "select") return send({ text:"远程选字" });
-    if (body.action === "status") return send(action === "nav" ? {back:true,forward:false,loading:true} : {});
+    if (action === "nav" && body.action === "status" && holdNav) return holdNav.push(send);
+    if (body.action === "status") return send(action === "nav" ? {back:canGoBack,forward:!canGoBack,loading:true} : {});
     if (["input", "focus", "nav", "select"].includes(action)) {
       inputs.push({ id: s.id, action, ...body });
       if (holdInput) { holdInput.push(send); return; }
@@ -273,6 +275,31 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     assert.equal(hit.targetId, "1-1");
     assert.ok(Math.abs(hit.x - .5) < .002 && Math.abs(hit.y - .5) < .002);
   });
+  await t.test("desktop header tracks history and both quick actions request new tabs", async () => {
+    await until("!navBackHeader.disabled && navFwdHeader.disabled && navReloadHeader.title==='停止'");
+    await ev("address.focus(); address.value='draft'");
+    canGoBack = false;
+    await until("navBackHeader.disabled && !navFwdHeader.disabled");
+    assert.equal(await ev("address.value"), "draft");
+    await ev("address.blur(); homeBtn.click()");
+    await until("library.classList.contains('open')");
+    holdNav = [];
+    await until(() => holdNav.length > 0);
+    const stale = holdNav[0];
+    holdNav = null;
+    canGoBack = true;
+    await until("!navBackHeader.disabled && navFwdHeader.disabled", 8000);
+    await stale({ back:false, forward:true });
+    assert.ok(await ev("!navBackHeader.disabled && navFwdHeader.disabled"));
+    await ev("libraryClose.click()");
+    const count = () => inputs.filter(e => e.action === "new").length;
+    const before = count();
+    await ev("homeBtn.hidden=true; newTabQuick.click()");
+    await until(() => count() === before + 1);
+    await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:'t',ctrlKey:true}))");
+    await until(() => count() === before + 2);
+    await load(); await ready("1-1");
+  });
   await t.test("library: phone save and search, desktop revisit and clear", async () => {
     await size(375,812,true,true);
     await tap("#homeBtn");
@@ -286,6 +313,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     await tap("#libraryTabs button:nth-child(4)");
     await until("libraryBody.innerText.includes('会议纪要.pdf')");
     assert.ok(await ev("libraryBody.scrollWidth<=libraryBody.clientWidth && libraryBody.querySelector('progress').value===9437184"));
+    assert.ok(await ev("Array.from(libraryBody.querySelectorAll('.file-badge')).some(x => x.textContent.includes('<B>') && !x.querySelector('b'))"));
     await shot("files-phone");
     await ev(`(async () => {
       const dt = new DataTransfer(), picker = libraryBody.querySelector('input[type=file]');

@@ -59,6 +59,7 @@ test("package rejects an occupied service port before enabling watchdog", async 
   const app = await makeHome();
   t.after(() => stopBridge(app));
   for (const dir of ["src", "vendor"]) await symlink(root + dir, app + "/" + dir);
+  await writeFile(app + "/bridge.pid", "999999");
   const server = net.createServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -68,5 +69,80 @@ test("package rejects an occupied service port before enabling watchdog", async 
   await assert.rejects(promisify(execFile)("bash", [root + "fpk/cmd/main", "start"], { env }), { code: 1 });
   assert.match(await readFile(app + "/error", "utf8"), new RegExp(port + " 已被占用"));
   assert.ok(server.listening);
-  for (const file of ["app.pid", "watchdog.enabled"]) await assert.rejects(stat(app + "/" + file), { code: "ENOENT" });
+  for (const file of ["app.pid", "bridge.pid", "watchdog.enabled"]) await assert.rejects(stat(app + "/" + file), { code: "ENOENT" });
+});
+
+test("startup polls beyond 20s and escalates a stalled child without an unbounded wait", async t => {
+  const app = await makeHome();
+  t.after(() => stopBridge(app));
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  for (const dir of ["src", "vendor"]) await symlink(root + dir, app + "/" + dir);
+  const source = await readFile(root + "fpk/cmd/main", "utf8");
+  assert.match(source, /while \[ \$i -lt 900 \]/);
+  const runtime = app + "/runtime";
+  await writeFile(runtime, "#!/bin/bash\ntrap '' TERM\nwhile true; do sleep 0.1; done\n", { mode:0o700 });
+  const env = { PATH:"/usr/bin:/bin", TRIM_APPDEST:app, TRIM_PKGVAR:app, FNAB_NODE_BIN:runtime };
+  const compressed = source.replace("-lt 900", "-lt 5").replace("i<50", "i<4");
+  await assert.rejects(promisify(execFile)("bash", ["-c", compressed, "main", "start"], { env, timeout:5000 }), { code:1 });
+  await assert.rejects(stat(app + "/app.pid"), { code:"ENOENT" });
+});
+
+test("log chmod failure leaves status and stop available", async t => {
+  const app = await makeHome();
+  t.after(() => stopBridge(app));
+  await writeFile(app + "/bridge.log", "fixture");
+  await writeFile(app + "/chmod", "#!/bin/sh\nexit 1\n", { mode:0o700 });
+  const env = { PATH:app + ":/usr/bin:/bin", TRIM_PKGVAR:app, TRIM_APPDEST:app };
+  const run = command => promisify(execFile)("bash", ["fpk/cmd/main", command], { env });
+  await assert.rejects(run("status"), { code:3 });
+  assert.match((await run("stop")).stderr, /Cannot secure/);
+  await assert.rejects(run("start"), { code:1 });
+});
+
+test("package accepts readiness after the old 20 second window", { timeout:40000 }, async t => {
+  const app = await makeHome();
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  for (const dir of ["src", "vendor"]) await symlink(root + dir, app + "/" + dir);
+  const runtime = app + "/runtime";
+  await writeFile(runtime, `#!${process.execPath}
+const net = require("node:net");
+setTimeout(() => {
+  for (const path of [process.env.FNAB_PUBLIC_SOCKET, process.env.FNAB_GATEWAY_SOCKET]) {
+    net.createServer().listen(path);
+  }
+  require("node:fs").writeFileSync(process.env.FNAB_HOME + "/bridge.pid", String(process.pid));
+}, 22000);
+`, { mode:0o700 });
+  const env = { PATH:"/usr/bin:/bin", TRIM_APPDEST:app, TRIM_PKGVAR:app, FNAB_NODE_BIN:runtime };
+  const run = command => promisify(execFile)("bash", ["fpk/cmd/main", command], { env, timeout:30000 });
+  t.after(async () => { await run("stop"); await stopBridge(app); });
+  await run("start");
+  await run("status");
+  assert.ok((await stat(app + "/watchdog.enabled")).isFile());
+});
+
+test("package applies public and private socket modes and ignores a stopped watchdog restart", { timeout:45000 }, async t => {
+  const app = await makeHome(), data = await makeHome();
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  for (const dir of ["src", "vendor"]) await symlink(root + dir, app + "/" + dir);
+  const server = net.createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  const env = { PATH:"/usr/bin:/bin", TRIM_APPDEST:app, TRIM_PKGVAR:data,
+    FNAB_NODE_BIN:process.execPath, FNAB_REMOTE_HOST:"127.0.0.1", FNAB_REMOTE_PORT:String(port) };
+  const run = (...args) => promisify(execFile)("bash", ["fpk/cmd/main", ...args], { env, timeout:30000 });
+  t.after(async () => { await run("stop"); await stopBridge(data); await stopBridge(app); });
+  await run("start");
+  await run("status");
+  const watchdog = (await readFile(data + "/watchdog.pid", "utf8")).trim();
+  for (const [file, mode] of [[app + "/run", 0o755], [app + "/run/bridge.sock", 0o666],
+    [app + "/app.sock", 0o660], [data + "/run", 0o700], [data + "/bridge.log", 0o600]]) {
+    assert.equal((await stat(file)).mode & 0o777, mode, file);
+  }
+  await run("stop");
+  await run("watchdog-start", watchdog);
+  await assert.rejects(run("status"), { code:3 });
+  await assert.rejects(stat(data + "/watchdog.enabled"), { code:"ENOENT" });
 });

@@ -1,10 +1,14 @@
+import { constants } from "node:fs";
 import path from "node:path";
-import { lstat, mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readlink, readdir, rm } from "node:fs/promises";
 import { writeJsonLine } from "../shared/ndjson.mjs";
 
 // Outside every script's writable roots. Chromium may still read a selected
 // File after the script exits, so release dispatched files on a bounded lease.
-export async function createStaging(root, allowed) {
+export async function createStaging(root, allowed, {
+  maxBytes = 2 * 1024 ** 3, idleMs = 60_000, receiveMs = 60 * 60_000,
+  queueMs = 30 * 60_000, leaseMs = 30 * 60_000,
+} = {}) {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const stat = await lstat(root);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077))
@@ -13,35 +17,126 @@ export async function createStaging(root, allowed) {
     if (/^file-[a-zA-Z0-9]{6}$/.test(name)) await rm(path.join(root, name), { recursive: true, force: true });
   }
   const active = new Map();
-  staging.revoke = uid => Promise.all([...(active.get(uid) || [])].map(cancel => cancel()));
+  let reserved = 0, count = 0;
+  const usage = new Map();
+  function reserve(key, size, snapshot = false) {
+    const user = usage.get(key) || { bytes: 0, copies: 0, cli: 0, copyBytes: 0 };
+    if (!snapshot && user.cli >= 4) throw new Error("upload staging slot busy");
+    // Reserve room for other callers and leave a CLI allowance even at the snapshot limit.
+    if (user.bytes + size > 1024 ** 3 ||
+        (snapshot && (user.copies >= 24 || user.copyBytes + size > 768 * 1024 ** 2)))
+      throw new Error("upload staging caller capacity exhausted");
+    if (count >= 64 || size > maxBytes - reserved) throw new Error("upload staging capacity exhausted");
+    reserved += size;
+    count++;
+    usage.set(key, user);
+    function account(delta) {
+      user.bytes += delta * size;
+      if (snapshot) {
+        user.copies += delta;
+        user.copyBytes += delta * size;
+      } else user.cli += delta;
+    }
+    account(1);
+    return () => {
+      reserved -= size;
+      count--;
+      account(-1);
+      if (!user.cli && !user.copies) usage.delete(key);
+    };
+  }
+
+  // Open once, verify the descriptor against the permitted physical path,
+  // then copy only the reserved bytes. Chrome never sees the mutable source.
+  staging.snapshot = async (source, { expected, stat }, key, signal) => {
+    if (!allowed(key)) throw new Error("upload unavailable");
+    const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let release, dir, timer, cancelled = false, copying = true, cleanup;
+    const done = Promise.withResolvers();
+    const cancel = async () => {
+      cancelled = true;
+      if (copying) await done.promise;
+      return cleanup ??= (async () => {
+        clearTimeout(timer);
+        if (dir) await rm(dir, { recursive: true, force: true });
+        release?.();
+        const slots = active.get(key);
+        slots?.delete(cancel);
+        if (!slots?.size) active.delete(key);
+      })();
+    };
+    try {
+      const before = await input.stat({ bigint: true });
+      if (before.dev !== stat.dev || before.ino !== stat.ino || before.ctimeNs !== stat.ctimeNs ||
+          !before.isFile() || before.nlink !== 1n || before.size > 512n * 1024n ** 2n ||
+          await readlink("/proc/self/fd/" + input.fd) !== expected) throw new Error("invalid upload source");
+      const size = Number(before.size);
+      signal?.throwIfAborted();
+      if (!allowed(key)) throw new Error("upload unavailable");
+      release = reserve(key, size, true);
+      const slots = active.get(key) || new Set();
+      slots.add(cancel);
+      active.set(key, slots);
+      dir = await mkdtemp(path.join(root, "file-"));
+      const file = path.join(dir, path.basename(source));
+      const output = await open(file, "wx", 0o600);
+      try {
+        const buf = Buffer.alloc(256 * 1024);
+        for (let left = size; left > 0;) {
+          signal?.throwIfAborted();
+          if (cancelled) throw new Error("upload cancelled");
+          const { bytesRead } = await input.read(buf, 0, Math.min(buf.length, left));
+          if (!bytesRead) throw new Error("upload source truncated");
+          await output.writeFile(buf.subarray(0, bytesRead));
+          left -= bytesRead;
+        }
+      } finally { await output.close(); }
+      const after = await input.stat({ bigint: true });
+      if (cancelled || before.ctimeNs !== after.ctimeNs || after.nlink !== 1n)
+        throw new Error("upload source changed");
+      timer = setTimeout(() => cancel().catch(console.error), leaseMs).unref();
+      return { file, cancel };
+    } catch (error) {
+      copying = false;
+      await cancel();
+      throw error;
+    } finally { copying = false; done.resolve(); await input.close(); }
+  };
+  staging.revoke = async uid => {
+    const results = await Promise.all([...(active.get(uid) || [])].map(cancel => cancel()));
+    if (results.includes(false)) throw new Error("upload cleanup incomplete");
+  };
   staging.policyChanged = () => Promise.all([...active.keys()].filter(uid => !allowed(uid)).map(staging.revoke));
   staging.stop = () => Promise.all([...active.keys()].map(staging.revoke));
   return staging;
 
   function staging(socket, caller) {
-    let dir, file, handle, size, timer;
+    let dir, file, handle, size, timer, deadline, release;
     let bytes = 0, busy = false, closed = false, dispatched = false, selected = 0;
-    let cleaning = false;
-    const cleanup = async () => {
-      if (cleaning) return;
-      cleaning = true;
+    let cleaning, received;
+    const cleanup = () => cleaning ??= (async () => {
       clearTimeout(timer);
+      clearTimeout(deadline);
       try {
-        await handle?.close();
-        if (dir) await rm(dir, { recursive: true, force: true });
+        try { await handle?.close(); } finally {
+          if (dir) await rm(dir, { recursive: true, force: true });
+        }
+        release?.();
       } catch (error) {
         process.stderr.write(`[stage] cleanup failed: ${error.code}\n`);
+        return false;
       } finally {
         const slots = active.get(caller.uid);
         slots?.delete(cancel);
         if (!slots?.size) active.delete(caller.uid);
       }
-    };
-    const cancel = () => {
+      return true;
+    })();
+    const cancel = async () => {
       closed = true;
       if (!dispatched) socket.destroy();
-      if (!busy) return cleanup();
-      // An in-flight open/write owns the handle until its finally block.
+      if (busy) await received.promise;
+      return cleanup();
     };
     const close = () => {
       if (closed) return;
@@ -68,22 +163,24 @@ export async function createStaging(root, allowed) {
         if (closed || busy || dispatched || !file || handle || !allowed(caller.uid)) return null;
         dispatched = true;
         clearTimeout(timer);
-        timer = setTimeout(cleanup, 30 * 60_000).unref();
+        timer = setTimeout(cleanup, leaseMs).unref();
         return file;
       },
       async receive(msg) {
         if (closed || busy || dispatched || caller.kind !== "local" || !allowed(caller.uid))
           return fail("local upload unavailable: check authorization and 设置 → 安全 → 文件上传");
         busy = true;
+        received = Promise.withResolvers();
         try {
           clearTimeout(timer);
-          timer = setTimeout(() => fail("upload staging timed out"), 60_000).unref();
+          timer = setTimeout(() => fail("upload staging timed out"), idleMs).unref();
           if (msg.type === "stage" && !dir) {
             const slots = active.get(caller.uid) || new Set();
-            if (slots.size >= 4) throw new Error("upload staging slot busy");
             if (typeof msg.name !== "string" || !msg.name || /[\\/\x00-\x1f]/.test(msg.name) ||
                 [".",".."].includes(msg.name) || !Number.isSafeInteger(msg.size) || msg.size < 0 ||
                 msg.size > 512 * 1024 ** 2) throw new Error("invalid upload name or size (maximum 512 MiB)");
+            release = reserve(caller.uid, msg.size);
+            deadline = setTimeout(() => fail("upload receive deadline exceeded"), receiveMs).unref();
             slots.add(cancel);
             active.set(caller.uid, slots);
             size = msg.size;
@@ -99,12 +196,16 @@ export async function createStaging(root, allowed) {
           if (bytes === size) {
             await handle.close();
             handle = null;
+            clearTimeout(timer);
+            clearTimeout(deadline);
+            timer = setTimeout(() => fail("upload queue lease expired"), queueMs).unref();
           }
           if (!closed) writeJsonLine(socket, { type: "staged", bytes });
         } catch (error) {
           fail(error.code || error.message);
         } finally {
           busy = false;
+          received.resolve();
           if (closed) void cleanup();
         }
       },

@@ -105,7 +105,7 @@ const AUDITED_METHODS = new Set([
   "resetUserAgent",
 ]);
 
-export function createBindings({ receiving = () => false, idle, state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
+export function createBindings({ staging, receiving = () => false, idle, state, cdp, chrome, allowLoopback = false, audit = null, version = "", remotePort = 0, remoteHost = "", checkCustomDownload = null, downloadRoots = () => [], downloadRootsFor = null, uploadRootsFor = null, networkIsolated = null }) {
   const loopbackAllowed = () => (typeof allowLoopback === "function" ? !!allowLoopback() : !!allowLoopback);
   // S-H5: single URL policy used by every target creation/navigation entry.
   async function checkTargetUrl(url) {
@@ -128,6 +128,8 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
   let sdkWired = false;
   let fetchWired = false;
   const policyApplied = new Set();
+  const urlsBlocked = new Set();
+  const policyPending = new Map();
   // G12 page.route(): declarative per-space request rules applied inside the
   // existing Fetch interception, after the loopback policy so a route can
   // never re-open a blocked address.
@@ -399,7 +401,9 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
           }
         }
       };
-      void allow();
+      void allow().catch(() => {
+        cdp.send("Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }, msg.sessionId).catch(() => {});
+      });
     });
   }
 
@@ -409,27 +413,38 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
   }
 
   function applyNetworkPolicy(sessionId) {
-    if (!sessionId) return;
+    if (!sessionId) return true;
+    if (policyPending.has(sessionId)) return policyPending.get(sessionId);
     const blocked = !loopbackAllowed();
-    const needFetch = blocked || spaceHasRoutes(sessionId);
-    if (needFetch && !policyApplied.has(sessionId)) {
-      policyApplied.add(sessionId);
-      cdp.send("Fetch.enable", { patterns: fetchPatterns() }, sessionId).catch(() => {});
-    }
-    if (blocked) {
-      cdp.send("Network.setBlockedURLs", { urls: BLOCKED_URL_PATTERNS }, sessionId).catch(() => {});
-    }
+    const enable = blocked || spaceHasRoutes(sessionId);
+    const changes = [];
+    if (blocked !== urlsBlocked.has(sessionId))
+      changes.push([urlsBlocked, blocked, "Network.setBlockedURLs", { urls: blocked ? BLOCKED_URL_PATTERNS : [] }]);
+    if (enable !== policyApplied.has(sessionId))
+      changes.push([policyApplied, enable, enable ? "Fetch.enable" : "Fetch.disable", enable ? { patterns: fetchPatterns() } : {}]);
+    if (!changes.length) return true;
+    const pending = (async () => {
+      const results = await Promise.allSettled(changes.map(async ([,, method, params]) =>
+        cdp.send(method, params, sessionId)));
+      if (policyPending.get(sessionId) !== pending) return false;
+      for (const [i, [applied, value]] of changes.entries()) {
+        if (results[i].status !== "fulfilled") continue;
+        if (value) applied.add(sessionId);
+        else applied.delete(sessionId);
+      }
+      if (results.some(result => result.status === "rejected")) return false;
+      policyPending.delete(sessionId);
+      return applyNetworkPolicy(sessionId);
+    })().finally(() => {
+      if (policyPending.get(sessionId) === pending) policyPending.delete(sessionId);
+    });
+    policyPending.set(sessionId, pending);
+    return pending;
   }
 
-  function refreshNetworkPolicy() {
-    const blocked = !loopbackAllowed();
-    for (const sessionId of sessionToTarget.keys()) {
-      if (blocked || spaceHasRoutes(sessionId)) applyNetworkPolicy(sessionId);
-      else if (policyApplied.has(sessionId)) {
-        policyApplied.delete(sessionId);
-        cdp.send("Fetch.disable", {}, sessionId).catch(() => {});
-      }
-    }
+  async function refreshNetworkPolicy(spaceId) {
+    const sessions = [...sessionToTarget.keys()].filter(sid => spaceId === undefined || spaceForSession(sid)?.id === spaceId);
+    return (await Promise.all(sessions.map(applyNetworkPolicy))).every(Boolean);
   }
   const automationSuppressed = new Set();
   const sessionToTarget = new Map();
@@ -583,6 +598,9 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
           const sid = parsed.params && parsed.params.sessionId;
           if (sid) {
             sessionToTarget.delete(sid);
+            policyPending.delete(sid);
+            policyApplied.delete(sid);
+            urlsBlocked.delete(sid);
             uaApplied.delete(sid);
           }
         }
@@ -602,6 +620,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       sendToCaller(null, { type: "cdpSendError", message, code });
     });
     cdp.onSdkResponse((meta, response) => {
+      if (response.error) for (const copy of meta.context?.copies || []) void copy.cancel().catch(console.error);
       if (meta.context?.uploadStage) meta.context.uploadStage.confirm(!response.error);
       if (meta.method === "Target.attachToTarget" && response.result && response.result.sessionId) {
         const targetId = meta.params && meta.params.targetId;
@@ -610,8 +629,11 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
           applyNetworkPolicy(response.result.sessionId);
           void applyUaForSession(response.result.sessionId);
         }
-      } else if (meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
+      } else if (!response.error && meta.method === "Target.detachFromTarget" && meta.params && meta.params.sessionId) {
         sessionToTarget.delete(meta.params.sessionId);
+        policyPending.delete(meta.params.sessionId);
+        policyApplied.delete(meta.params.sessionId);
+        urlsBlocked.delete(meta.params.sessionId);
         uaApplied.delete(meta.params.sessionId);
       } else if (meta.method === "Target.getTargets" && response && response.result && Array.isArray(response.result.targetInfos)) {
         // S-M3: do not expose other callers' spaces in shared-profile
@@ -866,25 +888,30 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     try {
       const expected = path.join(realpathSync.native(root), path.relative(root, file));
       if (realpathSync.native(file) !== expected) return false;
-      const stat = lstatSync(file);
-      return stat.isFile() && stat.nlink === 1;
+      const stat = lstatSync(file, { bigint: true });
+      return stat.isFile() && stat.nlink === 1n && { expected, stat };
     } catch {
       return false;
     }
   }
 
-  function checkUploadFiles(params, ctx) {
+  function checkUploadFiles(params, ctx, sources) {
     if (!state.allowUploads()) {
       return "file uploads are disabled (enable them in 设置 → 安全)";
     }
     const caller = ctx && ctx.caller;
-    if (!caller || (caller.kind !== "remote" && !(caller.uid > 0))) return null;
-    const files = params && Array.isArray(params.files) ? params.files : [];
+    const restricted = caller?.kind === "remote" || caller?.uid > 0;
+    if (!Array.isArray(params.files)) return "invalid upload list";
+    const files = params.files;
     const roots = uploadRootsFor ? uploadRootsFor(callerKey(ctx)) || [] : [];
     for (const file of files) {
       if (ctx.upload && file === ctx.upload) continue;
-      if (typeof file !== "string" || !roots.some((root) => ownUploadFile(root, file))) {
-        const hint = caller.kind === "remote"
+      if (typeof file !== "string") return "invalid upload path";
+      const directories = restricted ? roots : [path.dirname(file)];
+      const source = directories.map(root => ownUploadFile(root, file)).find(Boolean);
+      if (source) sources.set(file, source);
+      else {
+        const hint = caller?.kind === "remote"
           ? "remote file uploads: use a file under globalThis.EGO_BROWSER_OUTPUT_DIR"
           : "local file uploads: use nodejs --upload FILE and globalThis.FNAB_UPLOAD_PATH";
         return hint + "; allowed directories: " + roots.join(", ");
@@ -893,7 +920,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     return null;
   }
 
-  async function authorizeSdkCdp(msg, space, ctx) {
+  async function authorizeSdkCdp(msg, space, ctx, sources) {
     const params = msg.params || {};
     let infos = null;
     const loadInfos = async () => {
@@ -956,7 +983,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       }
     }
     if (method === "DOM.setFileInputFiles") {
-      const verdict = checkUploadFiles(params, ctx);
+      const verdict = checkUploadFiles(params, ctx, sources);
       if (verdict) return verdict;
     }
 
@@ -1040,9 +1067,10 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       }
     }
     ctx?.signal?.throwIfAborted();
+    const sources = msg.method === "DOM.setFileInputFiles" ? new Map() : null;
     let denied;
     try {
-      denied = await authorizeSdkCdp(msg, space, ctx);
+      denied = await authorizeSdkCdp(msg, space, ctx, sources);
     } catch (error) {
       // H2: any unexpected failure while verifying session ownership must deny.
       denied = `Unable to verify CDP session ${msg.sessionId || "(browser)"} ownership: ${(error && error.message) || error}`;
@@ -1052,6 +1080,11 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       return { ok: true, value: null };
     }
     ctx?.signal?.throwIfAborted();
+    if (msg.sessionId && !await applyNetworkPolicy(msg.sessionId)) {
+      ctx?.signal?.throwIfAborted();
+      sendError("Network policy update failed, retry the operation", "EGO_OPERATION_FAILED");
+      return { ok: true, value: null };
+    }
     if (msg.sessionId) await applyUaForSession(msg.sessionId, ctx?.signal);
     ctx?.signal?.throwIfAborted();
     if (msg.sessionId && msg.method === "Emulation.setDeviceMetricsOverride") {
@@ -1090,7 +1123,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     // Bound inline request bodies on SDK network events. The HTTP upload
     // itself stays entirely between Chrome and the destination.
-    if (msg.method === "Network.enable" && params.maxPostDataSize === undefined) {
+    if (msg.method === "Network.enable" && (!Number.isSafeInteger(params.maxPostDataSize) || params.maxPostDataSize < 0 || params.maxPostDataSize > 64 * 1024)) {
       message = JSON.stringify({ ...msg, params: { ...params, maxPostDataSize: 64 * 1024 } });
     }
     if (msg.method === "Browser.setDownloadBehavior") {
@@ -1098,8 +1131,27 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     }
     const uploadStage = msg.method === "DOM.setFileInputFiles" && ctx?.upload &&
       Array.isArray(params.files) && params.files.includes(ctx.upload) ? ctx.stage : undefined;
+    const copies = [];
+    if (sources?.size) {
+      try {
+        const files = [];
+        for (const file of params.files) {
+          if (file === ctx.upload) { files.push(file); continue; }
+          const copy = await staging.snapshot(file, sources.get(file), ctx.caller?.uid ?? callerKey(ctx), ctx.signal);
+          copies.push(copy);
+          files.push(copy.file);
+        }
+        ctx.signal?.throwIfAborted();
+        if (!state.allowUploads()) throw new Error("disabled");
+        message = JSON.stringify({ ...msg, params: { ...params, files } });
+      } catch {
+        await Promise.allSettled(copies.map(copy => copy.cancel()));
+        sendError("Unable to isolate upload files", "EGO_OPERATION_FAILED");
+        return { ok: true, value: null };
+      }
+    }
     uploadStage?.selected();
-    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx), revision: callRevision, uploadStage });
+    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx), revision: callRevision, uploadStage, copies });
     return { ok: true, value: null };
   }
 
@@ -1214,7 +1266,11 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
         }
         rules.push(rule);
         routesBySpace.set(space.id, rules);
-        refreshNetworkPolicy();
+        if (!await refreshNetworkPolicy(space.id)) {
+          rules.splice(rules.indexOf(rule), 1);
+          void refreshNetworkPolicy(space.id);
+          return fail("Network policy update failed, retry page.route", "EGO_OPERATION_FAILED");
+        }
         return { ok: true, value: { rules: rules.length } };
       }
 
@@ -1574,6 +1630,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
   async function cleanupSpacesForCaller(key) {
     if (!key) return;
     const owned = state.spaces().filter((s) => s.caller === key);
+    let cleanupFailed = false;
     await Promise.all(owned.map(async (space) => {
       if (space.browserUid !== undefined) {
         reclaimPersonalSpace(space);
@@ -1581,7 +1638,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       }
       // An exclusive profile will be stopped wholesale. In a shared browser
       // close only the departing caller's pages, including known popups.
-      const shared = state.profileTokenBound(space.profileId) ||
+      const shared = key.startsWith("uid:") || state.profileTokenBound(space.profileId) ||
         state.spaces().some((s) => s.profileId === space.profileId && s.caller !== key);
       try {
         if (!shared) return;
@@ -1589,12 +1646,13 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
         const result = await hub.send("Target.getTargets", {}, undefined, 2000).catch(() => null);
         if (Array.isArray(result?.targetInfos)) reconcileTabs(space, result.targetInfos);
         await Promise.all(space.tabs.map((targetId) =>
-          hub.send("Target.closeTarget", { targetId }, undefined, 2000).catch(() => {})));
+          hub.send("Target.closeTarget", { targetId }, undefined, 2000).catch(() => { cleanupFailed = true; })));
       } finally {
         removeSpace(space.id);
       }
     }));
     if (owned.length) refreshNetworkPolicy();
+    if (cleanupFailed) throw new Error("caller tab cleanup incomplete");
   }
 
   // Z11: reset only the sessions that belong to one profile's spaces. A new
@@ -1609,6 +1667,8 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     if (!profileId) {
       sessionToTarget.clear();
       policyApplied.clear();
+      urlsBlocked.clear();
+      policyPending.clear();
       uaApplied.clear();
       manualViewportBySpace.clear();
       manualTouchBySpace.clear();
@@ -1624,7 +1684,9 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     for (const [sessionId, targetId] of [...sessionToTarget.entries()]) {
       if (!targets.has(targetId)) continue;
       sessionToTarget.delete(sessionId);
+      policyPending.delete(sessionId);
       policyApplied.delete(sessionId);
+      urlsBlocked.delete(sessionId);
       uaApplied.delete(sessionId);
       automationSuppressed.delete(sessionId);
     }

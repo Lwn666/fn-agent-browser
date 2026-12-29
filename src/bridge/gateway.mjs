@@ -546,10 +546,13 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
       if (!body.uids.every((u) => typeof u === "number" && Number.isInteger(u) && u >= 0)) {
         return sendJson(res, 400, { error: "uids must be non-negative integers" });
       }
+      const previous = state.authorizedUids();
       const uids = state.setAuthorizedUids(body.uids);
-      await onUploadPolicyChange?.();
-      if (audit) audit.record({ event: "admin.authorized", user: String(req.headers["x-trim-userid"] || ""), uids });
-      return sendJson(res, 200, { authorizedUids: uids });
+      let cleanupFailed = false;
+      try { await onUploadPolicyChange?.(previous.filter(uid => !uids.includes(uid))); }
+      catch { cleanupFailed = true; }
+      if (audit) audit.record({ event: "admin.authorized", user: String(req.headers["x-trim-userid"] || ""), uids, cleanupFailed });
+      return sendJson(res, 200, { authorizedUids: uids, cleanupFailed });
     }
 
     if (req.method === "POST" && pathname === "/api/loopback") {
@@ -560,14 +563,11 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
         return sendJson(res, 400, { error: error.message });
       }
       const allow = state.setAllowLoopback(!!body.allow);
-      if (audit) audit.record({ event: "admin.loopback", user: String(req.headers["x-trim-userid"] || ""), allow });
-      try {
-        bindings.refreshNetworkPolicy();
-        viewer.refreshNetworkPolicy();
-      } catch {
-        // best effort; new sessions pick up the policy on attach
-      }
-      return sendJson(res, 200, { allowLoopback: allow });
+      const results = await Promise.allSettled([bindings, viewer].map(async service =>
+        service?.refreshNetworkPolicy?.()));
+      const policyFailed = results.some(result => result.status === "rejected" || result.value === false);
+      if (audit) audit.record({ event: "admin.loopback", user: String(req.headers["x-trim-userid"] || ""), allow, policyFailed });
+      return sendJson(res, 200, { allowLoopback: allow, policyFailed });
     }
 
     const spaceUaMatch = /^\/api\/space\/([^/]+)\/user-agent$/.exec(pathname);
@@ -662,15 +662,19 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
       }
       if (body.allowUploads !== undefined) {
         state.setAllowUploads(!!body.allowUploads);
-        await onUploadPolicyChange?.();
       }
       if (body.manualUploads !== undefined || body.manualDownloads !== undefined) state.setManualFiles(body);
       if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);
-      transfers?.policyChanged();
+      let cleanupFailed = false;
+      try { transfers?.policyChanged(); } catch { cleanupFailed = true; }
+      if (body.allowUploads !== undefined) {
+        try { await onUploadPolicyChange?.(); } catch { cleanupFailed = true; }
+      }
       if (state.allowDownloads() && (!requireAdmin || !state.downloadDir())) {
         try { mkdirSync(effectiveDownloadDir(), { recursive: true, mode: 0o700 }); } catch { /* ignore */ }
       }
       const files = {
+        cleanupFailed,
         ...state.manualFiles(),
         allowUploads: state.allowUploads(),
         allowDownloads: state.allowDownloads(),

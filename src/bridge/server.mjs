@@ -25,6 +25,7 @@ export function createBridge({ staging, idle, socketPath, hostScript, handleEgoC
   let remotePort = null;
   let remoteHost = null;
   const openSockets = new Set();
+  const localOwners = new WeakMap();
   const remoteSockets = new Set();
   let rebindChain = Promise.resolve();
   let shuttingDown = false;
@@ -93,7 +94,7 @@ export function createBridge({ staging, idle, socketPath, hostScript, handleEgoC
       onExit() {
         // A late CDP response for the dead host must not reach the next host
         // (whose SDK restarts request ids from 1).
-        dropPendingForCaller(entry.key);
+        if (entries.get(entry.key) === entry) dropPendingForCaller(entry.key);
         // Z10: pendingRounds values are { resolve, timer } objects, not bare
         // functions. Calling the object threw inside the exit handler and took
         // the whole bridge down when a remote script called process.exit().
@@ -111,6 +112,7 @@ export function createBridge({ staging, idle, socketPath, hostScript, handleEgoC
         }
       },
       onMessage(msg) {
+        if (entries.get(entry.key) !== entry) return;
         if (msg.type === "egoCall") {
           const hostPid = entry.host.pid;
           const roundId = msg.round;
@@ -272,6 +274,7 @@ export function createBridge({ staging, idle, socketPath, hostScript, handleEgoC
           }
           peerState = "trusted";
           caller.uid = msg.uid;
+          localOwners.set(socket, callerKey(caller));
           return;
         }
         if (msg.type === "auth" && mode === "remote") {
@@ -621,6 +624,7 @@ export function createBridge({ staging, idle, socketPath, hostScript, handleEgoC
     forgetCaller(key) {
       if (!key) return;
       pendingNoticesByCaller.delete(key);
+      for (const socket of openSockets) if (localOwners.get(socket) === key) socket.destroy();
       const entry = entries.get(key);
       if (!entry) return;
       // Revocation can race an active round. End it before its next call can

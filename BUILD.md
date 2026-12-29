@@ -46,16 +46,16 @@ npm test                 # 单元/集成测试（需要本机有 Chrome 二进�
 
 默认构建输出到 `dist/debug/`（标记 `unsigned-debug`，仅限本地调试，不要重命名为正式包）。正式签名构建输出到 `dist/signed/`（`signed-local`），带风险确认的商店构建输出到 `dist/store/`（`store-signed`）。
 
-Linux 构建需 tar、OpenSSL 和支持 cert 的 fnpack。本次核对 1.3.4。Chrome 首次构建会在本机临时配置下导出 chrome://credits 到 .build/credits.html 并验证摘要。若环境不支持沙箱，请在支持沙箱的隔离构建机导出。摘要不符请核对浏览器版本、语言和原文，勿跳过检查。
+Linux 构建需 Python 3.9+、tar、OpenSSL 和支持 cert 的 fnpack。本次核对 1.3.4。Chrome 首次构建会在本机临时配置下导出 chrome://credits 到 .build/credits.html 并验证摘要。若环境不支持沙箱，请在支持沙箱的隔离构建机导出。摘要不符请核对浏览器版本、语言和原文，勿跳过检查。
 
-只在开发者本人受控电脑操作，使用可信工具、加密磁盘与全新空目录，勿把密钥放到仓库、共享盘、日志、聊天或构建服务。已有有效证书时跳过生成。以下为 Bash 示例，第一组命令任何一步失败均停止。
+只在开发者本人受控电脑操作，使用可信工具、加密磁盘与全新空目录，勿把密钥放到仓库、共享盘、日志、聊天或构建服务。已有有效证书时跳过生成，并将第二段的 dir 改为现有独立目录。先完成上方 Chromium、SDK 构建和调试包回归。以下为 Bash 示例，第一组命令任何一步失败均停止。
 
 ```bash
 (
   set -eu
   umask 077
-  mkdir -m 700 "$HOME/fnos-signing-1245"
-  cd "$HOME/fnos-signing-1245"
+  mkdir -m 700 "$HOME/fnos-signing-1247"
+  cd "$HOME/fnos-signing-1247"
   openssl req -new -newkey rsa:2048 -nodes -keyout developer.key -out developer.csr -subj "/CN=fnOS Development/O=fnOS/OU=P1"
   chmod 600 developer.key
 )
@@ -67,18 +67,21 @@ Linux 构建需 tar、OpenSSL 和支持 cert 的 fnpack。本次核对 1.3.4。C
 (
   set -eu
   umask 077
-  dir="$HOME/fnos-signing-1245"
+  dir="$HOME/fnos-signing-1247"
+  test -s "$dir/developer.key" && test -s "$dir/developer.crt" || exit 1
   fnpack cert import -key "$dir/developer.key" -crt "$dir/developer.crt"
   fnpack cert status
   openssl x509 -in "$dir/developer.crt" -noout -fingerprint -sha256 -dates
   npm run build-fpk -- signed
   pkg=dist/signed/fn-agent-browser-1.2.48-signed-local.fpk
   node scripts/check-fpk.mjs signed "$pkg"
+  tar -xOzf "$pkg" META-INF/developer.crt | openssl x509 -noout -fingerprint -sha256 -dates
+  git rev-parse HEAD
   sha256sum "$pkg" > "$pkg.sha256"
   sha256sum -c "$pkg.sha256"
 )
 ```
 
-逐字对比导入证书与包内证书的 SHA-256 指纹。fnpack 导入检查配对、用途和有效期（官方 `fnpack` 文档同时列出了 `fnpack build --key ./developer.key --cert ./developer.crt`，但推荐使用 `fnpack cert import` 以避免密钥路径留在命令历史中）。检查脚本只检查归档项、META-INF 下两个 JSON 文件、证书可解析与到期时间。摘要用于确认测试文件相同。本机版本未提供独立 verify 子命令，不能由这些检查推出签名有效、证书未注销或平台信任。须用同一最终包在目标 fnOS 手动安装核查签名身份、警告及安装日志，拒绝任何异常，完成新装、升级、卸载和功能回归。日后获准提交且阻塞清除后再由开发者中心解析校验归属和签名。不要手改包。泄露须注销并重新生成。
+逐字对比导入证书与包内证书的 SHA-256 指纹。fnpack 导入检查配对、用途和有效期（官方 `fnpack` 文档同时列出了 `fnpack build --key ./developer.key --cert ./developer.crt`，但推荐使用 `fnpack cert import` 以避免密钥路径留在命令历史中）。检查脚本检查两层归档路径与类型、关键文件、应用名与版本一致性、签名元数据 JSON 对象及证书可解析与到期时间。文件名检查不能识别任意改名的密钥，请用干净检出并审查新增文件。摘要用于确认测试文件相同。本机版本未提供独立 verify 子命令，不能由这些检查推出签名有效、证书未注销或平台信任。须用同一最终包在目标 fnOS 手动安装核查签名身份、警告及安装日志，拒绝任何异常，完成新装、升级、卸载和功能回归。日后获准提交且阻塞清除后再由开发者中心解析校验归属和签名。不要手改包。泄露须注销并重新生成。
 
 官方依据见[应用签名](https://developer.fnnas.com/docs/quick-started/app-signing/)、[fnpack](https://developer.fnnas.com/docs/cli/fnpack/)与[上架应用](https://developer.fnnas.com/docs/quick-started/publish-application/)。
