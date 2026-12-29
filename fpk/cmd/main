@@ -94,7 +94,9 @@ start_process() {
     echo "$child" > "$PID_FILE"
     i=0
     while [ $i -lt 200 ]; do
-        if [ -S "$PUBLIC_SOCKET" ] && [ -S "$GATEWAY_SOCKET" ]; then
+        # bridge.pid is published only after the TCP bind succeeds.
+        if [ -S "$PUBLIC_SOCKET" ] && [ -S "$GATEWAY_SOCKET" ] &&
+            [ "$(cat "$DATA_DIR/bridge.pid" 2>/dev/null)" = "$child" ]; then
             log_msg "running (pid=$child)"
             start_watchdog
             return 0
@@ -105,6 +107,15 @@ start_process() {
         sleep 0.1
         i=$((i + 1))
     done
+    if kill -0 "$child" 2>/dev/null; then
+        kill -TERM "$child" 2>/dev/null || true
+    fi
+    wait "$child"
+    if [ "$?" = 98 ]; then
+        rm -f "$PID_FILE" "$WATCHDOG_ENABLED"
+        fail "服务端口 ${FNAB_REMOTE_PORT:-18770} 已被占用，请释放端口后重新启动应用"
+        return 1
+    fi
     log_msg "start failed; recent log:"
     tail -n 30 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do log_msg "  $line"; done
     rm -f "$PID_FILE"

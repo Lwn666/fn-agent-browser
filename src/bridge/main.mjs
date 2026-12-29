@@ -685,5 +685,5 @@ process.on("uncaughtException", (error) => {
 
 main().catch((error) => {
   process.stderr.write(`${(error && error.stack) || String(error)}\n`);
-  process.exit(1);
+  process.exit(error?.code === "EADDRINUSE" && error.port === Number(process.env.FNAB_REMOTE_PORT) ? 98 : 1);
 });
