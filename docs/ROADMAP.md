@@ -2,6 +2,8 @@
 
 > 进度口径：以测试报告（`fnab-remote-review-*.md`）实测为准。✅ 已完成并实测；🟡 部分完成；⬜ 未开始；⏸ 等待外部条件（证书/真机/测试）。
 
+> **历史进度快照**：本文停在 2026-12-19 的 v1.2.3；后续 1.2.24–1.2.44 已完成多轮功能与安全变更（G5 随后已完成，UA 按空间切换、MCP 工具扩充、文件传输、资源休眠、UI v1 等）。下表仅保留当时计划记录，当前状态以 `docs/STATUS.md` 与 `README.md` 为准。
+
 ## 总览
 
 | 阶段 | 主题 | 状态 | 进度 |
@@ -10,7 +12,7 @@
 | 1 | 可安装 fpk + 观察/接管 UI + 远程接入 | ✅ | 100% |
 | 2 | 远程 Agent 体验与稳定性（1.0.17–1.0.20） | ✅ | 100% |
 | 3 | 安全加固（1.0.21–1.0.24、1.1.0 沙箱/多 Profile/D6） | ✅ | 100% |
-| 4 | 远程开发体验（G2/G3/G5/G6） | 🟡 G2/G3/G6 已完成，G5 待做 | 80% |
+| 4 | 远程开发体验（G2/G3/G5/G6） | ✅ G2/G3/G5/G6 已完成 | 100% |
 | 5 | 浏览器高阶能力（G10–G16） | ✅ | 100% |
 | 6 | 上架准备（G20、真机验收、文档/素材） | 🟡 | 60% |
 
@@ -108,7 +110,7 @@
 - [x] **G14 设备/视口模拟**：`page.setViewport({width,height,deviceScaleFactor,mobile})`；1.2.25 起 `page.setUserAgent(...)` 按空间预设联动视口与触控（default/desktop/chrome·safari/android·mobile/ios/ipad），MCP 提供 set_user_agent/get_user_agent/reset_user_agent。
 - [x] **G15 PDF/打印**：`page.pdf({path?,encoding})` 封装 `Page.printToPDF`
 - [x] **G16 可读文本抽取**：`page.readableText()` 基于快照/正文提取
-- [x] **G8 上传/下载（可选开关）**：设置 → 安全里有上传/下载两个开关（默认关）+ 下载目录白名单；开启后 setInputFiles/waitForFileChooser/waitForEvent("download") 可用（1.0.32）
+- [x] **G8 上传/下载（可选开关）**：设置 → 安全里有上传/下载开关（默认关）+ 下载目录白名单；开启后 setInputFiles/waitForFileChooser/waitForEvent("download") 可用（1.0.32；后续扩展为接管与 Agent 共四个独立文件开关）
 
 ### P3 — 上架与验收
 - [ ] **G20 fpk 签名打包**：⏸ 需开发者在飞牛开发者中心申请证书（`developer.key/csr → crt` → `fnpack cert import` → 签名 build）。当前 `--nosign` 仅本地调试。

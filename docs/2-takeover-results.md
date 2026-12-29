@@ -2,6 +2,8 @@
 
 日期：2026-12-18
 
+> **历史快照（2026-12-18）**：本文为阶段 2 交付记录；后续画面传输已改为 `Page.startScreencast`（不再逐帧 `Page.captureScreenshot` 轮询），授权/设置界面已拆分为多标签页，任务空间也已支持多浏览器环境与远程令牌。仅作历史记录，当前说明见 `README.md`。
+
 ## 交付
 
 第一个可安装的 `fn-agent-browser` fpk（`fpk/` + `scripts/build-fpk.mjs`，产物 `dist/fn-agent-browser-1.0.3.fpk`），已安装并运行在 NAS 上：

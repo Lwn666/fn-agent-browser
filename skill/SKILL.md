@@ -59,7 +59,7 @@ JS
 - No `--sdk-path` is needed in remote mode: the script runs on the NAS with the
   SDK bundled there. Remote callers cannot choose an SDK path (`--sdk-path` is
   local-CLI only and is ignored for remote runs since 1.2.23).
-- Generate a token on the app page (`设置` → 远程令牌 → 创建). It is shown once; only
+- Generate a token on the app page (`设置` → 令牌 → 创建). It is shown once; only
   a hash is stored. Revoke it any time from the same panel.
 - Or set `FNAB_REMOTE=host:port` and `FNAB_TOKEN=fnab_...` in the environment.
 - Only a single Node file is required if you cannot install the repo: copy
@@ -84,7 +84,8 @@ JS
   `console.warn` / `console.error` lines go to `stderr` (process stderr), so the
   JSON `stdout` field carries only what the script printed with `console.log`.
 - `fn-agent-browser token list | create <name> | revoke <id>` manages remote
-  tokens from the CLI (local authorized users only).
+  tokens from the CLI (root only on the installed app; ordinary authorized UIDs
+  can only run tasks, and the fnOS administrator panel can manage tokens too).
 - `await page.pdf({ path?, encoding?, landscape?, printBackground?, paperWidth?,
   paperHeight?, scale? })` prints the page to PDF; returns a path, or base64
   when `encoding: "base64"` (remote callers default to base64 when `path` is
@@ -95,15 +96,16 @@ JS
   Pages of the old browser are gone, so create a new one with `task.newPage()`.
 - `await page.setViewport({ width, height, deviceScaleFactor?, mobile? })` and
   `await page.resetViewport()` emulate a device viewport on this Page.
-- `await page.setUserAgent(profileOrUserAgent, { acceptLanguage?, platform?, applyViewport?, reload? })`
+- `await page.setUserAgent(preset, { userAgent?, acceptLanguage?, platform?, applyViewport?, reload?, width?, height?, deviceScaleFactor?, mobile?, touch? })`
   switches this **task space's** User-Agent and (by default) its device viewport
   + touch emulation; other spaces are untouched. Presets:
   `default` (also alias `auto`; restores default UA and clears viewport/touch),
   `desktop-chrome` (Windows 1280×800), `macos-chrome`, `linux-chrome`,
   `desktop-safari`, `android-chrome` (412×915 mobile+touch), `mobile`
   (generic Android 412×915), `ios-safari` (390×844 mobile+touch), `ipad-safari`
-  (820×1180). A custom UA string is also accepted (no CR/LF/control chars,
-  ≤512 chars). `applyViewport: false` skips the viewport/touch change;
+  (820×1180). For a custom UA, pass `preset: "custom"` with `{ userAgent }`
+  (no CR/LF/control chars, ≤512 chars); arbitrary preset strings are rejected.
+  `applyViewport: false` skips the viewport/touch change;
   `reload: true` reloads open pages. The per-space setting is inherited by new
   tabs; `await page.getUserAgent()` shows the current config and
   `await page.resetUserAgent({ reload? })` restores `default` (keeps a manually set
@@ -245,7 +247,8 @@ off.
   `page.goto()` honor the `timeout` you pass (the bridge does not cut forwarded SDK
   requests short). The bridge does cap its own browser-side CDP calls (frame capture,
   snapshot on a frozen page) at 30 seconds (`FNAB_CDP_TIMEOUT_MS`), and CLI/remote-client
-  waiters stop after 11 minutes by default (`FNAB_CLI_TIMEOUT_MS`, `FNAB_CLI_TIMEOUT`).
+  waiters stop after 11 minutes by default (`FNAB_CLI_TIMEOUT_MS`; timeout error
+  code `FNAB_CLI_TIMEOUT`).
   The NAS admin can tune `FNAB_ROUND_TIMEOUT_MS` / `FNAB_CDP_TIMEOUT_MS` /
   `FNAB_EGO_CALL_TIMEOUT_MS` / `FNAB_CLI_TIMEOUT_MS` (`0` disables).
 - Not supported in this version: downloads and uploads are off unless enabled in

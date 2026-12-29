@@ -11,7 +11,7 @@
 ## 接管时传文件
 
 1. 管理员在「设置 → 安全」按需开启接管上传或接管下载。两个开关默认关闭，与 Agent 文件权限分开。
-2. 手机或电脑接管后，在目标网页打开上传表单，点「首页 → 文件 → 选择本机文件」。多个可用控件时按页面顺序选择。文件会交给当前网页，部分网站还需在网页中提交。仅支持 HTTP(S) 主文档中前 20 个可用的标准文件控件。
+2. 手机或电脑接管后，在目标网页打开上传表单，点「首页 → 文件 → 选择文件」。多个可用控件时按页面顺序选择。文件会交给当前网页，部分网站还需在网页中提交。仅支持 HTTP(S) 主文档中前 20 个可用的标准文件控件。
 3. 下载前先点「首页 → 文件 → 接收下载」，再回网页点击下载链接。重新打开「文件」查看进度或取消，完成后选择应用文件目录或当前管理员已获读写授权的共享目录，点「保存」。共享目录可先在「设置 → 安全」授权。同名文件不会覆盖。保存目录需支持硬链接。
 4. 单文件上限 64 MiB，同时最多暂存 8 项。接收窗口和暂存期限各 10 分钟。接收期间同一环境只接收当前标签主框架的下载，避免同时运行其他下载任务。切换标签、交还控制权、撤销权限或关闭服务会清理相关暂存，请先提交或保存。网页接收文件后清除暂存不能撤回网页已读取的数据。
 
@@ -50,7 +50,7 @@ JS
 - 脚本 API 与 ego-lite 的 ego-browser 一致：`createTaskSpace/useTaskSpace`、`page.goto/click/fill/snapshot`、弹窗、对话框、iframe 等。运行 `fn-agent-browser skill` 查看 fnOS 使用指南，`fn-agent-browser skill --sdk` 查看完整 SDK 参考。
 - 一个脚本一轮；跨轮状态靠空间名（`useTaskSpace("名字")`）保持。
 - 机器可读输出：`fn-agent-browser nodejs --json` 输出单个 JSON 文档（含错误码）；`--repl` 单连接逐行执行脚本。`await bridgeInfo()` 可查询版本、Chrome 版本、调用方身份与空间数。
-- 超时：一轮脚本默认最长 10 分钟（超时返回 `FNAB_ROUND_TIMEOUT`）；`page.cdp`/`page.goto` 按你传入的 `timeout` 等待，不受 30 秒限制；桥接自身抓帧/冻结页 snapshot 等 CDP 调用默认 30 秒超时；CLI / remote-client 等待一轮默认 11 分钟（`FNAB_CLI_TIMEOUT`）。管理员可用环境变量 `FNAB_ROUND_TIMEOUT_MS`、`FNAB_CDP_TIMEOUT_MS`、`FNAB_EGO_CALL_TIMEOUT_MS`、`FNAB_CLI_TIMEOUT_MS` 调整（0 关闭）。
+- 超时：一轮脚本默认最长 10 分钟（超时返回 `FNAB_ROUND_TIMEOUT`）；`page.cdp`/`page.goto` 按你传入的 `timeout` 等待，不受 30 秒限制；桥接自身抓帧/冻结页 snapshot 等 CDP 调用默认 30 秒超时；CLI / remote-client 等待一轮默认 11 分钟（超时返回 `FNAB_CLI_TIMEOUT`）。管理员可用环境变量 `FNAB_ROUND_TIMEOUT_MS`、`FNAB_CDP_TIMEOUT_MS`、`FNAB_EGO_CALL_TIMEOUT_MS`、`FNAB_CLI_TIMEOUT_MS` 调整（0 关闭）。
 
 ### 远程（另一台机器）
 
@@ -78,7 +78,7 @@ JS
 
 ## 手机端操作
 
-- 顶部：选择空间、查看状态（Agent 控制中 / 你已接管）、点「接管」或「交还」。
+- 顶部：选择空间、查看状态（Agent 操作中 / 你已接管）、点「接管」或「交还」。
 - 触屏模式：单指拖动滚动（带惯性）、轻点点击、双指捏合 1×–4× 缩放、放大后单指拖动画布。
 - 「指针」触摸板模式：小箭头指针，滑动相对移动，轻点点击，双指滑动滚动页面。
 - 「键盘」：点页面输入框会自动弹出手机键盘并转发中文输入法；也可手动点「键盘」开关。输入法回车/退格/方向键均转发；组合输入有预览条。
