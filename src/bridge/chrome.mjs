@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, readFile, readlink, rm } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, mkdir, readFile, readlink, rm } from "node:fs/promises";
 import path from "node:path";
 import { sanitizedEnv } from "../shared/env.mjs";
 
@@ -50,8 +50,35 @@ export async function clearStaleProfileState(userDataDir) {
   await rm(path.join(userDataDir, "SingletonSocket"), { force: true });
 }
 
+// fnOS package accounts may have no writable login home. Keep Crashpad
+// and XDG state private to this profile, including on automatic relaunch.
+async function browserEnv(profile) {
+  const HOME = path.resolve(profile, ".browser-home");
+  const env = {
+    HOME,
+    XDG_CONFIG_HOME: path.join(HOME, "config"),
+    XDG_CACHE_HOME: path.join(HOME, "cache"),
+    XDG_DATA_HOME: path.join(HOME, "data"),
+    XDG_STATE_HOME: path.join(HOME, "state"),
+    XDG_RUNTIME_DIR: path.join(HOME, "run"),
+  };
+  for (const dir of [profile, ...Object.values(env)]) {
+    await mkdir(dir, { mode: 0o700 }).catch(error => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    const stat = await lstat(dir);
+    if (!stat.isDirectory() || stat.uid !== process.getuid()) {
+      throw new Error(`Unsafe browser directory: ${dir}`);
+    }
+    await chmod(dir, 0o700);
+    await rm(await mkdtemp(path.join(dir, ".probe-")), { recursive: true });
+  }
+  return env;
+}
+
 export async function launchChromium({ binaryPath, userDataDir, extraArgs = [], sandbox = true }) {
-  await mkdir(userDataDir, { recursive: true });
+  await mkdir(userDataDir, { recursive: true, mode: 0o700 });
+  const privateEnv = await browserEnv(userDataDir);
   await clearStaleProfileState(userDataDir);
   const args = [
     "--headless=new",
@@ -94,7 +121,7 @@ export async function launchChromium({ binaryPath, userDataDir, extraArgs = [], 
     // S-H1: never hand the fnOS open-platform token (or other credentials) to
     // the browser process.
     env: {
-      ...sanitizedEnv(),
+      ...sanitizedEnv(privateEnv),
       LANG: process.env.LANG || "C.UTF-8",
       LC_ALL: process.env.LC_ALL || "C.UTF-8",
     },
