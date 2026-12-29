@@ -43,6 +43,7 @@ function renderLine(node, includeStableLocator) {
     if (node.href) line += `, url=${node.href}`;
     line += "]";
   }
+  if (node.offscreen) line += " [offscreen: possibly hidden]";
   return line;
 }
 
@@ -68,7 +69,7 @@ export function renderAxTree(nodes, options = {}) {
       if (role === "text") {
         if (name.replace(/[\s\p{Cf}]/gu, "") === "") continue;
         if (interactiveOnly) continue;
-        out.push({ role: "text", name, children: [] });
+        out.push({ role: "text", name, offscreen: raw.offscreen, children: [] });
         continue;
       }
       const node = {
@@ -79,6 +80,7 @@ export function renderAxTree(nodes, options = {}) {
         loc: raw.loc,
         href: raw.href,
         interactive: raw.interactive,
+        offscreen: raw.offscreen,
         children: kids,
       };
       if (role === "container" && !node.name) {

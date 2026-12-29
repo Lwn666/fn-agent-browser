@@ -1,4 +1,5 @@
 import test from "node:test";
+import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -70,4 +71,34 @@ test("stale profile locks do not kill an unrelated process", async (t) => {
   await symlink(`${host}-${process.pid}`, path.join(userDataDir, "SingletonLock")).catch(() => {});
   await clearStaleProfileState(userDataDir);
   assert.doesNotThrow(() => process.kill(process.pid, 0));
+});
+
+test("CDP pipe strips Fetch body copies across arbitrary boundaries, preserving policy metadata", () => {
+  const input = new PassThrough();
+  const cdp = CdpConnection.fromPipe(input, new PassThrough());
+  const seen = [];
+  cdp.onEvent(m => seen.push(m));
+  const request = {
+    url: 'https://example.test/,"bytes":"fake"',
+    headers: { test: ',"postData":"example"' },
+    postData: JSON.stringify({ data: 'file"\\\\end' }) + "\\",
+    postDataEntries: [{ bytes: "one" }, {}, { bytes: "two" }],
+    method: "POST",
+  };
+  const msg = { method: "Fetch.requestPaused", params: { requestId: "id", request }, sessionId: "session" };
+  const frame = JSON.stringify(msg) + "\0";
+  const expected = structuredClone(msg);
+  expected.params.request.postData = "";
+  expected.params.request.postDataEntries = [{ bytes: "" }, {}, { bytes: "" }];
+  for (let split = 1; split < frame.length; split++) {
+    input.write(frame.slice(0, split));
+    input.write(frame.slice(split));
+    assert.deepEqual(seen.pop(), expected, "split " + split);
+  }
+  for (const c of frame) input.write(c);
+  assert.deepEqual(seen.pop(), expected);
+  const other = { method: "Other.event", params: { request } };
+  input.write(JSON.stringify(other) + "\0" + frame);
+  assert.deepEqual(seen, [other, expected]);
+  cdp.close();
 });

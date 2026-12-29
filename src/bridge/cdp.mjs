@@ -33,6 +33,70 @@ class WebSocketTransport {
   }
 }
 
+// Chrome's Fetch interception duplicates in-memory POST bodies as escaped
+// postData and base64 postDataEntries[].bytes. Large events can exceed even
+// V8's maximum string size. Drop those copies while framing compact CDP JSON.
+// Fetch.continueRequest still uses the original body held by Chromium.
+class PipeFrame {
+  parts = [];
+  prefix = "";
+  paused = null;
+  skipping = false;
+  escaped = false;
+  tail = "";
+
+  append(chunk, end) {
+    if (this.paused === null) {
+      this.prefix += chunk;
+      if (!end && this.prefix.length < 64) return;
+      chunk = this.prefix;
+      this.prefix = "";
+      this.paused = chunk.startsWith('{"method":"Fetch.requestPaused",');
+    }
+    if (!this.paused) {
+      this.parts.push(chunk);
+      return;
+    }
+    let text = this.tail + chunk;
+    this.tail = "";
+    while (text) {
+      if (this.skipping) {
+        let start = 0;
+        for (;;) {
+          const quote = text.indexOf('"', start);
+          const stop = quote < 0 ? text.length : quote;
+          let back = stop;
+          while (back > start && text[back - 1] === "\\") back--;
+          // A run of backslashes can cross a pipe chunk boundary.
+          const odd = (stop - back) % 2 === 1;
+          this.escaped = back === 0 && this.escaped ? !odd : odd;
+          if (quote < 0) return;
+          if (!this.escaped) {
+            this.skipping = false;
+            text = text.slice(quote);
+            break;
+          }
+          this.escaped = false;
+          start = quote + 1;
+        }
+      }
+      // A raw quote following a comma or opening brace cannot occur
+      // inside a JSON string (it would have to be escaped).
+      const match = /[,{]"(?:postData|bytes)":"/.exec(text);
+      if (!match) {
+        const keep = end ? 0 : Math.min(text.length, 16);
+        this.parts.push(text.slice(0, text.length - keep));
+        this.tail = text.slice(text.length - keep);
+        return;
+      }
+      const start = match.index + match[0].length;
+      this.parts.push(text.slice(0, start));
+      this.skipping = true;
+      text = text.slice(start);
+    }
+  }
+}
+
 /**
  * CDP over Chrome's --remote-debugging-pipe: commands go to fd 3 and responses
  * come from fd 4, NUL-delimited. There is no listening port at all, so a local
@@ -44,19 +108,22 @@ class PipeTransport {
   #read;
   #onMessage = () => {};
   #onClose = () => {};
-  #buffer = "";
+  #frame = new PipeFrame();
   constructor(readStream, writeStream) {
     this.#write = writeStream;
     this.#read = readStream;
     readStream.setEncoding("utf8");
     readStream.on("data", (chunk) => {
-      this.#buffer += chunk;
-      let index;
-      while ((index = this.#buffer.indexOf("\0")) >= 0) {
-        const text = this.#buffer.slice(0, index);
-        this.#buffer = this.#buffer.slice(index + 1);
+      // Scan each chunk once, even for large CDP network events.
+      let start = 0, index;
+      while ((index = chunk.indexOf("\0", start)) >= 0) {
+        this.#frame.append(chunk.slice(start, index), true);
+        const text = this.#frame.parts.join("");
+        this.#frame = new PipeFrame();
         if (text) this.#onMessage(text);
+        start = index + 1;
       }
+      if (start < chunk.length) this.#frame.append(chunk.slice(start), false);
     });
     const closed = () => this.#onClose();
     readStream.on("end", closed);

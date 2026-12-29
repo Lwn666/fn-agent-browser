@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createStaging } from "./staging.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -399,7 +400,10 @@ async function main() {
       ? (uid) => uid === 0 || (uid !== selfUid && state.isAuthorized(uid))
       : undefined;
     const peerSecret = publicSocket ? randomBytes(24).toString("hex") : null;
+    const staging = await createStaging(path.resolve(fnbHome(), "cli-staging"),
+      uid => state.allowUploads() && (!authorizePeer || authorizePeer(uid)));
     bridge = createBridge({
+      staging,
       idle,
       socketPath: socketPath(),
       hostScript,
@@ -536,6 +540,7 @@ async function main() {
       transfers = createTransfers({ viewer, state, idle, trimApi, defaultDownloadDir,
         root: path.join(fnbHome(), "manual-transfers") });
       gateway = createGateway({
+        onUploadPolicyChange: staging.policyChanged,
         transfers,
         idle,
         state,
