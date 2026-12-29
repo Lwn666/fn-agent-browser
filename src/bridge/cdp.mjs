@@ -1,3 +1,9 @@
+export function notifyListeners(listeners, ...args) {
+  for (const fn of listeners) {
+    try { Promise.resolve(fn(...args)).catch(() => {}); } catch { /* isolate observers */ }
+  }
+}
+
 const SDK_ID_BASE = 10_000_000;
 const DEFAULT_CDP_TIMEOUT_MS = 30000;
 
@@ -196,15 +202,12 @@ export class CdpConnection {
     this.#closed = true;
     for (const { reject } of this.#pending.values()) reject(new Error("CDP connection closed"));
     this.#pending.clear();
-    this.#sdkPending.clear();
-    this.#abandonedCreates.clear();
-    for (const fn of this.#closeListeners) {
-      try {
-        fn();
-      } catch {
-        // a close listener must not break the others
-      }
+    for (const [id, entry] of this.#sdkPending) {
+      this.#sdkPending.delete(id);
+      this.#sdkFailure(entry, "CDP connection closed");
     }
+    this.#abandonedCreates.clear();
+    notifyListeners(this.#closeListeners);
   }
 
   #onMessage(text) {
@@ -233,12 +236,12 @@ export class CdpConnection {
         this.#sdkPending.delete(msg.id);
         const sdkId = pendingEntry.sdkId;
         msg.id = sdkId;
-        for (const fn of this.#sdkResponseListeners) fn(pendingEntry.meta, msg);
+        notifyListeners(this.#sdkResponseListeners, pendingEntry.meta, msg);
         this.#emitSdk(JSON.stringify(msg), pendingEntry.callerKey || null);
       }
       return;
     }
-    for (const fn of this.#eventListeners) fn(msg);
+    notifyListeners(this.#eventListeners, msg);
     let owner = null;
     if (this.#eventOwner) {
       try {
@@ -250,12 +253,18 @@ export class CdpConnection {
     this.#emitSdk(text, owner);
   }
 
+  #sdkFailure(entry, message) {
+    const response = { id: entry.sdkId, error: { code: -32000, message } };
+    notifyListeners(this.#sdkResponseListeners, entry.meta, response);
+    this.#emitSdk(JSON.stringify(response), entry.callerKey);
+  }
+
   #emitSdk(text, owner = null) {
-    for (const fn of this.#sdkListeners) fn(text, owner);
+    notifyListeners(this.#sdkListeners, text, owner);
   }
 
   #emitSdkSendError(message, code) {
-    for (const fn of this.#sdkSendErrorListeners) fn(message, code);
+    notifyListeners(this.#sdkSendErrorListeners, message, code);
   }
 
   /** Set the resolver that maps a CDP event to its owning caller key. */
@@ -376,7 +385,13 @@ export class CdpConnection {
       callerKey: context && context.callerKey ? context.callerKey : null,
       meta: { method: msg.method, params: msg.params || {}, context },
     });
-    this.#transport.send(JSON.stringify({ ...msg, id: browserId }));
+    try {
+      this.#transport.send(JSON.stringify({ ...msg, id: browserId }));
+    } catch {
+      const entry = this.#sdkPending.get(browserId);
+      this.#sdkPending.delete(browserId);
+      if (entry) this.#sdkFailure(entry, "CDP send failed");
+    }
   }
 
   close() {

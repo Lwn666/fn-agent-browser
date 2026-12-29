@@ -128,12 +128,7 @@ test("C1/C2/C3/C4: compliance assets and manifest release hygiene are present", 
   assert.match(sdkSrc, /acorn-LICENSE/);
   assert.match(sdkSrc, /sha256:/);
 
-  const { spawnSync } = await import("node:child_process");
-  const blocked = spawnSync(process.execPath, [path.join(root, "scripts/build-fpk.mjs")], {
-    env: { ...process.env, FNAB_STORE_CHECK: "1" },
-    encoding: "utf8",
-  });
-  assert.notEqual(blocked.status, 0, "FNAB_STORE_CHECK=1 must block packaging while licenses are unverified");
-  assert.match(blocked.stderr + blocked.stdout, /Chrome for Testing/);
-  assert.match(blocked.stderr + blocked.stdout, /@trimjs\/web-app/);
+  const { parseBuild } = await import("../scripts/build-fpk.mjs");
+  assert.throws(() => parseBuild([], { FNAB_STORE_CHECK: "1" }), /Chrome for Testing[\s\S]*@trimjs\/web-app/);
+
 });

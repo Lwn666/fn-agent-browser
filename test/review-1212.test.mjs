@@ -80,7 +80,7 @@ for (const shared of [false, true]) {
     // Run the actual callback without booting the daemon or touching profile directories.
     const main = await readFile(path.join(root, "src/bridge/main.mjs"), "utf8");
     const callback = /onTokenRevoked: (async \(token\) => \{[\s\S]*?\n        \}),/.exec(main)[1];
-    const onTokenRevoked = runInNewContext(callback, { state, cdp, bindingsRef: bindings, bridge: { forgetCaller() {} } });
+    const onTokenRevoked = runInNewContext(callback, { state, cdp, staging: { revoke() {} }, bindingsRef: bindings, bridge: { forgetCaller() {} } });
     const gateway = createGateway({ state, bindings, onTokenRevoked, requireAdmin: false });
     const del = async (route) => (await gateway.request({ method: "DELETE", path: `/api/${route}` })).status;
     assert.equal(await del(`tokens/${first.id}`), 200);
@@ -397,7 +397,7 @@ function makeFakeBindings({ failTargets = false } = {}) {
     profiles: () => ["default"],
   };
   const bindings = createBindings({ state, cdp, allowLoopback: true });
-  return { bindings, state, sent, handlers, forwarded: () => forwarded };
+  return { cdp, bindings, state, sent, handlers, forwarded: () => forwarded };
 }
 
 test("H2: authorizeSdkCdp fails closed when Target.getTargets throws", async () => {
@@ -550,4 +550,50 @@ process.stdin.on("data", (chunk) => {
   const dones = lines.filter((m) => m.type === "done");
   assert.equal(dones.length, 1, `expected exactly one done, got ${JSON.stringify(lines)}`);
   assert.equal(dones[0].code, 7);
+});
+
+test("Fetch failure blocks forwarding, retries and clears on detach", async () => {
+  const { bindings, handlers, sent, forwarded, cdp } = makeFakeBindings();
+  const ctx = { caller: { kind: "local" }, sendToHost() {} };
+  const send = cdp.send;
+  let reject = true;
+  cdp.send = async (...args) => {
+    const result = await send(...args);
+    if (args[0] === "Fetch.enable" && reject) throw Error("synthetic");
+    return result;
+  };
+  await bindings.handleEgoCall({ method: "setRoute", spaceId: 1, args: ["*/x", "abort"] }, ctx);
+  const event = method => handlers.sdk[0](JSON.stringify({ method, params: { sessionId: "s", targetInfo: { targetId: "tabA", type: "page" } } }));
+  const probe = () => bindings.handleEgoCall({ method: "sendCDPMessage", spaceId: 1,
+    args: [JSON.stringify({ id: 1, method: "Runtime.evaluate", sessionId: "s", params: {} })] }, ctx);
+  event("Target.attachedToTarget");
+  await probe();
+  assert.equal(forwarded(), 0);
+  reject = false;
+  await probe();
+  assert.equal(forwarded(), 1);
+  const attempts = () => sent.filter(x => x.method === "Fetch.enable").length;
+  const before = attempts();
+  event("Target.detachedFromTarget");
+  event("Target.attachedToTarget");
+  assert.equal(attempts(), before + 1);
+});
+
+test("saved policy, cleanup warning and audit agree after hook rejection", async () => {
+  const { createGateway } = await import("../src/bridge/gateway.mjs");
+  const state = createState({});
+  state.setAuthorizedUids([11,12]);
+  const events = [], removed = [];
+  const gateway = createGateway({ state, requireAdmin: false, audit: { record: e => events.push(e) },
+    onUploadPolicyChange: async uids => { if (uids) removed.push(...uids); throw Error("synthetic"); } });
+  for (const [name, body] of [["authorized", { uids:[12] }], ["files", { allowUploads:true, manualUploads:true }]]) {
+    const result = await gateway.request({ method:"POST", path:"/api/"+name, body, headers:{"content-type":"application/json"} });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.cleanupFailed, true);
+    assert.equal(events.at(-1).event, "admin."+name);
+    assert.equal(events.at(-1).cleanupFailed, true);
+  }
+  assert.deepEqual(removed, [11]);
+  assert.deepEqual(state.authorizedUids(), [12]);
+  assert.ok(state.allowUploads() && state.manualFiles().manualUploads);
 });

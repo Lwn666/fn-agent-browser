@@ -1,3 +1,4 @@
+import { notifyListeners } from "./cdp.mjs";
 import { createCdpHub } from "./cdp-hub.mjs";
 
 /**
@@ -46,7 +47,7 @@ export function createProfilePool({ onRemove, launch, onRestart, onHubCreated, o
     hub.onEvent((msg) => {
       if (msg && typeof msg === "object" && msg.sessionId) sessionHub.set(msg.sessionId, hub);
       forgetSession(msg, hub);
-      for (const fn of listeners.event) fn(msg);
+      notifyListeners(listeners.event, msg);
     });
     hub.onSdkMessage((message, owner) => {
       try {
@@ -61,7 +62,7 @@ export function createProfilePool({ onRemove, launch, onRestart, onHubCreated, o
       } catch {
         // not JSON; forward as-is
       }
-      for (const fn of listeners.sdk) fn(message, owner);
+      notifyListeners(listeners.sdk, message, owner);
     });
     hub.onClose?.(() => {
       // S-L1: Chrome exit invalidates every session belonging to this hub.
@@ -71,13 +72,13 @@ export function createProfilePool({ onRemove, launch, onRestart, onHubCreated, o
       }
     });
     hub.onSdkSendError((message, code) => {
-      for (const fn of listeners.sdkSendError) fn(message, code);
+      notifyListeners(listeners.sdkSendError, message, code);
     });
     hub.onSdkResponse((meta, response) => {
       if (response && response.result && typeof response.result.sessionId === "string") {
         sessionHub.set(response.result.sessionId, hub);
       }
-      for (const fn of listeners.sdkResponse) fn(meta, response);
+      notifyListeners(listeners.sdkResponse, meta, response);
     });
     if (ownerResolver) hub.setEventOwnerResolver(ownerResolver);
     if (hubCreatedHook) {

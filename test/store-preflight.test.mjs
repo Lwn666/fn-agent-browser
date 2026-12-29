@@ -1,3 +1,4 @@
+import { parseBuild } from "../scripts/build-fpk.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
@@ -67,25 +68,12 @@ test("uninstall keeps data by default and deletes only private files on request"
 });
 
 test("store gate warns and requires explicit confirmation flag, unknown build flags fail closed, unsigned archive fails signed check", t => {
-  const denied = spawnSync(process.execPath, ["scripts/build-fpk.mjs", "store"], { encoding: "utf8" });
-  assert.equal(denied.status, 1);
-  assert.match(denied.stderr, /Redistribution risk notice/);
-  assert.match(denied.stderr, /--accept-redistribution-risk/);
-
-  const deniedEnv = spawnSync(process.execPath, ["scripts/build-fpk.mjs", "debug"], {
-    encoding: "utf8",
-    env: { ...process.env, FNAB_STORE_CHECK: "1", FNAB_ACCEPT_REDISTRIBUTION_RISK: "" },
-  });
-  assert.equal(deniedEnv.status, 1);
-  assert.match(deniedEnv.stderr, /FNAB_ACCEPT_REDISTRIBUTION_RISK=1/);
-
-  // With explicit confirmation flag, the risk notice is printed and execution
-  // advances past the license gate (still enforcing fnpack cert check).
-  const ack = spawnSync(process.execPath, ["scripts/build-fpk.mjs", "store", "--accept-redistribution-risk"], { encoding: "utf8" });
-  assert.match(ack.stderr, /WARNING: Proceeding with explicit redistribution risk acknowledgment/);
-  assert.doesNotMatch(ack.stderr, /Refusing to proceed without explicit risk acknowledgment/);
-
-  assert.equal(spawnSync(process.execPath, ["scripts/build-fpk.mjs", "--signed"]).status, 1);
+  assert.throws(() => parseBuild(["store"]), /Redistribution risk notice[\s\S]*--accept-redistribution-risk/);
+  assert.throws(() => parseBuild(["debug"], { FNAB_STORE_CHECK: "1" }), /FNAB_ACCEPT_REDISTRIBUTION_RISK=1/);
+  const warnings = [];
+  assert.equal(parseBuild(["store", "--accept-redistribution-risk"], {}, w => warnings.push(w)), "store");
+  assert.match(warnings[0], /WARNING: Proceeding with explicit redistribution risk acknowledgment/);
+  assert.throws(() => parseBuild(["--signed"]), /Usage/);
 
   const { root, dir } = setup(t);
   mkdirSync(join(dir, "cmd"));

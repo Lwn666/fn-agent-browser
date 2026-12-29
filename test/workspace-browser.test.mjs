@@ -96,7 +96,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
   let directory = "/share/original", frameErrors = 0, states = 0, frames = 0, nextImage;
   const images = {}, inputs = [], changes = [], auth = [], transfers = [];
   const docText = "# 示例\n\n见 [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) 与 [外部](https://example.invalid)。\n" + "长段落与 **重点** <script>\n".repeat(90) + "\n```sh\necho hi\n```\n";
-  let tokenFixture, tokenRoute, library;
+  let tokenFixture, tokenRoute, library, canGoBack = true;
   const rpc = await launch(t, (route, body, send) => {
     const [path, query] = route.split("?");
     if (path === "space/1/transfer" && ["begin", "chunk", "cancel"].includes(body.op)) {
@@ -163,7 +163,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
       return finish();
     }
     if (action === "select") return send({ text:"远程选字" });
-    if (body.action === "status") return send(action === "nav" ? {back:true,forward:false,loading:true} : {});
+    if (body.action === "status") return send(action === "nav" ? {back:canGoBack,forward:!canGoBack,loading:true} : {});
     if (["input", "focus", "nav", "select"].includes(action)) {
       inputs.push({ id: s.id, action, ...body });
       if (holdInput) { holdInput.push(send); return; }
@@ -271,6 +271,19 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     const hit = inputs.find(x => x.type === "click");
     assert.equal(hit.targetId, "1-1");
     assert.ok(Math.abs(hit.x - .5) < .002 && Math.abs(hit.y - .5) < .002);
+  });
+  await t.test("desktop header tracks history and both quick actions request new tabs", async () => {
+    await until("!navBackHeader.disabled && navFwdHeader.disabled && navReloadHeader.title==='停止'");
+    canGoBack = false;
+    await until("navBackHeader.disabled && !navFwdHeader.disabled");
+    canGoBack = true;
+    const count = () => inputs.filter(e => e.action === "new").length;
+    const before = count();
+    await ev("homeBtn.hidden=true; newTabQuick.click()");
+    await until(() => count() === before + 1);
+    await ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:'t',ctrlKey:true}))");
+    await until(() => count() === before + 2);
+    await load(); await ready("1-1");
   });
   await t.test("library: phone save and search, desktop revisit and clear", async () => {
     await size(375,812,true,true);
