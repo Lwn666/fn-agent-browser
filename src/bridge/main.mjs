@@ -327,18 +327,7 @@ async function main() {
       });
     },
     onHubReady: (profileId, hub) => {
-      if (viewerRef) viewerRef.refreshDownloadPolicy(profileId);
-      else if (!state?.allowDownloads()) hub.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true }).catch(() => {});
-    },
-    onHubClose: (profileId) => {
-      transfers?.reset(profileId);
-      idle?.disconnected(profileId);
-      viewerRef?.reset(profileId);
-      try { bindingsRef?.resetSessions(profileId); } catch { /* best effort */ }
-    },
-    onRestart: (profileId) => {
-      // Tabs and sessions from the old browser are gone; let spaces of that
-      // profile start fresh.
+      // Discard stale tabs and sessions even on the first launch after bridge startup.
       try {
         for (const space of state ? state.spaces() : []) {
           if ((space.profileId || "default") === profileId) {
@@ -351,6 +340,16 @@ async function main() {
       } catch {
         // best effort
       }
+      if (viewerRef) viewerRef.refreshDownloadPolicy(profileId);
+      else if (!state?.allowDownloads()) hub.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true }).catch(() => {});
+    },
+    onHubClose: (profileId) => {
+      transfers?.reset(profileId);
+      idle?.disconnected(profileId);
+      viewerRef?.reset(profileId);
+      try { bindingsRef?.resetSessions(profileId); } catch { /* best effort */ }
+    },
+    onRestart: (profileId) => {
       process.stderr.write(`[cdp-hub] Chrome restarted after exit (profile=${profileId})\n`);
     },
   });

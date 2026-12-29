@@ -101,11 +101,13 @@ export function createProfilePool({ onRemove, launch, onRestart, onHubCreated, o
         entry.chrome = chrome;
         return chrome;
       },
-      onRestart: () => {
+      onReady: () => {
         // Runs once per attached connection, including automatic recovery.
         if (typeof onHubReady === "function") {
           try { onHubReady(id, hub); } catch { /* policy hooks are best effort */ }
         }
+      },
+      onRestart: () => {
         if (onRestart) onRestart(id);
       },
     });
