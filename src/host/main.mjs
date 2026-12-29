@@ -165,6 +165,9 @@ async function runRound({ id, sdkPath, script, caller, files }) {
   setSpaceId(null);
   globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = !!(caller && caller.kind === "remote");
   // G8: admin-controlled upload/download switch, read fresh on every round.
+  globalThis.FNAB_UPLOAD_PATH = files?.upload ?? null;
+  let releaseUpload = false;
+  globalThis.FNAB_RELEASE_UPLOAD = () => { releaseUpload = true; };
   globalThis.FNAB_ALLOW_UPLOADS = !!(files && files.allowUploads);
   globalThis.FNAB_ALLOW_DOWNLOADS = !!(files && files.allowDownloads);
   globalThis.FNAB_DOWNLOAD_DIR = files && typeof files.downloadDir === "string" ? files.downloadDir : null;
@@ -213,7 +216,7 @@ async function runRound({ id, sdkPath, script, caller, files }) {
     globalThis.FNAB_SCREENSHOT_BASE64_DEFAULT = false;
   }
   // `failure` lets --json callers branch on the error code without parsing stderr.
-  sendFrame({ type: "done", id, code, ...(failure ? { failure } : {}) });
+  sendFrame({ type: "done", id, code, ...(releaseUpload ? { releaseUpload } : {}), ...(failure ? { failure } : {}) });
   activeRoundId = null;
 }
 

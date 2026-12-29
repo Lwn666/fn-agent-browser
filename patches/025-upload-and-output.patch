@@ -1,0 +1,75 @@
+--- a/package/ego-browser/src/page-model.ts
++++ b/package/ego-browser/src/page-model.ts
+@@ -3172,7 +3172,7 @@
+         if (code === "ERR_ACCESS_DENIED" || code === "EACCES" || code === "EPERM") {
+           throw Object.assign(
+             new Error(
+-              `page.pdf cannot write ${outputPath}: path is outside the allowed directory (EGO_BROWSER_OUTPUT_DIR)`,
++              `page.pdf cannot write ${outputPath}: write denied; use globalThis.EGO_BROWSER_OUTPUT_DIR (${(globalThis as any).EGO_BROWSER_OUTPUT_DIR}) or encoding: "base64"`,
+             ),
+             { error_code: "EGO_INVALID_ARGUMENT" },
+           );
+@@ -4101,7 +4101,7 @@
+           ({ refMap, iframeSessions }, services) =>
+             operation(sessionId, refMap, iframeSessions, services),
+         ),
+-      { guardFileChooser: options.guardFileChooser },
++      { guardFileChooser: options.guardFileChooser, activate: actionName !== "page.setInputFiles" },
+     );
+     return receipt;
+   }
+@@ -4185,7 +4185,7 @@
+       ...services,
+       actionDeadline: deadline,
+       cdp(method, params, sessionId, timeoutMs) {
+-        if (method.startsWith("Input.")) onInput();
++        if (method.startsWith("Input.") || method === "DOM.setFileInputFiles") onInput();
+         return services.cdp(method, params, sessionId, timeoutMs);
+       },
+     };
+@@ -4228,6 +4228,8 @@
+           !inputDispatched &&
+           isCdpRequestTimeoutError(error) &&
+           remainingMs <= 0;
++        // A change listener may already have started a non-idempotent POST.
++        if (inputDispatched && actionName === "page.setInputFiles") throw error;
+         const retryable = inputDispatched
+           ? isRetryableElementStateError(error)
+           : isRetryableResolutionError(error, pageSessionId);
+@@ -4335,6 +4337,8 @@
+     page: PageTarget,
+     operation: (sessionId: string) => Promise<T>,
+     {
++      // File selection targets a resolved DOM object, independent of focus.
++      activate = true,
+       guardFileChooser = false,
+       // Navigation already waits on page lifecycle; only input actions need
+       // the ordering round trip to see a popup created by the input itself.
+@@ -4342,6 +4346,7 @@
+       sessionTimeoutMs,
+     }: {
+       guardFileChooser?: boolean;
++      activate?: boolean;
+       inputAction?: boolean;
+       sessionTimeoutMs?: number;
+     } = {},
+@@ -4365,7 +4370,7 @@
+     return this.#withPage(
+       page,
+       async ({ sessionId }) => {
+-        await this.#activate(page.targetId);
++        if (activate) await this.#activate(page.targetId);
+         await armedDownload?.interception.ready(sessionId);
+         const fileChooserGuard =
+           guardFileChooser && !explicitFileChooser
+--- a/package/ego-browser/src/driver/observe.ts
++++ b/package/ego-browser/src/driver/observe.ts
+@@ -238,7 +238,7 @@
+   if (code === "ERR_ACCESS_DENIED" || code === "EACCES" || code === "EPERM") {
+     return Object.assign(
+       new Error(
+-        `${op} cannot write ${targetPath}: path is outside the allowed directory (EGO_BROWSER_OUTPUT_DIR)`,
++        `${op} cannot write ${targetPath}: write denied; use globalThis.EGO_BROWSER_OUTPUT_DIR (${(globalThis as any).EGO_BROWSER_OUTPUT_DIR}) or encoding: "base64"`,
+       ),
+       { error_code: "EGO_INVALID_ARGUMENT" },
+     );

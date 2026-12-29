@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile } from "node:fs/promises";
 import net from "node:net";
+import { inspect } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJsonLineReader, writeJsonLine } from "../shared/ndjson.mjs";
@@ -35,6 +37,9 @@ Usage:
   fn-agent-browser nodejs -e "<script>" | <file>  run inline code or a file
   fn-agent-browser nodejs --remote host:port --token <token>
   fn-agent-browser nodejs --json                  emit one JSON result document
+  fn-agent-browser nodejs --upload FILE -e ...   local file as globalThis.FNAB_UPLOAD_PATH
+  fn-agent-browser nodejs --spaces-live           fresh local task list or bounded error
+  fn-agent-browser nodejs --spaces                local cached task list, bypass script queue
   fn-agent-browser nodejs --repl                  run one script per input line on one connection
   fn-agent-browser token list|create <name>|revoke <id>
                                                   manage remote agent tokens
@@ -174,6 +179,7 @@ async function runNodejs(args) {
   let scriptFile = null;
   let json = false;
   let repl = false;
+  let upload = null, spaces = null;
   const rest = [];
   const fail = (message, code, errorCode, stderrText) => {
     if (wantJson) {
@@ -196,6 +202,9 @@ async function runNodejs(args) {
   };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--json") json = true;
+    else if (args[i] === "--spaces" && !spaces) spaces = "cached";
+    else if (args[i] === "--spaces-live" && !spaces) spaces = "live";
+    else if (args[i] === "--upload" && upload === null && i + 1 < args.length) upload = args[++i];
     else if (args[i] === "--repl") repl = true;
     else if (args[i] === "--remote" && i + 1 < args.length) remote = args[++i];
     else if (args[i] === "--token" && i + 1 < args.length) token = args[++i];
@@ -207,6 +216,9 @@ async function runNodejs(args) {
     else if (args[i].startsWith("-")) return fail(`unknown option: ${args[i]}`, 2, "CLI_USAGE", USAGE);
     else if (scriptFile === null) scriptFile = args[i];
     else return fail(`unexpected argument: ${args[i]}`, 2, "CLI_USAGE", USAGE);
+  }
+  if ((spaces || upload !== null) && (remote || repl || (spaces && (upload !== null || evalCode !== null || scriptFile !== null)))) {
+    return fail("--spaces, --spaces-live and --upload require separate local non-REPL calls; list options take no script", 2, "CLI_USAGE");
   }
   if (evalCode !== null && scriptFile !== null) {
     return fail("cannot combine -e with a script file; pass one or the other", 2, "CLI_USAGE");
@@ -221,11 +233,20 @@ async function runNodejs(args) {
   else if (scriptFile !== null) {
     try { script = await readFile(path.resolve(scriptFile), "utf8"); }
     catch (error) { return fail(`cannot read script file: ${error.message}`, 2, "CLI_USAGE"); }
-  } else if (!repl) {
+  } else if (!repl && !spaces) {
     script = await readStdin();
   }
-  if (!repl && !script.trim()) {
+  if (!spaces && !repl && !script.trim()) {
     return fail("no script given (use stdin, -e \"<code>\" or a script file)", 2, "CLI_USAGE");
+  }
+  // Compile only these complete, fixed statements to a read-only RPC.
+  // Never send user code to a second host or execute it inside the bridge.
+  if (!spaces && !remote && !repl && !parsed.sdkPath && upload === null) {
+    switch (script.trim().replace(/;$/, "").trimEnd()) {
+      case "await listTaskSpaces()": spaces = "silent"; break;
+      case "console.log(await listTaskSpaces())": spaces = "inspect"; break;
+      case "console.log(JSON.stringify(await listTaskSpaces()))": spaces = "array"; break;
+    }
   }
   // In remote mode an explicit --sdk-path refers to a file on THIS machine,
   // so without one we send null and let the host use its bundled SDK.
@@ -252,6 +273,19 @@ async function runNodejs(args) {
     }
   }
   if (repl) return await runRepl(socket, sdkPath, json, remote ? "remote" : "local");
+  let source, size, offset = 0, lastReport = 0;
+  if (upload !== null) {
+    try {
+      source = await open(upload, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = await source.stat();
+      if (!stat.isFile()) throw new Error("expected a regular file");
+      size = stat.size;
+    } catch (error) {
+      await source?.close();
+      socket.destroy();
+      return fail("cannot stage upload: " + error.message, 1, "CLI_UPLOAD");
+    }
+  }
   const collected = { stdout: "", stderr: "" };
   return await new Promise((resolve) => {
     let invalid = false;
@@ -265,7 +299,9 @@ async function runNodejs(args) {
         clearTimeout(waitTimer);
         waitTimer = null;
       }
-      socket.end();
+      void source?.close().catch(() => {});
+      if (source || spaces) socket.destroy();
+      else socket.end();
       if (!json) {
         resolve(result.code);
         return;
@@ -283,13 +319,57 @@ async function runNodejs(args) {
       process.stdout.write(`${JSON.stringify(doc)}\n`);
       resolve(result.code);
     };
+    const report = chunk => {
+      collected.stderr += chunk;
+      if (!json) process.stderr.write(chunk);
+    };
+    let submitted = false;
+    const run = () => {
+      if (submitted) return;
+      submitted = true;
+      writeJsonLine(socket, { type: "run", sdkPath, script });
+    };
+    async function advance(bytes) {
+      if (finished || submitted || bytes !== offset) return;
+      if (bytes === size || bytes - lastReport >= 16 * 1024 ** 2) {
+        report(`[upload] staged ${bytes}/${size} bytes on NAS\n`);
+        lastReport = bytes;
+      }
+      if (bytes === size) {
+        report("[upload] submitting script; check site status before any retry\n");
+        run();
+        return;
+      }
+      const buf = Buffer.alloc(Math.min(256 * 1024, size - bytes));
+      const { bytesRead } = await source.read(buf);
+      if (!bytesRead) throw new Error("source truncated");
+      offset += bytesRead;
+      if (!finished) writeJsonLine(socket, { type: "stageChunk", data: buf.subarray(0, bytesRead).toString("base64") });
+    }
     createJsonLineReader(
       socket,
       (msg) => {
-        if (msg.type === "out") {
+        if (msg.type === "spaces" && spaces) {
+          if (!msg.ok) {
+            report(msg.message + "\n");
+            finish({ code: 1, failure: { message: msg.message, errorCode: msg.code } });
+            return;
+          }
+          const list = msg.value.taskSpaces;
+          if (spaces === "inspect") collected.stdout = inspect(list, { depth: 6, breakLength: Infinity, compact: true }) + "\n";
+          else if (spaces !== "silent") collected.stdout = JSON.stringify(spaces === "array" ? list : msg.value) + "\n";
+          if (!json) process.stdout.write(collected.stdout);
+          finish({ code: 0 });
+        } else if (msg.type === "staged" && source) {
+          advance(msg.bytes).catch(error => {
+            report(error.message + "\n");
+            finish({ code: 1, failure: { message: error.message, errorCode: "CLI_UPLOAD" } });
+          });
+        } else if (msg.type === "out") {
           collected[msg.stream === "stderr" ? "stderr" : "stdout"] += msg.chunk;
           if (!json) (msg.stream === "stderr" ? process.stderr : process.stdout).write(msg.chunk);
         } else if (msg.type === "done") {
+          if (source && msg.code !== 0) report("[upload] script failed; inspect site state before any retry\n");
           finish({ code: invalid ? 1 : msg.code, failure: msg.failure });
         } else if (msg.type === "fatal") {
           if (json) collected.stderr += `${msg.message}\n`;
@@ -306,7 +386,8 @@ async function runNodejs(args) {
       },
     );
     socket.on("close", () => finish({ code: invalid ? 1 : 1 }));
-    const limit = cliTimeoutMs();
+    const configured = cliTimeoutMs();
+    const limit = spaces ? Math.min(configured || 2000, 2000) : configured;
     if (limit > 0) {
       waitTimer = setTimeout(() => {
         const message = `round timed out after ${limit}ms waiting for the bridge`;
@@ -316,7 +397,9 @@ async function runNodejs(args) {
       }, limit);
       waitTimer.unref?.();
     }
-    writeJsonLine(socket, { type: "run", sdkPath, script });
+    if (source) writeJsonLine(socket, { type: "stage", name: path.basename(upload), size });
+    else if (spaces) writeJsonLine(socket, { type: spaces === "cached" ? "spaces" : "spacesLive" });
+    else run();
   });
 }
 

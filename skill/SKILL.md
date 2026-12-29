@@ -207,15 +207,102 @@ JS
   directory (remote callers: their own staging directory; `behavior: "default"`
   is refused for remote callers). `Target.attachToTarget` must use `flatten: true`.
 
-### Screenshots for remote callers
+### Waiting for a dynamic page
+
+`page.goto(url)` waits for load by default. A SPA can still show only a root
+while its data loads. Wait for a business-specific signal before taking a snapshot.
+
+```js
+await page.goto(url);
+await page.waitForSelector("#review-form", { state: "visible", timeout: 30000 });
+await page.waitForFunction(() => document.querySelector("#review-form button")?.disabled === false,
+  undefined, { timeout: 30000 });
+console.log(await page.snapshot());
+```
+
+The default Page snapshot uses the viewport. In `scope: "full_page"` and
+`"subtree"`, `[offscreen: possibly hidden]` marks content far outside the main
+document on the negative axis. Verify the dialog is visible before interacting.
+A normal control below the fold may simply need scrolling.
+
+### Local file selection
+
+Enable Agent file uploads in 设置 → 安全. From an authorized NAS account, use
+one local regular file per non-REPL round. The CLI opens the file with your UID.
+The private copy keeps its basename. Do not copy files into the service account's
+directory from your shell or loosen its permissions.
+
+```bash
+fn-agent-browser nodejs --upload ./package.fpk <<'JS'
+const task = await useTaskSpace("review");
+const page = task.page("p1");
+await page.setInputFiles('input[type=file]', globalThis.FNAB_UPLOAD_PATH);
+console.log("Selected. Checking the site's parse result.");
+// Adapt this selector to a NEW result for this file on the target site.
+await page.waitForSelector('[data-upload-state="parsed"]', { state: "visible", timeout: 90000 });
+globalThis.FNAB_RELEASE_UPLOAD();
+JS
+```
+
+The CLI reports acknowledged staging bytes and browser selection on stderr
+(in the single result document's `stderr` for `--json`). Selection can trigger
+a POST. Neither phase confirms site receipt or parsing. After a timeout, reuse
+the space and inspect its page or site history before selecting again. Avoid
+automatic resubmission. On sites you control, use multipart FormData with
+the original File where supported. Reading a large file into a single
+ArrayBuffer can exhaust Chromium resources during request interception.
+After a browser restart, check the website's server-side records first.
+
+### Listing tasks while an upload runs
+
+- `fn-agent-browser nodejs --spaces-live --json` returns the caller's current
+  task list with live tab counts and titles. The JSON envelope's `stdout`
+  contains `{"taskSpaces":[...]}`. It does not wake sleeping profiles.
+  Each visible profile has a 750 ms CDP budget. Failure to query any profile
+  returns `FNAB_SPACES_UNAVAILABLE` without cached data. The local CLI waits
+  up to two seconds after connecting, or a shorter configured CLI timeout.
+- The following complete local scripts use the same read-only request with
+  their usual output formats. A final semicolon is optional. No script runs
+  on the bridge. Additional statements, custom SDK paths, upload rounds,
+  remote calls and REPL sessions stay in the normal per-caller queue.
+
+```js
+await listTaskSpaces()
+console.log(await listTaskSpaces())
+console.log(JSON.stringify(await listTaskSpaces()))
+```
+
+- For compound scripts, move the list check to a separate `--spaces-live`
+  call and process its JSON locally. A queued SDK call can return cached
+  counts marked `tabInfoCached: true` if a browser is busy.
+- `fn-agent-browser nodejs --spaces --json` explicitly requests cached counts
+  with `tabInfoCached: true`. Titles are empty and counts can lag. Both list
+  options bypass the script queue and apply the same local authorization.
+
+### Staging limits and cleanup
+
+The staging limit is 512 MiB per file and four copies per UID, separate from
+the manual takeover limit of 64 MiB. The path is authorized for the current
+round only. Call `globalThis.FNAB_RELEASE_UPLOAD()` after the site finishes
+reading to remove the copy at round end. Otherwise selected files expire
+30 minutes after dispatch to support asynchronous uploads. Unselected files
+are discarded on disconnect. Remote callers use files already in their
+private directories, including `globalThis.EGO_BROWSER_OUTPUT_DIR`.
+`--upload`, `--spaces` and `--spaces-live` are local only.
+
+### Screenshots for local and remote callers
 
 `page.screenshot()` writes a PNG on the NAS and returns its path, which a remote
 caller cannot read. Remote callers get base64 PNG by default; local callers can
 pass `page.screenshot({ encoding: "base64" })` to get the same (also supports
-`fullPage` and `clip`). A remote caller that passes an explicit `path` gets the
+`fullPage` and `clip`). A caller that passes an explicit `path` gets the
 PNG written to that file instead — use a path inside its own output directory
 (`globalThis.EGO_BROWSER_OUTPUT_DIR`); paths outside the sandbox fail with an
-error instead of being ignored.
+error instead of being ignored. Authorized non-root local scripts also use a
+private output directory. To inspect it or save a screenshot, use
+`console.log(globalThis.EGO_BROWSER_OUTPUT_DIR)` and
+`await page.screenshot({path: globalThis.EGO_BROWSER_OUTPUT_DIR + "/review.png"})`.
+Use base64 to retrieve the image when the shell cannot read the service directory.
 
 `page.fetch()` runs inside the page and obeys browser CORS. For cross-origin data
 use `page.fetch()` (same-origin or CORS-enabled endpoints), `page.evaluate()` against

@@ -144,7 +144,7 @@ npm run build-fpk -- signed  # 使用本机开发者证书签名打包：dist/si
 ## 许可
 
 本仓库自有代码以 MIT 许可发布（见 `LICENSE`，`Copyright (c) 2026 Lwn666`）。内嵌/依赖的第三方组件及分发核查结论详见 [`docs/DISTRIBUTION.md`](docs/DISTRIBUTION.md)：
-- **ego-lite SDK**（`citrolabs/ego-lite`，锁定提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`，应用本地补丁 `patches/001`–`024`）：MIT，`Copyright (c) 2026 CitroLabs`；随包附 `ego-lite-LICENSE` 与 `ego-lite-PATCHES.txt`（不含其闭源桌面浏览器安装包）。
+- **ego-lite SDK**（`citrolabs/ego-lite`，锁定提交 `aa6659cf86bb3e0e16625baa1d5785bbad0e38f5`，应用本地补丁 `patches/001`–`025`）：MIT，`Copyright (c) 2026 CitroLabs`；随包附 `ego-lite-LICENSE` 与 `ego-lite-PATCHES.txt`（不含其闭源桌面浏览器安装包）。
 - **Acorn 8.17.0**（捆绑在 `vendor/ego-sdk/index.js` 中）：MIT，`Copyright (C) 2012-2022 by various contributors (see AUTHORS)`；随包附 `acorn-LICENSE` 与 `acorn-AUTHORS`。
 - **Chrome for Testing 159.0.8154.112 linux64**：由 `scripts/fetch-chromium.mjs` 从 Google 官方源下载，打包时已移除 `WidevineCdm`；但二进制再分发许可**尚未取得**，当前候选包仅限本地验证。
 - **`web/vendor/trim-web-app.js`（`@trimjs/web-app@0.7.0`）**：来自 npm 公开包，但包内未声明 `license` 且无 LICENSE 文件，随包再分发条件**待向飞牛确认**。

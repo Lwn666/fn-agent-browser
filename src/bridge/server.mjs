@@ -9,7 +9,7 @@ function callerKey(caller) {
   return "dev";
 }
 
-export function createBridge({ idle, socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null, onCallerIdle = null }) {
+export function createBridge({ staging, idle, socketPath, hostScript, handleEgoCall, authorizePeer, peerSecret = null, remote, audit, stateDirForCaller, nodeArgsForCaller, spawnForCaller = null, gatewayRequest = null, filePolicy = null, onCallerIdle = null }) {
   let server = null;
   let roundSeq = 0;
   const entries = new Map();
@@ -139,6 +139,8 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
             return;
           }
           const ctx = {
+            upload: entry.pendingRounds.get(roundId).upload,
+            stage: entry.pendingRounds.get(roundId).stage,
             signal: entry.pendingRounds.get(roundId).controller.signal,
             sendToHost: sendResult,
             caller: entry.currentCaller,
@@ -193,6 +195,7 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
           // new round or get forwarded to the current connection.
           const pending = entry.pendingRounds.get(msg.id);
           if (!pending) return;
+          if (msg.releaseUpload && pending.upload) pending.stage.release();
           // The round is over; any still-pending forwarded CDP request from
           // this host was abandoned by the script (or timed out in the SDK).
           dropPendingForCaller(entry.key);
@@ -222,6 +225,7 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
     let peerState = mode === "remote" ? "remote" : authorizePeer ? "pending" : "trusted";
     const caller = { kind: mode, uid: null, tokenId: null, tokenName: null };
     let peerToken = "";
+    let stage;
     createJsonLineReader(
       socket,
       (msg) => {
@@ -290,6 +294,24 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
           caller.profileId = identity.profileId || "default";
           if (typeof msg.client === "string" && /^[a-z0-9_-]{1,20}$/i.test(msg.client)) caller.client = msg.client.toLowerCase();
           writeJsonLine(socket, { type: "authed", name: identity.name, id: identity.id });
+          return;
+        }
+        if (msg.type === "stage" || msg.type === "stageChunk") {
+          if (!staging || mode !== "local") return socket.destroy();
+          stage ??= staging(socket, caller);
+          void stage.receive(msg);
+          return;
+        }
+        // This path accepts no code, arguments, space id or client-supplied identity.
+        if ((msg.type === "spaces" || msg.type === "spacesLive") && mode === "local") {
+          if (authorizePeer && !authorizePeer(caller.uid)) return socket.destroy();
+          const liveOnly = msg.type === "spacesLive";
+          void handleEgoCall({ method: "listTaskSpaces", args: [] }, { caller, cachedOnly: !liveOnly, liveOnly })
+            .then(result => {
+              if (socket.destroyed || (authorizePeer && !authorizePeer(caller.uid))) return socket.destroy();
+              writeJsonLine(socket, { type: "spaces", ...result });
+            })
+            .catch(() => socket.destroy());
           return;
         }
         if (msg.type === "ping") {
@@ -375,6 +397,12 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
                     idle.round(callerKey(queuedCaller), queuedCaller.profileId, () => dispatch(true)).then(resolve, reject);
                     return;
                   }
+                  const upload = stage?.take();
+                  if (stage && !upload) {
+                    writeJsonLine(socket, { type: "fatal", message: "incomplete or expired local upload" });
+                    resolve();
+                    return;
+                  }
                   cancelHostIdle(entry);
                   entry.paused = false;
                   try { entry.host.resume(); } catch { /* ignore */ }
@@ -383,7 +411,7 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
                   const id = ++roundSeq;
                   let settled = false;
                   let onClose = null;
-                  const pending = { resolve: null, timer: null, controller: new AbortController() };
+                  const pending = { upload, stage, resolve: null, timer: null, controller: new AbortController() };
                   const finish = () => {
                     if (settled) return;
                     settled = true;
@@ -465,7 +493,7 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
                       sdkPath: caller.kind === "remote" || (authorizePeer && queuedCaller.uid !== 0) ? null : typeof msg.sdkPath === "string" ? msg.sdkPath : null,
                       script: msg.script,
                       caller: queuedCaller,
-                      files: filePolicy ? filePolicy(queuedCaller) : null,
+                      files: filePolicy ? { ...filePolicy(queuedCaller), upload } : null,
                     });
                   } catch (error) {
                     failRound(error);
@@ -582,6 +610,7 @@ export function createBridge({ idle, socketPath, hostScript, handleEgoCall, auth
         try { server.closeAllConnections?.(); } catch { /* ignore */ }
         await new Promise((resolve) => server.close(() => resolve()));
       }
+      await staging?.stop();
       await rm(socketPath, { force: true });
     },
     sendToHost(msg) {

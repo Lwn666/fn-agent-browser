@@ -106,6 +106,29 @@ function assignLocators(root) {
   assign(root);
 }
 
+// AX includes dialogs parked far outside the document. Use document-space
+// bounds, not viewport rectangles: scrolling past a control must not label it
+// hidden. Preserve refs and use a hint because nested scrollers can move it.
+async function markOffscreen(cdp, session, root) {
+  try {
+    const { documents } = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] }, session);
+    const { nodes, layout, contentWidth, contentHeight } = documents[0];
+    const outside = new Set();
+    layout.bounds.forEach(([x, y, w, h], i) => {
+      if (x + w < -Math.max(1000, contentWidth) || y + h < -Math.max(1000, contentHeight)) {
+        outside.add(nodes.backendNodeId[layout.nodeIndex[i]]);
+      }
+    });
+    function walk(node, inherited) {
+      node.offscreen = inherited || (node.frameId === undefined && outside.has(node.backendNodeId));
+      for (const child of node.children) walk(child, node.offscreen);
+    }
+    walk(root, false);
+  } catch {
+    // Older CDP implementations can still return their normal AX tree.
+  }
+}
+
 async function filterToViewport(cdp, session, root) {
   let viewport = null;
   try {
@@ -357,6 +380,7 @@ async function captureSnapshotInner({ cdp, targetId, options = {}, attached = ne
   const root = await buildFrame(mainFrameId, undefined, session, new Set());
   if (!root) throw snapshotError("accessibility tree produced no nodes");
 
+  if (scope !== "only_within_viewport") await markOffscreen(cdp, session, root);
   if (options.includeStableLocator !== false) assignLocators(root);
 
   const renderOptions = {

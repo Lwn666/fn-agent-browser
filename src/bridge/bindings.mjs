@@ -1,5 +1,5 @@
 import path from "node:path";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { createSpace } from "./state.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot, resetSnapshotSessions } from "./snapshot/capture.mjs";
@@ -601,6 +601,7 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       sendToCaller(null, { type: "cdpSendError", message, code });
     });
     cdp.onSdkResponse((meta, response) => {
+      if (meta.context?.uploadStage) meta.context.uploadStage.confirm(!response.error);
       if (meta.method === "Target.attachToTarget" && response.result && response.result.sessionId) {
         const targetId = meta.params && meta.params.targetId;
         if (typeof targetId === "string") {
@@ -688,30 +689,49 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     return { space };
   }
 
-  async function targetInfos(profileId) {
-    if (profileId) {
-      const hub = hubFor(profileId);
-      const result = await hub.send("Target.getTargets");
-      if (!Array.isArray(result?.targetInfos)) throw new Error("Invalid Target.getTargets response");
-      return result.targetInfos;
-    }
-    // Aggregate across every profile that currently has a browser running.
-    const ids = new Set(["default", ...state.spaces().map((s) => s.profileId || "default")]);
-    if (typeof cdp.profiles === "function") {
-      for (const id of cdp.profiles()) ids.add(id);
-    }
-    const all = [];
-    for (const id of ids) {
-      try {
-        const hub = hubFor(id);
-        if (typeof hub.connected === "boolean" && !hub.connected) continue;
-        const result = await hub.send("Target.getTargets");
-        for (const info of result.targetInfos || []) all.push(info);
-      } catch {
-        // that profile's browser is not running
+  async function targetInfos(profileId, timeout) {
+    const hub = hubFor(profileId);
+    if (hub.connected === false) throw new Error("browser disconnected");
+    const result = await hub.send("Target.getTargets", {}, undefined, timeout);
+    if (!Array.isArray(result?.targetInfos)) throw new Error("Invalid Target.getTargets response");
+    return result.targetInfos;
+  }
+
+  // Read only the caller's profiles. Keep per-profile maps so a target id
+  // from another browser can never supply a title or a tab count here.
+  async function listSpaces(ctx) {
+    const spaces = state.spaces().filter(s => visibleTo(s, ctx));
+    const profiles = new Set(spaces.map(s => s.profileId || "default"));
+    const targets = new Map();
+    if (!ctx?.cachedOnly) {
+      await Promise.all([...profiles].map(async id => {
+        try {
+          const infos = await targetInfos(id, 750);
+          targets.set(id, new Map(infos.map(info => [info.targetId, info])));
+        } catch {
+          // A normal SDK call can still use explicitly marked cached counts.
+        }
+      }));
+      if (ctx?.liveOnly && targets.size !== profiles.size) {
+        return fail("Live task list unavailable (browser busy or disconnected). Use nodejs --spaces for cached counts.",
+          "FNAB_SPACES_UNAVAILABLE");
       }
     }
-    return all;
+    const taskSpaces = spaces.filter(s => visibleTo(s, ctx)).map(s => {
+      const byTarget = targets.get(s.profileId || "default");
+      const live = byTarget ? s.tabs.filter(id => byTarget.has(id)) : s.tabs;
+      const active = live.includes(s.activeTargetId) ? s.activeTargetId : live[0];
+      const ordered = active ? [active, ...live.filter(id => id !== active)] : live;
+      return {
+        id: s.id, taskId: s.name, name: s.name, createdBy: s.createdBy,
+        ownership: s.ownership, control: s.control, profileId: s.profileId, profileName: s.profileName,
+        recentTabTitles: ordered.map(id => byTarget?.get(id)?.title || byTarget?.get(id)?.url || "").filter(Boolean).slice(0, 5),
+        tabCount: live.length,
+        ...(!byTarget ? { tabInfoCached: true } : {}),
+        lastActiveAt: s.lastActiveAt || null,
+      };
+    });
+    return { ok: true, value: { taskSpaces } };
   }
 
   // A popup is owned through its opener even if listTabs has never run.
@@ -828,6 +848,20 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     return null;
   }
 
+  function ownUploadFile(root, file) {
+    // Unlike a download destination, the source must already exist. Check
+    // both lexical and physical paths and reject links within caller roots.
+    if (!path.isAbsolute(file) || !isInsideDir(root, file) || file.split(path.sep).includes("..")) return false;
+    try {
+      const expected = path.join(realpathSync.native(root), path.relative(root, file));
+      if (realpathSync.native(file) !== expected) return false;
+      const stat = lstatSync(file);
+      return stat.isFile() && stat.nlink === 1;
+    } catch {
+      return false;
+    }
+  }
+
   function checkUploadFiles(params, ctx) {
     if (!state.allowUploads()) {
       return "file uploads are disabled (enable them in 设置 → 安全)";
@@ -837,8 +871,12 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
     const files = params && Array.isArray(params.files) ? params.files : [];
     const roots = uploadRootsFor ? uploadRootsFor(callerKey(ctx)) || [] : [];
     for (const file of files) {
-      if (typeof file !== "string" || !roots.some((root) => isInsideDirResolved(root, file))) {
-        return "remote file uploads may only read files inside the caller's own directories";
+      if (ctx.upload && file === ctx.upload) continue;
+      if (typeof file !== "string" || !roots.some((root) => ownUploadFile(root, file))) {
+        const hint = caller.kind === "remote"
+          ? "remote file uploads: use a file under globalThis.EGO_BROWSER_OUTPUT_DIR"
+          : "local file uploads: use nodejs --upload FILE and globalThis.FNAB_UPLOAD_PATH";
+        return hint + "; allowed directories: " + roots.join(", ");
       }
     }
     return null;
@@ -1029,16 +1067,24 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
       return { ok: true, value: null };
     }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
+    // Bound inline request bodies on SDK network events. The HTTP upload
+    // itself stays entirely between Chrome and the destination.
+    if (msg.method === "Network.enable" && params.maxPostDataSize === undefined) {
+      message = JSON.stringify({ ...msg, params: { ...params, maxPostDataSize: 64 * 1024 } });
+    }
     if (msg.method === "Browser.setDownloadBehavior") {
       message = JSON.stringify({ ...msg, params: { ...params, eventsEnabled: true } });
     }
-    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx) });
+    const uploadStage = msg.method === "DOM.setFileInputFiles" && ctx?.upload &&
+      Array.isArray(params.files) && params.files.includes(ctx.upload) ? ctx.stage : undefined;
+    uploadStage?.selected();
+    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx), uploadStage });
     return { ok: true, value: null };
   }
 
   async function handleEgoCall({ method, args, spaceId }, ctx) {
     ctx?.signal?.throwIfAborted();
-    wireSdk(ctx);
+    if (!ctx?.cachedOnly && !ctx?.liveOnly) wireSdk(ctx);
     if (method === "sendCDPMessage") {
       const result = await handleSendCdp(args[0], spaceId, ctx);
       if (audit) {
@@ -1197,42 +1243,8 @@ export function createBindings({ receiving = () => false, idle, state, cdp, chro
         };
       }
 
-      case "listTaskSpaces": {
-        let infos = [];
-        try {
-          infos = await targetInfos();
-        } catch {
-          // show what state knows even if the browser is briefly unavailable
-        }
-        const byTarget = new Map(infos.map((t) => [t.targetId, t]));
-        return {
-          ok: true,
-          value: {
-            taskSpaces: state.spaces().filter((s) => visibleTo(s, ctx)).map((s) => {
-              const live = s.tabs.filter((id) => byTarget.has(id));
-              const active = live.includes(s.activeTargetId) ? s.activeTargetId : live[0] || null;
-              const ordered = active ? [active, ...live.filter((id) => id !== active)] : live;
-              const titles = ordered
-                .map((id) => byTarget.get(id)?.title || byTarget.get(id)?.url || "")
-                .filter(Boolean)
-                .slice(0, 5);
-              return {
-                id: s.id,
-                taskId: s.name,
-                name: s.name,
-                createdBy: s.createdBy,
-                ownership: s.ownership,
-                control: s.control,
-                profileId: s.profileId,
-                profileName: s.profileName,
-                recentTabTitles: titles,
-                tabCount: live.length,
-                lastActiveAt: s.lastActiveAt || null,
-              };
-            }),
-          },
-        };
-      }
+      case "listTaskSpaces":
+        return listSpaces(ctx);
 
       case "createTaskSpace": {
         const name = args[0];

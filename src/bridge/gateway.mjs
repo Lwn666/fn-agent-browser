@@ -125,7 +125,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
+export function createGateway({ onUploadPolicyChange, transfers, idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -318,6 +318,7 @@ export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir
         return sendJson(res, 400, { error: "uids must be non-negative integers" });
       }
       const uids = state.setAuthorizedUids(body.uids);
+      await onUploadPolicyChange?.();
       if (audit) audit.record({ event: "admin.authorized", user: String(req.headers["x-trim-userid"] || ""), uids });
       return sendJson(res, 200, { authorizedUids: uids });
     }
@@ -430,7 +431,10 @@ export function createGateway({ transfers, idle, state, bindings, viewer, wwwDir
           && state.downloadDir() && !await allowedFolder(trimApi, fileUid(req), state.downloadDir())) {
         return sendJson(res, 403, { error: "共享目录授权失效，请重新选择或清空目录" });
       }
-      if (body.allowUploads !== undefined) state.setAllowUploads(!!body.allowUploads);
+      if (body.allowUploads !== undefined) {
+        state.setAllowUploads(!!body.allowUploads);
+        await onUploadPolicyChange?.();
+      }
       if (body.manualUploads !== undefined || body.manualDownloads !== undefined) state.setManualFiles(body);
       if (body.allowDownloads !== undefined) state.setAllowDownloads(!!body.allowDownloads);
       transfers?.policyChanged();
