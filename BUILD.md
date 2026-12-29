@@ -40,7 +40,7 @@ npm test                 # 单元/集成测试（需要本机有 Chrome 二进�
 
 执行 `FNAB_STORE_CHECK=1 npm run build-fpk` 或 `node scripts/build-fpk.mjs store` 时，脚本会输出 Google Chrome for Testing 与 `@trimjs/web-app` 的未确认再分发风险提示。默认拒绝继续；若维护者决定保留现有内核与 SDK 并自行承担残留风险，需显式传入 `--accept-redistribution-risk`（或环境变量 `FNAB_ACCEPT_REDISTRIBUTION_RISK=1`）才可继续构建，且其余签名、密钥排除、哈希与完整性校验全部保持启用。详见 `docs/DISTRIBUTION.md`。
 
-## 1.2.46 本机签名与验收
+## 1.2.47 本机签名与验收
 
 > **版本号提示**：`1.2.43`（`v1.2.43-rc.1`）与 `1.2.44`（`v1.2.44-rc.1`）均已作为未签名预发布包发布至 GitHub Pre-release 与 FnDepot 外部源。按 FnDepot V2 规范已发布版本不可同版本替换，正式签名版自 `1.2.45` 起编号。
 
@@ -72,7 +72,7 @@ Linux 构建需 tar、OpenSSL 和支持 cert 的 fnpack。本次核对 1.3.4。C
   fnpack cert status
   openssl x509 -in "$dir/developer.crt" -noout -fingerprint -sha256 -dates
   npm run build-fpk -- signed
-  pkg=dist/signed/fn-agent-browser-1.2.46-signed-local.fpk
+  pkg=dist/signed/fn-agent-browser-1.2.47-signed-local.fpk
   node scripts/check-fpk.mjs signed "$pkg"
   sha256sum "$pkg" > "$pkg.sha256"
   sha256sum -c "$pkg.sha256"

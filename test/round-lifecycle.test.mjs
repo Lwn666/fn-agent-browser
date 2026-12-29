@@ -222,6 +222,22 @@ function chrome() {
   return { readStream: new PassThrough(), writeStream: new PassThrough(), close: noop };
 }
 
+test("first launch applies profile policy but only recovery reports a restart", async t => {
+  const events = [];
+  const pool = createProfilePool({
+    launch: async () => chrome(),
+    onHubReady: id => events.push(`ready:${id}`),
+    onRestart: id => events.push(`restart:${id}`),
+  });
+  t.after(() => pool.close());
+  const hub = await pool.ensure("p");
+  await pool.ensure("p");
+  assert.deepEqual(events, ["ready:p"]);
+  hub.current.close();
+  await pool.ensure("p");
+  assert.deepEqual(events, ["ready:p", "ready:p", "restart:p"]);
+});
+
 test("concurrent ensure calls share recovery and never receive the dead connection", async () => {
   const gate = Promise.withResolvers();
   let launches = 0;
