@@ -290,7 +290,7 @@ test("gateway enforces per-user isolation, non-admin browse, control mutual excl
   assert.equal(reclaimed.control, "user");
   assert.equal(reclaimed.delegatedTo, null);
 
-  await rm(home, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with login state -> takeover/pause/resume -> reconnect/refresh recovery", { timeout: 120000 }, async (t) => {
@@ -313,7 +313,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
     }
     await stopBridge(home);
     server.close();
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   // Trigger bridge startup via authorized CLI ping (so bridge is live and warm)
@@ -322,7 +322,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
     input: `console.log("BRIDGE_READY=" + (await bridgeInfo()).version);`,
   });
   assert.equal(warm.status, 0, warm.stdout + warm.stderr);
-  assert.match(warm.stdout, /BRIDGE_READY=1\.2\.49/);
+  assert.match(warm.stdout, /BRIDGE_READY=1\.2\.50/);
 
   // 1. Open personal browsing space directly from gateway (no AI setup / no manual task)
   const opened = await req(port, "POST", "/api/browse", {}, { "x-fnab-browse": "1" });
@@ -521,7 +521,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
   await shot("p0-mobile-delegate.png");
 
   assert.deepEqual(pageErrors, []);
-  await rm(uiProfile, { recursive: true, force: true });
+  await rm(uiProfile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function join(...parts) { return path.join(...parts); }

@@ -10,7 +10,7 @@ import { CdpConnection } from "../src/bridge/cdp.mjs";
 
 test("a missing Chromium binary rejects launch with the spawn error", async (t) => {
   const userDataDir = await mkdtemp(path.join(os.tmpdir(), "fnb-no-chrome-"));
-  t.after(() => rm(userDataDir, { recursive: true, force: true }));
+  t.after(() => rm(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   await assert.rejects(launchChromium({ binaryPath: path.join(userDataDir, "missing"), userDataDir }), { code: "ENOENT" });
 });
 

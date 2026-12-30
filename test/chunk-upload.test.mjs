@@ -26,8 +26,13 @@ test("159 MiB upload keeps same-page CDP responsive while another CLI round queu
       let size = 0;
       for await (const chunk of req) { size += chunk.length; received.update(chunk); }
       parts.push([req.url, size]);
-      if (parts.length === 1) { started(); await held; }
+      if (parts.length === 1 && req.url === "/0") { started(); await held; }
       res.end("ok");
+      return;
+    }
+    if (req.url === "/__first-chunk") {
+      await first;
+      res.end("ready");
       return;
     }
     res.setHeader("Content-Type", "text/html");
@@ -45,7 +50,7 @@ test("159 MiB upload keeps same-page CDP responsive while another CLI round queu
     </script>`);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(async () => { release(); server.close(); await stopBridge(home); });
+  t.after(async () => { started(); release(); server.close(); server.closeAllConnections?.(); await stopBridge(home); });
   const url = "http://127.0.0.1:" + server.address().port + "/";
   const run = runCli(["nodejs", "--upload", path, "-e", `
     const t = await createTaskSpace("chunked");
@@ -53,10 +58,19 @@ test("159 MiB upload keeps same-page CDP responsive while another CLI round queu
     await p.goto("${url}");
     await p.route("*unused*", "abort");
     await p.setInputFiles("input", globalThis.FNAB_UPLOAD_PATH);
-    await new Promise(resolve => setTimeout(resolve, 750));
+    await p.evaluate(() => fetch("/__first-chunk").then(r => { if (!r.ok) throw new Error("first-chunk sync failed"); }));
     const start = Date.now();
-    const values = [await p.evaluate(() => window.progress), await p.url(), await p.title()];
-    console.log("probe", JSON.stringify(values), Date.now()-start);
+    const t0 = Date.now();
+    const progressVal = await p.evaluate(() => window.progress);
+    const evaluateMs = Date.now() - t0;
+    const t1 = Date.now();
+    const urlVal = await p.url();
+    const urlMs = Date.now() - t1;
+    const t2 = Date.now();
+    const titleVal = await p.title();
+    const titleMs = Date.now() - t2;
+    const values = [progressVal, urlVal, titleVal];
+    console.log("probe", JSON.stringify(values), Date.now()-start, JSON.stringify({ evaluateMs, urlMs, titleMs }));
     await new Promise(resolve => setTimeout(resolve, 2000));
   `], { env, timeoutMs: 120000 });
   await Promise.race([first, run.then(r => assert.fail(r.stderr + r.stdout))]);
@@ -65,8 +79,17 @@ test("159 MiB upload keeps same-page CDP responsive while another CLI round queu
   const queued = runCli(["nodejs", "-e", `
     const p = (await useTaskSpace("chunked")).page("p1");
     const start = Date.now();
-    const values = [await p.evaluate(() => window.progress), await p.url(), await p.title()];
-    console.log("independent", JSON.stringify(values), Date.now()-start);
+    const t0 = Date.now();
+    const progressVal = await p.evaluate(() => window.progress);
+    const evaluateMs = Date.now() - t0;
+    const t1 = Date.now();
+    const urlVal = await p.url();
+    const urlMs = Date.now() - t1;
+    const t2 = Date.now();
+    const titleVal = await p.title();
+    const titleMs = Date.now() - t2;
+    const values = [progressVal, urlVal, titleVal];
+    console.log("independent", JSON.stringify(values), Date.now()-start, JSON.stringify({ evaluateMs, urlMs, titleMs }));
   `], { env, timeoutMs: 15000 }).then(r => { finished = true; return r; });
   await new Promise(resolve => setTimeout(resolve, 500));
   assert.equal(finished, false);
@@ -80,6 +103,8 @@ test("159 MiB upload keeps same-page CDP responsive while another CLI round queu
     t.diagnostic(result.stdout.trim());
     assert.ok(result.stdout.includes(JSON.stringify([0, url, "fixture"])));
     assert.ok(Number(result.stdout.match(/fixture"\]\s+(\d+)/)?.[1]) < 2000);
+    const splitMatch = result.stdout.match(/(\{"evaluateMs":\d+,"urlMs":\d+,"titleMs":\d+\})/);
+    assert.ok(splitMatch, `missing split timings in: ${result.stdout}`);
   }
   release();
   const completed = await runCli(["nodejs", "-e", `

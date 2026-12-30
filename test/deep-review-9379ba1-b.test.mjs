@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   readlinkSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
-import { parseBuild, checkInputs, checkRootInputFiles } from "../scripts/build-fpk.mjs";
+import { parseBuild, checkInputs, checkRootInputFiles, normalizeStagePermissions } from "../scripts/build-fpk.mjs";
 import { checkPackage } from "../scripts/check-fpk.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -762,4 +762,108 @@ test("C-I7: uninstall_callback removes only its own CLI link", t => {
   function lstatSyncSafe(path) {
     try { return lstatSync(path); } catch { return null; }
   }
+});
+
+test("build-fpk: normalizeStagePermissions fixes 0700 stage trees and keeps CLI --version readable", t => {
+  const stage = tmp(t, "fnab-b-perm-");
+  const put = (rel, content = "x", mode = 0o700) => {
+    const full = join(stage, rel);
+    mkdirSync(join(full, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(full, content, { mode });
+    chmodSync(full, mode);
+  };
+  const setDirModes700 = (dir) => {
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir)) {
+      const p = join(dir, entry);
+      if (lstatSync(p).isDirectory()) setDirModes700(p);
+    }
+  };
+
+  put("manifest", "appname = fn-agent-browser\nversion = 1.2.50\n", 0o600);
+  put("ICON.PNG", "png", 0o700);
+  put("config/resource", "{}", 0o700);
+  put("wizard/install", "[]", 0o700);
+  put("cmd/main", "#!/bin/sh\nexit 0\n", 0o600);
+  put("app/version.txt", "1.2.50\n", 0o600);
+  put("app/fnab-mcp.mjs", "// mcp\n", 0o700);
+  put("app/ui/config", "{}", 0o700);
+  put("app/ui/images/icon_64.png", "png", 0o700);
+  put("app/skill/SKILL.md", "# skill\n", 0o700);
+  put("app/www/index.html", "<html/>\n", 0o700);
+  put("app/bin/fn-agent-browser", readFileSync(join(root, "fpk/bin/fn-agent-browser")), 0o600);
+  put("app/src/cli/main.mjs", readFileSync(join(root, "src/cli/main.mjs")), 0o700);
+  put("app/src/shared/ndjson.mjs", readFileSync(join(root, "src/shared/ndjson.mjs")), 0o700);
+  put("app/src/shared/paths.mjs", readFileSync(join(root, "src/shared/paths.mjs")), 0o700);
+  put("app/src/fpk/peercred-proxy.py", "#!/usr/bin/env python3\n", 0o600);
+  put("app/vendor/ego-sdk/index.js", "// sdk\n", 0o700);
+  put("app/vendor/ego-sdk/agent-skills/ego-browser/scripts/install.sh", "#!/bin/sh\n", 0o600);
+  put("app/vendor/chromium/chrome", "bin", 0o600);
+  put("app/vendor/chromium/libEGL.so", "so", 0o600);
+  put("app/vendor/chromium/libvulkan.so.1", "so", 0o600);
+  put("app/vendor/chromium/ABOUT", "about", 0o700);
+  put("app/licenses/THIRD-PARTY.md", "tp", 0o700);
+  put("app/docs/README.md", "readme", 0o700);
+  setDirModes700(stage);
+
+  normalizeStagePermissions(stage);
+
+  const modeOf = (rel) => statSync(join(stage, rel)).mode & 0o777;
+  assert.equal(modeOf("."), 0o755);
+  for (const dir of [
+    "config", "wizard", "cmd", "app", "app/ui", "app/ui/images", "app/skill",
+    "app/www", "app/bin", "app/src", "app/src/cli", "app/src/shared", "app/src/fpk",
+    "app/vendor", "app/vendor/ego-sdk", "app/vendor/chromium", "app/licenses", "app/docs",
+  ]) {
+    assert.equal(modeOf(dir), 0o755, `dir ${dir} must be 0755`);
+  }
+  for (const file of [
+    "manifest", "ICON.PNG", "config/resource", "wizard/install",
+    "app/version.txt", "app/fnab-mcp.mjs", "app/ui/config", "app/ui/images/icon_64.png",
+    "app/skill/SKILL.md", "app/www/index.html", "app/src/cli/main.mjs",
+    "app/vendor/ego-sdk/index.js", "app/vendor/chromium/ABOUT",
+    "app/licenses/THIRD-PARTY.md", "app/docs/README.md",
+  ]) {
+    assert.equal(modeOf(file), 0o644, `file ${file} must be 0644`);
+  }
+  for (const execFile of [
+    "cmd/main", "app/bin/fn-agent-browser", "app/src/fpk/peercred-proxy.py",
+    "app/vendor/ego-sdk/agent-skills/ego-browser/scripts/install.sh",
+    "app/vendor/chromium/chrome", "app/vendor/chromium/libEGL.so", "app/vendor/chromium/libvulkan.so.1",
+  ]) {
+    assert.equal(modeOf(execFile), 0o755, `executable ${execFile} must be 0755`);
+  }
+
+  // Verify read-only version.txt is readable by CLI --version (returns 1.2.50, not unknown).
+  const verRes = spawnSync(join(stage, "app/bin/fn-agent-browser"), ["--version"], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, FNAB_NODE_BIN: process.execPath },
+  });
+  assert.equal(verRes.status, 0, verRes.stderr);
+  assert.equal(verRes.stdout.trim(), "1.2.50");
+
+  // Also test read-only (0555 dir / 0444 file) access for CLI --version and restore for cleanup.
+  chmodSync(join(stage, "app/version.txt"), 0o444);
+  chmodSync(join(stage, "app"), 0o555);
+  try {
+    const roRes = spawnSync(join(stage, "app/bin/fn-agent-browser"), ["--version"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, FNAB_NODE_BIN: process.execPath },
+    });
+    assert.equal(roRes.status, 0, roRes.stderr);
+    assert.equal(roRes.stdout.trim(), "1.2.50");
+  } finally {
+    chmodSync(join(stage, "app"), 0o755);
+    chmodSync(join(stage, "app/version.txt"), 0o644);
+  }
+
+  // Signing material and symlinks are still refused.
+  const secretStage = tmp(t, "fnab-b-perm-secret-");
+  writeFileSync(join(secretStage, "developer.key"), "secret", { mode: 0o600 });
+  assert.throws(() => normalizeStagePermissions(secretStage), /Signing material/);
+  assert.equal(statSync(join(secretStage, "developer.key")).mode & 0o777, 0o600);
+
+  const linkStage = tmp(t, "fnab-b-perm-link-");
+  symlinkSync("/etc/passwd", join(linkStage, "escape"));
+  assert.throws(() => normalizeStagePermissions(linkStage), /Unsafe entry/);
 });

@@ -1,8 +1,14 @@
-# Agent 浏览器 1.2.49
+# Agent 浏览器 1.2.50
 
-本候选包（PR #6）已同步 main `fd9099f`（含 PR #9、#10 及 PR #11 1.2.48），基于既有已验收 1.2.47 生产包与已合入 main 的 1.2.48 顺延升版为 1.2.49；请同步记录提交与最终包 SHA-256。尚待 fnOS 真机安装、网关权限、冷启动和签名身份验收，未完成真机验收前均为候选版。
+本候选包基于已实测的 1.2.49（提交 `8ff3eda`）与已合入 main `fd9099f` 的 PR #9、#10、#11（1.2.48），基于既有已验收 1.2.47 生产包顺延升版为 1.2.50，避免与已验签的 1.2.49 包混淆；请同步记录提交与最终包 SHA-256。尚待 NAS 复测与随后的 1.2.47→1.2.50 升级验证，未完成真机验收前均为候选版。
 
-## 本版变化（1.2.49，四项 P0）
+## 本版变化（1.2.50，打包权限与测试打磨）
+
+- **build-fpk 权限归一化**：`scripts/build-fpk.mjs` 新增并导出 `normalizeStagePermissions()`，在打包前统一归一化 `stage` 目录及文件权限（目录 `0755`、普通文件 `0644`、可执行脚本与二进制 `0755`），同时拒绝符号链接与疑似密钥/受限文件；覆盖此前遗漏的 `stage`、`app`、`app/version.txt`、`app/ui`、`app/skill`、`config`、`wizard` 等路径，修复 `0700` 源码克隆下非应用用户运行 `CLI --version` 读取 `version.txt` 返回 `unknown` 的问题。
+- **Node 22 测试稳定性与清理**：I-B4 `offscreen` 测试在测试期间保持事件循环存活，避免 Node 22 下因生产代码 `unref()` 定时器导致测试被运行器提前取消；E2E 测试（`workspace-browser`、`ios-viewer-fixes`、`p0-1248`、`chrome-cdp`）临时 Chrome profile 清理补充 `maxRetries: 10, retryDelay: 100`；`test/helpers.mjs` 的 `runCli` 仅在未显式传入时剔除宿主机继承的 `NODE_USE_ENV_PROXY` 噪声。
+- **chunk-upload 同步与分段计时**：`test/chunk-upload.test.mjs` 将固定 `sleep(750)` 改为等待真实首片 `POST /0` 的同步信号 `/__first-chunk`，并拆分记录 `evaluateMs` / `urlMs` / `titleMs` 三段子耗时（保留原 `2000ms` 断言阈值与全部业务断言）。
+
+## 历史版本（1.2.49，已实测，四项 P0）
 
 - **独立浏览模式**：`allUsers: true`，普通用户无需配置 AI 或手工创建任务即可从应用入口直接进入按飞牛用户隔离的独立浏览空间（`browse-<uid>`），管理员保留原有 AI 自动化与多任务入口。
 - **一键交给 AI**：新增显式 Agent 选择弹窗与 `POST /api/space/:id/delegate`，复用现有授权连接与权限，从同一页面、登录态与浏览器环境继续操作；无可用 Agent 时如实显示状态与配置途径，不伪造成功、不暴露令牌或凭据；远程令牌接续独立浏览页面需显式确认共享登录态；吊销令牌时安全收回而非删除用户独立浏览空间。

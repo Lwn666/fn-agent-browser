@@ -468,9 +468,13 @@ async function withOffscreenEnv(value, fn) {
   const previous = process.env.FNAB_OFFSCREEN_TIMEOUT_MS;
   if (value === undefined) delete process.env.FNAB_OFFSCREEN_TIMEOUT_MS;
   else process.env.FNAB_OFFSCREEN_TIMEOUT_MS = value;
+  // Keep the event loop alive while markOffscreen's intentionally unref'd
+  // timeout timer runs; otherwise Node 22 cancels the test before it fires.
+  const keepAlive = setTimeout(() => {}, 10000);
   try {
     return await fn();
   } finally {
+    clearTimeout(keepAlive);
     if (previous === undefined) delete process.env.FNAB_OFFSCREEN_TIMEOUT_MS;
     else process.env.FNAB_OFFSCREEN_TIMEOUT_MS = previous;
   }
@@ -509,56 +513,58 @@ test("I-B4: offscreen marking has a timeout budget and never blocks the AX tree"
 });
 
 test("I-B4: malformed layout backendNodeId cannot mislabel nodes offscreen", async () => {
-  const farOutside = {
-    documents: [{
-      nodes: { backendNodeId: [undefined] },
-      layout: { nodeIndex: [0], bounds: [[-100000, 0, 10, 10]] },
-      contentWidth: 1000,
-      contentHeight: 800,
-    }],
-  };
-  const cdp = makeSnapshotCdp(() => farOutside);
-  const result = await captureSnapshot({ cdp, targetId: "tabA", options: {} });
-  assert.doesNotMatch(result.content, /offscreen/, "undefined backendNodeId must not match the root");
-  // P3#8: 0 and negative backendNodeIds are invalid in CDP and must be ignored.
-  for (const badId of [0, -1]) {
-    const baseCdp = makeSnapshotCdp(() => ({
+  await withOffscreenEnv(undefined, async () => {
+    const farOutside = {
       documents: [{
-        nodes: { backendNodeId: [badId] },
+        nodes: { backendNodeId: [undefined] },
         layout: { nodeIndex: [0], bounds: [[-100000, 0, 10, 10]] },
         contentWidth: 1000,
         contentHeight: 800,
       }],
-    }));
-    const badCdp = {
-      sent: baseCdp.sent,
-      async send(method, params, sid, timeoutMs) {
-        if (method === "Accessibility.getFullAXTree") {
-          return {
-            nodes: [
-              { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "" }, childIds: ["2"] },
-              { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "Go" }, backendDOMNodeId: badId, childIds: [] },
-            ],
-          };
-        }
-        return baseCdp.send(method, params, sid, timeoutMs);
-      },
     };
-    const badResult = await captureSnapshot({ cdp: badCdp, targetId: "tabA", options: {} });
-    assert.doesNotMatch(badResult.content, /offscreen/, `backendNodeId=${badId} must not be marked offscreen`);
-  }
-  // A well-formed far-outside node is still marked.
-  const marked = {
-    documents: [{
-      nodes: { backendNodeId: [42] },
-      layout: { nodeIndex: [0], bounds: [[-100000, 0, 10, 10]] },
-      contentWidth: 1000,
-      contentHeight: 800,
-    }],
-  };
-  const cdp2 = makeSnapshotCdp(() => marked);
-  const result2 = await captureSnapshot({ cdp: cdp2, targetId: "tabA", options: {} });
-  assert.match(result2.content, /offscreen: possibly hidden/);
+    const cdp = makeSnapshotCdp(() => farOutside);
+    const result = await captureSnapshot({ cdp, targetId: "tabA", options: {} });
+    assert.doesNotMatch(result.content, /offscreen/, "undefined backendNodeId must not match the root");
+    // P3#8: 0 and negative backendNodeIds are invalid in CDP and must be ignored.
+    for (const badId of [0, -1]) {
+      const baseCdp = makeSnapshotCdp(() => ({
+        documents: [{
+          nodes: { backendNodeId: [badId] },
+          layout: { nodeIndex: [0], bounds: [[-100000, 0, 10, 10]] },
+          contentWidth: 1000,
+          contentHeight: 800,
+        }],
+      }));
+      const badCdp = {
+        sent: baseCdp.sent,
+        async send(method, params, sid, timeoutMs) {
+          if (method === "Accessibility.getFullAXTree") {
+            return {
+              nodes: [
+                { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "" }, childIds: ["2"] },
+                { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "Go" }, backendDOMNodeId: badId, childIds: [] },
+              ],
+            };
+          }
+          return baseCdp.send(method, params, sid, timeoutMs);
+        },
+      };
+      const badResult = await captureSnapshot({ cdp: badCdp, targetId: "tabA", options: {} });
+      assert.doesNotMatch(badResult.content, /offscreen/, `backendNodeId=${badId} must not be marked offscreen`);
+    }
+    // A well-formed far-outside node is still marked.
+    const marked = {
+      documents: [{
+        nodes: { backendNodeId: [42] },
+        layout: { nodeIndex: [0], bounds: [[-100000, 0, 10, 10]] },
+        contentWidth: 1000,
+        contentHeight: 800,
+      }],
+    };
+    const cdp2 = makeSnapshotCdp(() => marked);
+    const result2 = await captureSnapshot({ cdp: cdp2, targetId: "tabA", options: {} });
+    assert.match(result2.content, /offscreen: possibly hidden/);
+  });
 });
 
 // --------------------------------------------------------------- gateway

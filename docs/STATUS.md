@@ -4,18 +4,18 @@
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.49**（PR #6 四项 P0：独立浏览、一键交给 AI、接管/交还/暂停/继续、断线重连恢复；已同步 main `fd9099f` 含 PR #11 `1.2.48`；尚待 fnOS 真机验收，当前生产版为 `1.2.47`，`1.2.48` 为已合入 main 的 PR #11 历史），预期签名构建路径为 `dist/signed/fn-agent-browser-1.2.49-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.49-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
-- 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.49）
+- 当前版本 **1.2.50**（基于已实测 `1.2.49` 与已合入 main `fd9099f` 含 PR #11 `1.2.48` 顺延升版，含 build-fpk 权限归一化、Node 22/清理稳定性与 chunk-upload 同步分段计时；尚待 NAS 复测与 1.2.47→1.2.50 升级验证，当前生产版为 `1.2.47`，`1.2.48` 为已合入 main 的 PR #11 历史），预期签名构建路径为 `dist/signed/fn-agent-browser-1.2.50-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.50-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
+- 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.50）
 - 复审基线为 9379ba1，见 [复审结果和待验项](QA-1247-review.md)。实际交付以提交和包摘要为准。
 
 ## 现行指令：怎么装/重启（开发侧）
 
-> **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/signed/fn-agent-browser-1.2.49-signed-local.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
+> **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/signed/fn-agent-browser-1.2.50-signed-local.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
 
 ```bash
 npm run build-fpk -- signed
 sudo -n /usr/trim/bin/appcenter-cli stop fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/signed/fn-agent-browser-1.2.49-signed-local.fpk
+sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/signed/fn-agent-browser-1.2.50-signed-local.fpk
 sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
 # 注意：1.2.12 起有 wizard/uninstall，`appcenter-cli uninstall` 会提示从 Web UI 卸载
 # （Web/App 应用中心卸载时可选择保留数据或删除全部数据）

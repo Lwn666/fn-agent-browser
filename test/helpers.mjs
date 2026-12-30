@@ -15,14 +15,16 @@ export async function makeHome() {
 
 export function runCli(args, { input = "", env = {}, timeoutMs = 60000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(BIN_PATH, args, {
-      env: {
-        ...process.env,
-        FNAB_ALLOW_LOOPBACK: "1",
-        PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
-        ...env,
-      },
-    });
+    const childEnv = {
+      ...process.env,
+      FNAB_ALLOW_LOOPBACK: "1",
+      PATH: `${path.dirname(process.execPath)}:${process.env.PATH || ""}`,
+      ...env,
+    };
+    // Avoid Node 22's experimental NODE_USE_ENV_PROXY stderr warning polluting
+    // local CLI --json stderr assertions when inherited from the host shell.
+    if (!Object.hasOwn(env, "NODE_USE_ENV_PROXY")) delete childEnv.NODE_USE_ENV_PROXY;
+    const child = spawn(BIN_PATH, args, { env: childEnv });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => (stdout += c));
