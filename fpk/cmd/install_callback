@@ -1,4 +1,10 @@
 #!/bin/bash
+# 同意门禁：向导设置了 wizard_terms_consent 且不为 agree 时拒绝安装。
+# 未设置时放行（兼容旧包与命令行安装，那些路径没有向导字段）。
+if [ "${wizard_terms_consent+x}" = x ] && [ "$wizard_terms_consent" != "agree" ]; then
+    echo "未同意《用户协议》与《隐私说明》，安装已取消。" >&2
+    exit 1
+fi
 # 安装完成后的简短指引（安装向导里也会显示，这里同时写入安装日志）。
 echo "Agent 浏览器已安装。打开应用 →「授权」勾选本机用户；远程接入请在「远程令牌」里为每个 Agent 创建独立令牌。"
 exit 0

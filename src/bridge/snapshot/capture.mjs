@@ -106,17 +106,40 @@ function assignLocators(root) {
   assign(root);
 }
 
+// I-B4: the offscreen hint is best-effort decoration on the AX tree, so it
+// gets a short timeout budget (default 500ms, FNAB_OFFSCREEN_TIMEOUT_MS
+// clamped to 0..5000; 0 skips the marking entirely). A slow or wedged
+// DOMSnapshot must never hold the snapshot itself hostage.
+function offscreenTimeoutMs() {
+  const raw = process.env.FNAB_OFFSCREEN_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return 500;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return 500;
+  return Math.min(5000, Math.max(0, Math.floor(value)));
+}
+
 // AX includes dialogs parked far outside the document. Use document-space
 // bounds, not viewport rectangles: scrolling past a control must not label it
 // hidden. Preserve refs and use a hint because nested scrollers can move it.
 async function markOffscreen(cdp, session, root) {
+  const timeoutMs = offscreenTimeoutMs();
+  if (timeoutMs === 0) return;
   try {
-    const { documents } = await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] }, session);
+    let timer;
+    const { documents } = await Promise.race([
+      cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] }, session, timeoutMs),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("offscreen marking timed out")), timeoutMs);
+        timer.unref?.();
+      }),
+    ]).finally(() => clearTimeout(timer));
     const { nodes, layout, contentWidth, contentHeight } = documents[0];
     const outside = new Set();
     layout.bounds.forEach(([x, y, w, h], i) => {
       if (x + w < -Math.max(1000, contentWidth) || y + h < -Math.max(1000, contentHeight)) {
-        outside.add(nodes.backendNodeId[layout.nodeIndex[i]]);
+        const backendNodeId = nodes.backendNodeId[layout.nodeIndex[i]];
+        // Malformed layout data must not mislabel a node as offscreen.
+        if (Number.isInteger(backendNodeId) && backendNodeId > 0) outside.add(backendNodeId);
       }
     });
     function walk(node, inherited) {

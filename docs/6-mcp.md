@@ -1,4 +1,4 @@
-# MCP 接入说明（fn-agent-browser 1.2.48）
+# MCP 接入说明（fn-agent-browser 1.2.49）
 
 MCP 让 Claude Code、Codex、Cursor 等 MCP 客户端用**类型化工具**驱动 NAS 上的浏览器，
 而不是让远程 Agent 执行任意 JS 脚本。协议与 `fnab_` 令牌鉴权、调用方隔离、审计、沙箱

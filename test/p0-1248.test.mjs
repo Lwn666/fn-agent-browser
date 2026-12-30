@@ -322,7 +322,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
     input: `console.log("BRIDGE_READY=" + (await bridgeInfo()).version);`,
   });
   assert.equal(warm.status, 0, warm.stdout + warm.stderr);
-  assert.match(warm.stdout, /BRIDGE_READY=1\.2\.48/);
+  assert.match(warm.stdout, /BRIDGE_READY=1\.2\.49/);
 
   // 1. Open personal browsing space directly from gateway (no AI setup / no manual task)
   const opened = await req(port, "POST", "/api/browse", {}, { "x-fnab-browse": "1" });
