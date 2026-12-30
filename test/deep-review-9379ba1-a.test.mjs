@@ -30,7 +30,10 @@ function makeViewer({ fetchFails = () => false, navFails = () => false } = {}) {
     async send(method, params, sid) {
       sent.push({ method, params, sid });
       if (method === "Target.attachToTarget") return { sessionId: `s${++sessionSeq}` };
-      if (method === "Fetch.enable" && fetchFails()) throw new Error("synthetic fetch");
+      if (method === "Fetch.enable") {
+        const failure = fetchFails();
+        if (failure) throw failure instanceof Error ? failure : new Error("synthetic fetch");
+      }
       if (method === "Page.getNavigationHistory" && navFails()) throw new Error("session dead");
       if (method === "Page.getNavigationHistory") return { entries: [{}], currentIndex: 0 };
       if (method === "Runtime.evaluate") return { result: { value: "complete" } };
@@ -89,6 +92,24 @@ test("N10-C1: 10 consecutive policy failures forget and detach, allowing a fresh
   const entry = await viewer.attach("tabA");
   assert.equal(entry.sessionId, "s2", "a fresh session is attached after the cap");
   assert.equal(count("Target.attachToTarget"), 2);
+});
+
+test("P3#5: explicit dead-session Fetch errors forget and detach immediately without backoff", async () => {
+  for (const message of ["Session with given id not found.", "Target closed"]) {
+    let fetchError = new Error(message);
+    const { viewer, sent, count } = makeViewer({ fetchFails: () => fetchError });
+    await assert.rejects(viewer.attach("tabA"), new RegExp(message.replace(".", "\\.")));
+    assert.equal(count("Fetch.enable"), 1);
+    assert.deepEqual(
+      sent.filter((s) => s.method === "Target.detachFromTarget").map((s) => s.params.sessionId),
+      ["s1"],
+      `${message} must immediately forget and detach`,
+    );
+    fetchError = false;
+    const entry = await viewer.attach("tabA");
+    assert.equal(entry.sessionId, "s2", `${message} must attach a fresh session immediately`);
+    assert.equal(count("Target.attachToTarget"), 2);
+  }
 });
 
 test("N10-C1: dead-session errors forget+detach; reset/closeTab detach; detached event does not", async () => {
@@ -181,6 +202,17 @@ test("N10-A1: Network.enable buffer sizes are clamped like maxPostDataSize", asy
   await send({ maxPostDataSize: 1024, maxResourceBufferSize: 2 ** 40 });
   assert.equal(forwarded.at(-1).params.maxPostDataSize, 1024);
   assert.equal(forwarded.at(-1).params.maxResourceBufferSize, 16 * MiB);
+  // M1: Chrome 159 treats maxPostDataSize: 0 as unlimited, so 0/negative/
+  // invalid/oversized values must clamp to 64 KiB while 1 passes through.
+  for (const bad of [0, -1, "1024", 1.5, 64 * 1024 + 1]) {
+    await send({ maxPostDataSize: bad, maxResourceBufferSize: 0, maxTotalBufferSize: 0 });
+    const got = forwarded.at(-1).params;
+    assert.equal(got.maxPostDataSize, 64 * 1024, `maxPostDataSize=${String(bad)}`);
+    assert.equal(got.maxResourceBufferSize, 0);
+    assert.equal(got.maxTotalBufferSize, 0);
+  }
+  await send({ maxPostDataSize: 1 });
+  assert.equal(forwarded.at(-1).params.maxPostDataSize, 1);
 });
 
 test("edge: automationSuppressed clears on both detach paths", async () => {
@@ -488,6 +520,33 @@ test("I-B4: malformed layout backendNodeId cannot mislabel nodes offscreen", asy
   const cdp = makeSnapshotCdp(() => farOutside);
   const result = await captureSnapshot({ cdp, targetId: "tabA", options: {} });
   assert.doesNotMatch(result.content, /offscreen/, "undefined backendNodeId must not match the root");
+  // P3#8: 0 and negative backendNodeIds are invalid in CDP and must be ignored.
+  for (const badId of [0, -1]) {
+    const baseCdp = makeSnapshotCdp(() => ({
+      documents: [{
+        nodes: { backendNodeId: [badId] },
+        layout: { nodeIndex: [0], bounds: [[-100000, 0, 10, 10]] },
+        contentWidth: 1000,
+        contentHeight: 800,
+      }],
+    }));
+    const badCdp = {
+      sent: baseCdp.sent,
+      async send(method, params, sid, timeoutMs) {
+        if (method === "Accessibility.getFullAXTree") {
+          return {
+            nodes: [
+              { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "" }, childIds: ["2"] },
+              { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "Go" }, backendDOMNodeId: badId, childIds: [] },
+            ],
+          };
+        }
+        return baseCdp.send(method, params, sid, timeoutMs);
+      },
+    };
+    const badResult = await captureSnapshot({ cdp: badCdp, targetId: "tabA", options: {} });
+    assert.doesNotMatch(badResult.content, /offscreen/, `backendNodeId=${badId} must not be marked offscreen`);
+  }
   // A well-formed far-outside node is still marked.
   const marked = {
     documents: [{

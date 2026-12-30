@@ -139,7 +139,7 @@ async function markOffscreen(cdp, session, root) {
       if (x + w < -Math.max(1000, contentWidth) || y + h < -Math.max(1000, contentHeight)) {
         const backendNodeId = nodes.backendNodeId[layout.nodeIndex[i]];
         // Malformed layout data must not mislabel a node as offscreen.
-        if (Number.isInteger(backendNodeId)) outside.add(backendNodeId);
+        if (Number.isInteger(backendNodeId) && backendNodeId > 0) outside.add(backendNodeId);
       }
     });
     function walk(node, inherited) {

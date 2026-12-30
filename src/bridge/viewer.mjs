@@ -788,11 +788,20 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     return marked;
   }
 
+  const DEAD_SESSION_ERROR = /Session with given id not found|Target closed|No target with given id|Target has been closed|Session closed|Inspector\.targetCrashed/i;
+
+  function isDeadSessionError(error) {
+    const message = String((error && error.message) || error || "");
+    return DEAD_SESSION_ERROR.test(message);
+  }
+
   function notePolicyFailure(entry, error) {
     const marked = policyError(error);
     entry.policyFailures = (entry.policyFailures || 0) + 1;
     entry.policyError = marked;
-    if (entry.policyFailures >= 10) {
+    // Explicit dead-session errors cannot recover on the same session;
+    // forget and detach immediately instead of waiting out 10 backoff rounds.
+    if (isDeadSessionError(error) || entry.policyFailures >= 10) {
       forget(entry.targetId);
     } else if (entry.policyFailures > 2) {
       entry.policyRetryAt = Date.now() + Math.min(15000, 500 * 2 ** (entry.policyFailures - 3));

@@ -7,7 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { parseBuild, checkInputs, checkRootInputFiles } from "../scripts/build-fpk.mjs";
@@ -181,6 +181,45 @@ test("N10-B1: bridge.pid directory fails start with guidance; port 98 keeps the 
   assert.equal(runMain(fx, port, ["status"]).status, 0);
   assert.equal(runMain(fx, port, ["stop"]).status, 0);
   await waitFor(() => !alive(first), "bridge to stop");
+});
+
+test("P3#2: non-98 child exit keeps live existing bridge pidfiles when app.pid is lost", async t => {
+  const fx = makeFakeApp(t), port = await freePort();
+  assert.equal(runMain(fx, port, ["start"]).status, 0);
+  const first = readPid(join(fx.data, "bridge.pid"));
+  // Swap main.mjs for a script that exits with code 1 (non-98) so the retry
+  // child fails without hitting EADDRINUSE while `first` is still alive.
+  writeFileSync(fx.mainMjs, "process.exit(1);\n");
+  rmSync(join(fx.data, "app.pid"));
+  const retry = runMain(fx, port, ["start"]);
+  assert.equal(retry.status, 1);
+  assert.match(retry.stderr, /keeping live existing bridge/);
+  assert.equal(readPid(join(fx.data, "bridge.pid")), first);
+  assert.equal(readPid(join(fx.data, "app.pid")), first);
+  assert.ok(alive(first));
+  assert.equal(runMain(fx, port, ["status"]).status, 0);
+  assert.equal(runMain(fx, port, ["stop"]).status, 0);
+  await waitFor(() => !alive(first), "bridge to stop");
+});
+
+test("P3#3: start_watchdog re-checks stop.requested before creating watchdog.enabled", async t => {
+  const fx = makeFakeApp(t), port = await freePort();
+  // Create stop.requested right before start_watchdog is called on startup.
+  const instrumented = join(fx.base, "main");
+  writeFileSync(
+    instrumented,
+    readFileSync(MAIN, "utf8").replace(
+      'log_msg "running (pid=$child)"\n            start_watchdog',
+      'log_msg "running (pid=$child)"\n            printf "raced\\n" > "$STOP_REQUESTED"\n            start_watchdog',
+    ),
+    { mode: 0o755 },
+  );
+  const start = runMain(fx, port, ["start"], {}, instrumented);
+  assert.equal(start.status, 0, start.stderr);
+  assert.ok(existsSync(join(fx.data, "stop.requested")));
+  assert.ok(!existsSync(join(fx.data, "watchdog.enabled")), "watchdog.enabled must not be created when stop.requested exists");
+  assert.ok(!existsSync(join(fx.data, "watchdog.pid")), "no spinning watchdog should be spawned");
+  assert.equal(runMain(fx, port, ["stop"]).status, 0);
 });
 
 test("B-I6: lifecycle.lock symlink and directories are handled without following or truncating", async t => {
@@ -360,6 +399,17 @@ test("B-I2: checkInputs rejects expanded signing material, hardlinks and non-reg
   assert.throws(() => checkRootInputFiles(pkgRoot), /regular file: \.build\/credits\.html/);
   rmSync(join(pkgRoot, "LICENSE"));
   assert.throws(() => checkRootInputFiles(pkgRoot), /regular file|Missing/);
+  // P3#1: root files and .build/credits.html must also reject hard links.
+  writeFileSync(join(pkgRoot, "LICENSE"), "dummy");
+  rmSync(join(pkgRoot, ".build/credits.html"));
+  writeFileSync(join(pkgRoot, ".build/credits.html"), "dummy");
+  linkSync(join(pkgRoot, "README.md"), join(pkgRoot, "README.hardlink"));
+  assert.throws(() => checkRootInputFiles(pkgRoot), /Hard-linked.*README\.md/);
+  rmSync(join(pkgRoot, "README.hardlink"));
+  linkSync(join(pkgRoot, ".build/credits.html"), join(pkgRoot, ".build/credits.hardlink"));
+  assert.throws(() => checkRootInputFiles(pkgRoot), /Hard-linked.*\.build\/credits\.html/);
+  rmSync(join(pkgRoot, ".build/credits.hardlink"));
+  checkRootInputFiles(pkgRoot);
 });
 
 test("B-I2: FNAB_ACCEPT_REDISTRIBUTION_RISK accepts 1/true and rejects other non-empty values", () => {
@@ -382,8 +432,8 @@ function packageFixture(t) {
   const tar = (dir, output) => assert.equal(spawnSync("tar", ["-czf", output, "-C", dir, "."]).status, 0);
   for (const name of ["www/index.html", "src/bridge/main.mjs", "vendor/ego-sdk/index.js",
     "vendor/chromium/chrome", "bin/fn-agent-browser"]) put(inner, name);
-  put(inner, "version.txt", "1.2.47");
-  const manifest = "appname = fn-agent-browser\nversion = 1.2.47\n";
+  put(inner, "version.txt", "1.2.48");
+  const manifest = "appname = fn-agent-browser\nversion = 1.2.48\n";
   put(outer, "manifest", manifest);
   for (const name of ["ICON.PNG", "cmd/main"]) put(outer, name);
   const pack = () => { tar(inner, join(outer, "app.tgz")); tar(outer, file); };
@@ -456,6 +506,31 @@ test("B-I1: checksums.json digest maps are cross-checked; unknown structures kee
   fx.put(fx.outer, "META-INF/checksums.json", '{"fixture":true}');
   fx.pack();
   checkPackage(fx.file, "signed");
+});
+
+test("H1: verifyChecksums streams >1 MiB app.tgz without ENOBUFS and fails on tampered digest", t => {
+  const fx = packageFixture(t);
+  const key = join(fx.base, "key.pem"), cert = join(fx.base, "cert.pem");
+  const gen = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-keyout", key,
+    "-out", cert, "-days", "1", "-nodes", "-subj", "/CN=fnab-test"], { encoding: "utf8" });
+  assert.equal(gen.status, 0, gen.stderr);
+  fx.put(fx.outer, "META-INF/signature.json", '{"fixture":true}');
+  fx.put(fx.outer, "META-INF/developer.crt", readFileSync(cert, "utf8"));
+  // >1 MiB incompressible payload so compressed app.tgz exceeds execFileSync's 1 MiB default maxBuffer.
+  fx.put(fx.inner, "blob.bin", randomBytes(2 * 1024 * 1024));
+  fx.pack();
+  const appTgz = join(fx.outer, "app.tgz");
+  assert.ok(statSync(appTgz).size > 1024 * 1024, "fixture app.tgz must exceed 1 MiB");
+  const sha = fx.digest(appTgz, "sha256");
+  const md5 = fx.digest(join(fx.outer, "manifest"), "md5");
+  fx.put(fx.outer, "META-INF/checksums.json", JSON.stringify({ "app.tgz": sha, "manifest": md5 }));
+  fx.pack();
+  checkPackage(fx.file, "signed");
+
+  const tampered = (sha[0] === "0" ? "1" : "0") + sha.slice(1);
+  fx.put(fx.outer, "META-INF/checksums.json", JSON.stringify({ "app.tgz": tampered, "manifest": md5 }));
+  fx.pack();
+  assert.throws(() => checkPackage(fx.file, "signed"), /checksums\.json digest mismatch: app\.tgz/);
 });
 
 test("B-I1: check-fpk CLI reports usage instead of a bare stack", () => {

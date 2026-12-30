@@ -1,17 +1,21 @@
-# Agent 浏览器 1.2.47
+# Agent 浏览器 1.2.48
 
-本候选包基于 9379ba1 深挖复审，沿用版本号 1.2.47 不升版；同版本号可能对应多个候选包，必须以提交与最终包 SHA-256 区分。尚待 fnOS 真机安装、网关权限、冷启动和签名身份验收，未完成真机验收前均为候选版。
+本候选包基于 9379ba1 深挖复审与 PR #11 复审补修，由既有已验收 1.2.47 生产包升版为 1.2.48（PR #6 将顺延 1.2.49），以便与生产环境既有 1.2.47 包清晰区分；请同步记录提交与最终包 SHA-256。尚待 fnOS 真机安装、网关权限、冷启动和签名身份验收，未完成真机验收前均为候选版。
 
-## 本版变化（1.2.47）
+## 本版变化（1.2.48）
 
-本轮处理深挖复审 20 件，概要如下（逐项处理方式与未覆盖面见 `docs/QA-1247-review.md` 追加段）：
+本轮包含 9379ba1 深挖复审 20 件及 PR #11 复审补修（逐项处理方式与未覆盖面见 `docs/QA-1247-review.md` 追加段）：
 
+- 验包与构建：`scripts/check-fpk.mjs` 的 `verifyChecksums()` 改为 `spawn tar -xOzf` 流式哈希校验，避免 >1 MiB `app.tgz` 触发 `ENOBUFS`；`scripts/build-fpk.mjs` 的 `checkRootInputFiles()` 同步拒绝硬链接（`st.nlink > 1`）。
+- 网络与快照：`src/bridge/bindings.mjs` 的 `maxPostDataSize` 最小允许 `1`（将 `0`/负数/非法值/超上限钳位至 64 KiB），防止真 Chrome 159 将 `0` 解释为不限长；`src/bridge/snapshot/capture.mjs` 将 `backendNodeId` 守卫收紧为正整数。
 - 上传暂存：配额口径统一为每 UID/令牌总量 1 GiB、路径快照最多 24 件/768 MiB、CLI 独立 4 槽、单件 512 MiB、全局 2 GiB/64 件；cli-staging 目录异常时降级禁用上传、其余功能照常，不再整桥拒绝启动。
-- 可靠性：viewer 策略（Fetch/Network）失败时不累积 CDP session 并可重试；网关 socket 组归属、flock 串行化与应用管理器超时、NODE_BIN 变化后 stop 不留孤儿桥接等启停路径加固。
-- 同意与文案：用户协议与隐私说明标注生效日期 2026-12-30，安装/升级向导需同意、处理目的变化时升级向导重新确认、不同意则不安装/不升级；manifest、QA、BETA、STATUS 统一候选待真机口径。
-- 界面：修复收藏快捷入口加载期点 library tab 污染 shelf.list 导致编辑器标题/保存列表错误的问题，清理无引用的 i-lock 图标残留，地址栏图标为通用地球图标。
-- 启动前检查 18770 端口占用并提示冲突。为每个浏览器环境提供独立的 HOME 和 XDG 目录，修复服务账号家目录不可用时 Chrome 启动失败的问题。
-- 修复首次启动误报 Chrome 重启的问题。浏览器意外退出并恢复后仍记录重启。
+- 可靠性：viewer 策略（Fetch/Network）失败时不累积 CDP session 并可重试，明确 session 失效错误（如 `Session with given id not found` / `Target closed`）直接 `forget()` 并 detach；网关 socket 组归属、flock 串行化与应用管理器超时、`NODE_BIN` 变化后 stop 不留孤儿桥接等启停路径加固；新进程非 98 退出或超时不丢弃存活 `existing` pidfile，`start_watchdog()` 创建 `watchdog.enabled` 前复查 `stop.requested`。
+- 同意与文案：用户协议与隐私说明标注生效日期 2026-12-30（待维护方确认），安装/升级向导需同意、处理目的变化时升级向导重新确认、不同意则不安装/不升级；manifest、QA、BETA、STATUS 统一 1.2.48 候选待真机口径。
+- 界面：修复收藏快捷入口加载期点 library tab 污染 shelf.list 导致编辑器标题/保存列表错误的问题，并同步更新 `#libraryTabs` 的 `aria-pressed` 高亮状态；清理无引用的 i-lock 图标残留，地址栏图标为通用地球图标。
+
+## 历史版本（1.2.47）
+
+- 既有已验收生产包（保留历史口径）：启动前检查 18770 端口占用并提示冲突；为每个浏览器环境提供独立的 HOME 和 XDG 目录，修复服务账号家目录不可用时 Chrome 启动失败的问题；修复首次启动误报 Chrome 重启的问题，浏览器意外退出并恢复后仍记录重启。
 
 ## 历史版本（1.2.46）
 

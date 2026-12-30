@@ -143,11 +143,14 @@ export function checkRootInputFiles(dir) {
     try { st = lstatSync(path.join(dir, name)); }
     catch { throw new Error("Missing package input file: " + name); }
     if (!st.isFile()) throw new Error("Package input must be a regular file: " + name);
+    if (st.nlink > 1) throw new Error("Hard-linked file forbidden in package inputs: " + name);
   }
   let credits = null;
   try { credits = lstatSync(path.join(dir, ".build/credits.html")); } catch { /* generated later */ }
   if (credits && !credits.isFile())
     throw new Error("Package input must be a regular file: .build/credits.html");
+  if (credits && credits.nlink > 1)
+    throw new Error("Hard-linked file forbidden in package inputs: .build/credits.html");
 }
 
 function main() {

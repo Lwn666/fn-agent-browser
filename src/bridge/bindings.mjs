@@ -1113,11 +1113,13 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     // sizes get the same treatment (N10-A1): a caller asking Chrome to
     // retain 2^40 bytes of network buffers must not be forwarded as-is.
     if (msg.method === "Network.enable") {
-      const clampBuffer = (value, cap) =>
-        Number.isSafeInteger(value) && value >= 0 && value <= cap ? value : cap;
+      const clampBuffer = (value, cap, min = 0) =>
+        Number.isSafeInteger(value) && value >= min && value <= cap ? value : cap;
       const bounded = {
         ...params,
-        maxPostDataSize: clampBuffer(params.maxPostDataSize, 64 * 1024),
+        // Chrome 159 treats maxPostDataSize: 0 as unlimited instead of empty,
+        // so require at least 1 and clamp 0/invalid/oversized values to 64 KiB.
+        maxPostDataSize: clampBuffer(params.maxPostDataSize, 64 * 1024, 1),
         maxResourceBufferSize: clampBuffer(params.maxResourceBufferSize, 16 * 1024 ** 2),
         maxTotalBufferSize: clampBuffer(params.maxTotalBufferSize, 64 * 1024 ** 2),
       };

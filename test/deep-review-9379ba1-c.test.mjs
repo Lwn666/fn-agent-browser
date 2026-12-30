@@ -73,11 +73,20 @@ test("A-I2: favQuick response restores shelf.list=favorites and passes explicit 
   let resolveRead = null;
   const requests = [];
   const editCalls = [];
+  const tabs = ["shortcuts", "favorites", "history", "files"].map((list) => {
+    const el = makeEl("button");
+    el.dataset.list = list;
+    el.attrs["aria-pressed"] = list === "history" ? "true" : "false";
+    return el;
+  });
   const elements = {
     favQuickBtn: { addEventListener: (type, fn) => { assert.equal(type, "click"); clickHandler = fn; } },
     homeBtn: { hidden: false },
     libraryBody: makeEl("div"),
     libraryError: makeEl("div"),
+    libraryTabs: {
+      querySelectorAll: (sel) => { assert.equal(sel, "[data-list]"); return tabs; },
+    },
   };
   const space = {
     id: "s1",
@@ -103,15 +112,27 @@ test("A-I2: favQuick response restores shelf.list=favorites and passes explicit 
 
   clickHandler();
   assert.equal(ctx.shelf.list, "favorites");
+  assert.deepEqual(
+    tabs.map((t) => t.attrs["aria-pressed"]),
+    ["false", "true", "false", "false"],
+    "favQuick open must sync #libraryTabs highlight to favorites",
+  );
   assert.equal(requests.length, 1);
   assert.equal(requests[0][1].action, "read");
 
   // A library tab clicked while the read is in flight retargets shelf.list
   // (stale onclick from a previous drawLibrary). The response must undo it.
   ctx.shelf.list = "history";
+  tabs[1].attrs["aria-pressed"] = "false";
+  tabs[2].attrs["aria-pressed"] = "true";
   resolveRead({ favorites: [], shortcuts: [], history: [] });
   await flush();
   assert.equal(ctx.shelf.list, "favorites", "favQuick response must restore the favorites list");
+  assert.deepEqual(
+    tabs.map((t) => t.attrs["aria-pressed"]),
+    ["false", "true", "false", "false"],
+    "favQuick response must restore #libraryTabs highlight to favorites",
+  );
   assert.deepEqual(ctx.shelf.data, { favorites: [], shortcuts: [], history: [] });
   assert.equal(editCalls.length, 1);
   assert.equal(editCalls[0][0], undefined);
@@ -400,15 +421,15 @@ test("docs: PRIVACY staging quotas and cli-staging degradation wording", () => {
   assert.match(privacy, /不会因暂存目录异常整桥拒绝启动/);
 });
 
-test("docs: TERMS/PRIVACY effective date and consent gate, version stays 1.2.47", () => {
+test("docs: TERMS/PRIVACY effective date and consent gate, version bumped to 1.2.48", () => {
   for (const rel of ["docs/TERMS.md", "docs/PRIVACY.md"]) {
     const doc = read(rel);
-    assert.match(doc, /^版本：1\.2\.47$/m, `${rel} version`);
-    assert.ok(doc.includes("生效日期：2026-12-30"), `${rel} effective date`);
+    assert.match(doc, /^版本：1\.2\.48$/m, `${rel} version`);
+    assert.ok(doc.includes("生效日期：2026-12-30（待维护方确认）"), `${rel} effective date`);
     assert.match(doc, /安装或升级向导[\s\S]*需(?:阅读并)?同意/, `${rel} wizard consent`);
     assert.match(doc, /处理目的变化时，升级向导会重新请你确认/, `${rel} re-consent on purpose change`);
     assert.ok(doc.includes("不同意则不安装、不升级"), `${rel} refusal consequence`);
-    assert.match(doc, /同版本号可能对应多个候选包，请以提交与安装包 SHA-256 区分/, `${rel} same-version note`);
+    assert.match(doc, /PR #6 将顺延 1\.2\.49/, `${rel} PR #6 version note`);
   }
 });
 
@@ -419,27 +440,27 @@ test("docs: manifest candidate label and changelog gate shape", () => {
     assert.ok(match, `manifest field ${name}`);
     return match[1];
   };
-  assert.equal(field("version"), "1.2.47");
+  assert.equal(field("version"), "1.2.48");
   assert.match(field("desc"), /候选版，尚待 fnOS 真机验收/);
   const changelog = field("changelog");
-  assert.ok(changelog.startsWith("1.2.47："), "changelog must start with 1.2.47：");
+  assert.ok(changelog.startsWith("1.2.48："), "changelog must start with 1.2.48：");
   const versions = changelog
     .split(/(?=\d+\.\d+\.\d+：)/)
     .map((part) => (part.match(/^(\d+\.\d+\.\d+)：/) || [])[1])
     .filter(Boolean);
-  assert.equal(versions[0], "1.2.47");
+  assert.equal(versions[0], "1.2.48");
   assert.equal(new Set(versions).size, versions.length, "changelog must not repeat a version");
   const firstSegment = changelog.split(/(?=\d+\.\d+\.\d+：)/)[0] || "";
   assert.match(firstSegment, /候选版，尚待 fnOS 真机验收/);
-  assert.match(firstSegment, /20 件修复/);
-  assert.match(firstSegment, /SHA-256/);
+  assert.match(firstSegment, /20 件/);
+  assert.match(firstSegment, /流式哈希/);
 });
 
 test("docs: RELEASE baseline, historical wording and store-risk tail", () => {
   const release = read("docs/RELEASE.md");
-  assert.match(release, /基于 9379ba1 深挖复审，沿用版本号 1\.2\.47 不升版/);
-  assert.match(release, /同版本号可能对应多个候选包，必须以提交与最终包 SHA-256 区分/);
-  assert.match(release, /本轮处理深挖复审 20 件/);
+  assert.match(release, /基于 9379ba1 深挖复审与 PR #11 复审补修，由既有已验收 1\.2\.47 生产包升版为 1\.2\.48（PR #6 将顺延 1\.2\.49）/);
+  assert.match(release, /记录提交与最终包 SHA-256/);
+  assert.match(release, /深挖复审 20 件及 PR #11 复审补修/);
   assert.ok(release.includes("当时称正式上架候选版（现为候选待真机验收）"));
   assert.ok(release.includes("当时称正式文案"));
   assert.ok(!release.includes("本正式版本"), "unqualified 正式版本 wording must be gone");

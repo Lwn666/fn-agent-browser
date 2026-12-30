@@ -212,6 +212,9 @@ start_process() {
         done
         if kill -0 "$child" 2>/dev/null; then
             rm -f "$WATCHDOG_ENABLED"
+            if [ -n "$existing" ] && kill -0 "$existing" 2>/dev/null && pid_is_bridge "$existing"; then
+                echo "$existing" > "$BRIDGE_PID_FILE"
+            fi
             fail "bridge termination timed out (pid=$child)"
             return 1
         fi
@@ -230,6 +233,12 @@ start_process() {
     fi
     log_msg "start failed; recent log:"
     tail -n 30 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do log_msg "  $line"; done
+    if [ -n "$existing" ] && kill -0 "$existing" 2>/dev/null && pid_is_bridge "$existing"; then
+        echo "$existing" > "$PID_FILE"
+        echo "$existing" > "$BRIDGE_PID_FILE"
+        fail "bridge failed to start (keeping live existing bridge pid=$existing; see $LOG_FILE)"
+        return 1
+    fi
     rm -f "$PID_FILE"
     fail "bridge failed to start (see $LOG_FILE)"
     return 1
@@ -242,7 +251,9 @@ pid_is_watchdog() {
     # token (0600 file) that must match its argv. Without a token file an
     # old-format watchdog is deliberately not recognised: after an upgrade
     # it will not be killed by stop, and it exits on its own once the
-    # enabled flag is removed.
+    # enabled flag is removed. Even if stop->start recreates the flag within
+    # 15s, watchdog-start verifies watchdog.pid and token, so an old watchdog
+    # cannot launch a duplicate bridge.
     [ -r "$WATCHDOG_TOKEN_FILE" ] || return 1
     local token
     token=$(head -n 1 "$WATCHDOG_TOKEN_FILE" 2>/dev/null | tr -d '[:space:]')
@@ -260,6 +271,12 @@ start_watchdog() {
     # Z10: the bridge should never stay down after an unexpected exit. A tiny
     # background loop restarts it when the pid disappears (stop removes the
     # enabled flag first so a deliberate stop is not undone).
+    # Re-check stop.requested before creating watchdog.enabled so a stop that
+    # timed out on lifecycle.lock does not leave a spinning watchdog behind.
+    if [ -e "$STOP_REQUESTED" ]; then
+        rm -f "$WATCHDOG_ENABLED"
+        return 0
+    fi
     : > "$WATCHDOG_ENABLED"
     if [ -r "$WATCHDOG_FILE" ]; then
         old=$(head -n 1 "$WATCHDOG_FILE" 2>/dev/null | tr -d '[:space:]')

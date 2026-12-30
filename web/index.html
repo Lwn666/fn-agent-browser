@@ -3512,6 +3512,11 @@
     var current = tab && /^https?:\/\//i.test(tab.url) ? tab.url.split(/[?#]/)[0] : "";
     shelf = { spaceId: space.id, targetId: currentTarget(space), scope: space.libraryScope, list: "favorites" };
     showDialog("library", "libraryClose");
+    if ($("libraryTabs")) {
+      Array.from($("libraryTabs").querySelectorAll("[data-list]")).forEach(function (b) {
+        b.setAttribute("aria-pressed", b.dataset.list === "favorites");
+      });
+    }
     $("libraryBody").textContent = "正在读取…";
     var ctx = shelf;
     libraryRequest(ctx, { action: "read" }).then(function (data) {
@@ -3519,8 +3524,13 @@
       shelf.data = data;
       // A library tab clicked while this read was in flight (its onclick is
       // left over from a previous drawLibrary) must not retarget the
-      // favorite editor: restore the list and pass it explicitly.
+      // favorite editor: restore the list, tab highlight, and pass it explicitly.
       shelf.list = "favorites";
+      if ($("libraryTabs")) {
+        Array.from($("libraryTabs").querySelectorAll("[data-list]")).forEach(function (b) {
+          b.setAttribute("aria-pressed", b.dataset.list === "favorites");
+        });
+      }
       libraryEdit(undefined, current, "favorites");
     }).catch(function (e) { if (shelf === ctx) $("libraryError").textContent = e.message; });
   });

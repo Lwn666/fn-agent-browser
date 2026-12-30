@@ -43,3 +43,17 @@
 - 网关 socket 组归属与跨账号访问、flock 与应用管理器超时、NODE_BIN 变化后 stop 的真机行为。
 - viewer 策略失败在真实 Chrome 下的 session 累积与恢复、UI v1 视觉在桌面/手机深浅色下的实际呈现。
 - 签名身份、商店构建与审核结果；Chrome for Testing 与 Trim 组件再分发风险仍按 DISTRIBUTION.md 的显式风险确认口径处理。
+
+## 2026-12-30 PR #11 复审补修与升版 1.2.48
+
+本段为追加记录，不改写上方历史结论。基于复审结论完成以下补修并将 PR #11 升版为 `1.2.48`（既有已验收 `1.2.47` 生产包保留历史口径，PR #6 将顺延 `1.2.49`；`TERMS`/`PRIVACY` 生效日期 `2026-12-30` 维持待维护方确认标注）：
+
+- **[P1/H1]** `scripts/check-fpk.mjs` 的 `verifyChecksums()` 移除 `execFileSync` 整文件缓冲读取，改为 `spawn tar -xOzf --` 流式管道喂给 `crypto.createHash`（严检退出码/信号/stderr/流错误，保持 `checkPackage` 同步接口），新增 >1 MiB 随机 `app.tgz` 的通过与篡改失败测试。
+- **[P2/M1]** `src/bridge/bindings.mjs` 的 `clampBuffer` 为 `maxPostDataSize` 增加最小值 `1`（`0`/负数/非法值/超上限钳位至 `64 * 1024`），`maxResourceBufferSize`/`maxTotalBufferSize` 保留 `>= 0`，补单测与真 Chrome 159 `maxPostDataSize=0` 实测。
+- **[P3#1]** `scripts/build-fpk.mjs` 的 `checkRootInputFiles()` 同步拒绝硬链接（`st.nlink > 1`）并补测。
+- **[P3#2]** `fpk/cmd/main` 在 `app.pid` 丢失但 `bridge.pid` 指向存活 `existing` 时，若新 child 非 98 退出或终止超时，恢复 `existing` 的 pidfile 跟踪并补测。
+- **[P3#3]** `fpk/cmd/main` 的 `start_watchdog()` 创建 `watchdog.enabled` 前复查 `stop.requested`，避免 `flock` 超时窗口留存空转 watchdog 并补测。
+- **[P3#5]** `src/bridge/viewer.mjs` 对明确 session 失效错误（如 `Session with given id not found` / `Target closed`）立即 `forget()` 并 detach，不再等待 10 次退避（普通网络/策略错误保持指数退避）并补测。
+- **[P3#6]** `web/index.html` 的 `favQuickBtn` 在打开及复位 `shelf.list="favorites"` 时同步更新 `#libraryTabs` 的 `aria-pressed` 高亮并补 UI 回归断言。
+- **[P3#8]** `src/bridge/snapshot/capture.mjs` 的 `backendNodeId` 守卫收紧为 `Number.isInteger(backendNodeId) && backendNodeId > 0` 并补测。
+- **[P3#4 / P3#7]** 保留既有兼容设计并补简短说明注释。
