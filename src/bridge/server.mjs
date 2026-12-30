@@ -636,21 +636,38 @@ export function createBridge({ staging, idle, socketPath, hostScript, handleEgoC
       entries.delete(key);
       dropPendingForCaller(key);
     },
-    notifyControl(space, control, reason) {
+    localAgents() {
+      return [...entries].flatMap(([key, entry]) => {
+        if (key !== "dev" && !key.startsWith("uid:")) return [];
+        const uid = key === "dev" ? null : Number(key.slice(4));
+        if (authorizePeer && !authorizePeer(uid)) return [];
+        return [{ key, uid, active: !!entry.conn && !entry.conn.destroyed, warm: true }];
+      });
+    },
+    notifyControl(space, control, reason, overrideKey = null) {
       // Push a takeover notice to the caller currently connected for this space
       // so a running remote script sees it immediately instead of only when its
       // next browser call fails with EGO_TASK_SPACE_USER_IN_CONTROL.
-      const targets = space && space.caller ? [entries.get(space.caller)] : [...entries.values()];
+      const targetKey = overrideKey || (space && space.caller) || null;
+      const targets = targetKey
+        ? [entries.get(targetKey)]
+        : [...entries.values()];
       const name = space && space.name ? `"${space.name}"` : "space";
       const id = space && space.id !== undefined ? ` (id ${space.id})` : "";
       const text =
-        control === "user"
-          ? `[fn-agent-browser] ${name}${id}: user took control (${reason || "manual_takeover"}). Browser operations will fail with EGO_TASK_SPACE_USER_IN_CONTROL until control is handed back.\n`
-          : `[fn-agent-browser] ${name}${id}: control handed back to the agent.\n`;
+        reason === "paused"
+          ? `[fn-agent-browser] ${name}${id}: user paused control (paused). Browser operations will fail with EGO_TASK_SPACE_USER_IN_CONTROL until resumed.\n`
+          : reason === "delegated"
+            ? `[fn-agent-browser] ${name}${id}: user delegated this space to you. Use listTaskSpaces() / claimTaskSpace(${space?.id}) / useTaskSpace(${space?.id}) to continue from the current page and login state.\n`
+            : reason === "reassigned"
+              ? `[fn-agent-browser] ${name}${id}: control was reassigned to another caller; stop operating on this space.\n`
+              : control === "user"
+                ? `[fn-agent-browser] ${name}${id}: user took control (${reason || "manual_takeover"}). Browser operations will fail with EGO_TASK_SPACE_USER_IN_CONTROL until control is handed back.\n`
+                : `[fn-agent-browser] ${name}${id}: control handed back to the agent.\n`;
       let sent = 0;
       for (const entry of targets) {
         if (!entry) {
-          if (space && space.caller) stashNotice(space.caller, text);
+          if (targetKey && !targetKey.startsWith("browser:")) stashNotice(targetKey, text);
           continue;
         }
         if (entry.conn && !entry.conn.destroyed) {

@@ -1,4 +1,6 @@
 import { allowedFolder } from "./file-access.mjs";
+import { controlStateOf } from "./state.mjs";
+import { isSensitiveUrl, safeRestoreUrl } from "../shared/safety.mjs";
 import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -125,7 +127,7 @@ function stripPrefix(urlPath) {
   return urlPath;
 }
 
-export function createGateway({ onUploadPolicyChange, transfers, idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
+export function createGateway({ localAgents = () => [], authorizeLocalUid = null, onUploadPolicyChange, transfers, idle, state, bindings, viewer, wwwDir, requireAdmin = true, remotePort = 0, audit = null, version = "", onControlChange = null, secret = null, downloadDir = null, trimApi = null, onRemoteLanChange = null, mcp = null, networkIsolated = null, onProfileDeleted = null, onTokenRevoked = null }) {
   const effectiveDownloadDir = () => (typeof downloadDir === "function" ? downloadDir() : "");
   let server = null;
   let socketPath = null;
@@ -150,6 +152,22 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
     return /^\d+$/.test(value || "") ? Number(value) : null;
   }
 
+  function requestUid(req) {
+    const value = fileUid(req);
+    if (value !== null && Number.isSafeInteger(value)) return value;
+    if (!requireAdmin) return 0;
+    return null;
+  }
+
+  function canAccessSpace(req, space) {
+    if (!space) return false;
+    const uid = requestUid(req);
+    if (space.browserUid !== undefined) {
+      return uid !== null && uid === space.browserUid;
+    }
+    return isAdmin(req);
+  }
+
   function libraryScope(req, space) {
     const uid = fileUid(req) ?? (!requireAdmin ? "dev" : null);
     if (!space || (uid !== "dev" && !Number.isSafeInteger(uid))) return null;
@@ -160,6 +178,146 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
     if (!requireAdmin) return true;
     const value = String(req.headers["x-trim-isadmin"] || "").trim().toLowerCase();
     return value === "true" || value === "1" || value === "yes";
+  }
+
+  function buildAgents(req, passwd) {
+    const admin = isAdmin(req);
+    const uid = requestUid(req);
+    const liveLocal = new Map((localAgents() || []).map((a) => [a.key, a]));
+    const out = [];
+    const seen = new Set();
+
+    const addLocal = (key, label, localUid, entry) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        key,
+        kind: "local",
+        name: label,
+        uid: localUid,
+        active: !!entry?.active,
+        connected: !!entry?.active,
+        warm: !!entry?.warm,
+        profileId: null,
+        profileName: "",
+        lastUsedAt: null,
+      });
+    };
+
+    if (admin) {
+      if (!requireAdmin && liveLocal.has("dev")) {
+        addLocal("dev", "本机开发 Agent", null, liveLocal.get("dev"));
+      }
+      for (const [key, entry] of liveLocal) {
+        if (key === "dev") {
+          addLocal(key, "本机开发 Agent", null, entry);
+        } else if (key.startsWith("uid:")) {
+          const localUid = Number(key.slice(4));
+          const name = passwd.get(localUid) ? `本机 Agent · ${passwd.get(localUid)}` : `本机 Agent · uid ${localUid}`;
+          addLocal(key, name, localUid, entry);
+        }
+      }
+      for (const localUid of state.authorizedUids?.() || []) {
+        const key = `uid:${localUid}`;
+        if (seen.has(key)) continue;
+        const name = passwd.get(localUid) ? `本机 Agent · ${passwd.get(localUid)}` : `本机 Agent · uid ${localUid}`;
+        addLocal(key, name, localUid, null);
+      }
+      for (const t of state.tokens?.() || []) {
+        const key = `token:${t.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          key,
+          id: t.id,
+          kind: "remote",
+          name: `远程令牌 · ${t.name || t.id}`,
+          active: false,
+          connected: false,
+          warm: false,
+          profileId: t.profileId || "",
+          profileName: t.profileName || "",
+          lastUsedAt: t.lastUsedAt || null,
+        });
+      }
+    } else if (uid !== null && authorizeLocalUid && authorizeLocalUid(uid)) {
+      const key = `uid:${uid}`;
+      const name = passwd.get(uid) ? `本机 Agent · ${passwd.get(uid)}` : `本机 Agent · uid ${uid}`;
+      addLocal(key, name, uid, liveLocal.get(key) || null);
+    }
+    return out;
+  }
+
+  function isAgentAuthorized(agentKey, req) {
+    if (typeof agentKey !== "string" || !agentKey || agentKey.startsWith("browser:")) return false;
+    const admin = isAdmin(req);
+    const uid = requestUid(req);
+    if (agentKey === "dev") {
+      return admin && !requireAdmin;
+    }
+    if (agentKey.startsWith("uid:")) {
+      const localUid = Number(agentKey.slice(4));
+      if (!Number.isInteger(localUid) || localUid < 0) return false;
+      if (!admin && localUid !== uid) return false;
+      if (authorizeLocalUid) return !!authorizeLocalUid(localUid);
+      return state.isAuthorized?.(localUid) ?? false;
+    }
+    if (agentKey.startsWith("token:")) {
+      if (!admin) return false;
+      const tokenId = agentKey.slice(6);
+      return (state.tokens?.() || []).some((t) => t.id === tokenId);
+    }
+    return false;
+  }
+
+  function agentLabel(agentKey, tokenName, passwd) {
+    if (!agentKey) return "";
+    if (agentKey === "dev") return "本机开发 Agent";
+    if (agentKey.startsWith("token:")) return tokenName.get(agentKey.slice(6)) || "已吊销令牌";
+    if (agentKey.startsWith("uid:")) {
+      const uid = Number(agentKey.slice(4));
+      return passwd.get(uid) ? `${passwd.get(uid)} (uid ${uid})` : `uid ${uid}`;
+    }
+    if (agentKey.startsWith("browser:")) return "独立浏览";
+    return agentKey;
+  }
+
+  function decorateSpaceForUser(s, req, tokenName, passwd, agents) {
+    const raw = state.getSpace(s.id);
+    const caller = s.caller || "";
+    const isPersonal = s.browserUid !== undefined || !!s.isPersonal;
+    let callerName = "";
+    if (caller.startsWith("token:")) {
+      callerName = tokenName.get(caller.slice(6)) || "已吊销令牌";
+    } else if (caller.startsWith("uid:")) {
+      const uid = Number(caller.slice(4));
+      callerName = passwd.get(uid) ? `${passwd.get(uid)} (uid ${uid})` : `uid ${uid}`;
+    } else if (caller === "dev") {
+      callerName = "本机开发模式";
+    } else if (caller.startsWith("browser:")) {
+      callerName = "独立浏览";
+    }
+    const label = clientLabel(s.callerClient);
+    if (label) callerName = callerName ? `${callerName} · ${label}` : label;
+    const hasAgentOwner = !!caller && !caller.startsWith("browser:");
+    const agentInfo = hasAgentOwner ? agents.find((a) => a.key === caller) : null;
+    const ownerAuthorized = hasAgentOwner && isAgentAuthorized(caller, req);
+    return {
+      ...s,
+      caller: isAdmin(req) ? caller : (caller.startsWith("browser:") ? caller : (hasAgentOwner ? caller : "")),
+      callerName,
+      controlState: controlStateOf(raw || s),
+      paused: !!(raw ? raw.paused : s.paused),
+      pausedFrom: (raw ? raw.pausedFrom : s.pausedFrom) || null,
+      revision: raw ? (raw.revision || 0) : (s.revision || 0),
+      isPersonal,
+      delegatedTo: (raw ? raw.delegatedTo : s.delegatedTo) || null,
+      canHandBack: ownerAuthorized,
+      canDelegate: true,
+      agentConnected: !!agentInfo?.connected,
+      agentWarm: !!agentInfo?.warm,
+      libraryScope: libraryScope(req, raw),
+    };
   }
 
   async function handle(req, res) {
@@ -204,8 +362,52 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
       return;
     }
 
-    if (!isAdmin(req)) {
+    const uid = requestUid(req);
+    const admin = isAdmin(req);
+
+    // Endpoints accessible to authenticated non-admin users (strictly isolated
+    // to their own personal browsing space): /api/state, /api/browse,
+    // /api/library, and /api/space/:id/*.
+    const isSpaceRoute = /^\/api\/space\/([^/]+)\/(frame|input|transfer|hand-off|hand-back|pause|resume|delegate|position|activate-tab|close-tab|focus|select|nav)$/.test(pathname);
+    const userAllowed = (req.method === "GET" && pathname === "/api/state") ||
+      (req.method === "POST" && pathname === "/api/browse") ||
+      (req.method === "POST" && pathname === "/api/library") ||
+      isSpaceRoute;
+
+    if (userAllowed) {
+      if (!admin && uid === null) return sendJson(res, 403, { error: "authentication required" });
+    } else if (!admin) {
       return sendJson(res, 403, { error: "admin access required" });
+    }
+
+    if (req.method === "POST" && pathname === "/api/browse") {
+      if (uid === null) return sendJson(res, 403, { error: "authentication required" });
+      if (req.headers["x-fnab-browse"] !== "1" || req.headers["sec-fetch-site"] === "cross-site") {
+        return sendJson(res, 403, { error: "请从应用页面打开独立浏览" });
+      }
+      if (typeof bindings.browse !== "function") {
+        return sendJson(res, 503, { error: "独立浏览暂不可用" });
+      }
+      try {
+        const result = await bindings.browse(uid);
+        const space = result?.space || result;
+        if (!space) return sendJson(res, 500, { error: "无法创建独立浏览空间" });
+        if (audit) audit.record({ event: "browse.open", user: String(uid), space: space.id });
+        return sendJson(res, 200, {
+          ok: true,
+          spaceId: space.id,
+          targetId: space.activeTargetId || space.tabs[0] || null,
+          tabs: [...space.tabs],
+          control: space.control,
+          controlState: controlStateOf(space),
+          revision: space.revision || 0,
+          restored: !!result?.restored,
+          skippedSensitive: result?.skippedSensitive || 0,
+          positions: result?.positions || {},
+        });
+      } catch (error) {
+        return sendJson(res, 500, { error: `启动独立浏览失败：${(error && error.message) || error}` });
+      }
     }
 
     {
@@ -225,17 +427,18 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
 
     if (req.method === "POST" && pathname === "/api/library") {
       if (req.headers["x-fnab-library"] !== "1" || req.headers["sec-fetch-site"] === "cross-site")
-        return sendJson(res, 403, { error: "需要管理员页面操作" });
+        return sendJson(res, 403, { error: "需要应用页面操作" });
       let body;
       try { body = await readBody(req); }
       catch { return sendJson(res, 400, { error: "无效请求" }); }
       const space = state.getSpace(body?.spaceId);
+      if (!canAccessSpace(req, space)) return sendJson(res, 403, { error: "无权访问该浏览空间" });
       const scope = libraryScope(req, space);
       if (!scope || scope !== body.scope) return sendJson(res, 403, { error: "用户或环境已变化" });
       const profile = space.profileId || "default";
-      if (space.control !== "user" || space.activeTargetId !== body.targetId || !space.tabs.includes(body.targetId) ||
+      if (space.control !== "user" || space.paused || space.activeTargetId !== body.targetId || !space.tabs.includes(body.targetId) ||
           idle?.sleeping(profile) || !state.profileById(profile))
-        return sendJson(res, 409, { error: "请先接管当前标签" });
+        return sendJson(res, 409, { error: space.paused ? "已暂停操作，请先继续" : "请先接管当前标签" });
       try {
         const data = state.library(scope, profile, body);
         return sendJson(res, 200, body.action === "visit" ? { ok: true } : data);
@@ -258,33 +461,59 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
 
     if (req.method === "GET" && pathname === "/api/state") {
       const rawSpaces = await bindings.describeSpaces();
-      const users = await readSystemUsers();
       const passwd = await readPasswdNames();
-      const tokens = state.tokens();
+      const tokens = admin ? state.tokens() : [];
       const tokenName = new Map(tokens.map((t) => [t.id, t.name]));
-      const resources = idle?.describe(rawSpaces);
-      const spaces = rawSpaces.map((s) => {
-        let callerName = "";
-        const caller = s.caller || "";
-        if (caller.startsWith("token:")) {
-          callerName = tokenName.get(caller.slice(6)) || "已吊销令牌";
-        } else if (caller.startsWith("uid:")) {
-          const uid = Number(caller.slice(4));
-          callerName = passwd.get(uid) ? `${passwd.get(uid)} (uid ${uid})` : `uid ${uid}`;
-        } else if (caller === "dev") {
-          callerName = "本机开发模式";
-        }
-        const label = clientLabel(s.callerClient);
-        if (label) callerName = callerName ? `${callerName} · ${label}` : label;
-        return { ...s, callerName, libraryScope: libraryScope(req, state.getSpace(s.id)) };
-      });
+      const agents = buildAgents(req, passwd);
+      const visibleRaw = rawSpaces.filter((s) => canAccessSpace(req, state.getSpace(s.id)));
+      const resources = idle?.describe(visibleRaw);
+      const spaces = visibleRaw.map((s) => decorateSpaceForUser(s, req, tokenName, passwd, agents));
+      const hasPersonalSpace = spaces.some((s) => s.isPersonal);
+      if (!admin) {
+        return sendJson(res, 200, {
+          isAdmin: false,
+          userId: uid,
+          canBrowse: typeof bindings.browse === "function",
+          hasPersonalSpace,
+          spaces,
+          agents,
+          resources: [],
+          users: [],
+          authorizedUids: [],
+          packageUid: null,
+          tokens: [],
+          remotePort: null,
+          allowLoopback: false,
+          manualUploads: false,
+          manualDownloads: false,
+          allowUploads: false,
+          allowDownloads: false,
+          allowRemoteLan: false,
+          mcp: { enabled: false },
+          mcpRunning: false,
+          downloadDir: "",
+          profiles: [],
+          version,
+          networkIsolated: null,
+          userAgentPresets: [],
+          audit: [],
+          auditTail: [],
+        });
+      }
+      const users = await readSystemUsers();
       const decorate = (entry) => decorateAudit(entry, tokenName, passwd, spaces);
       return sendJson(res, 200, {
-        spaces, resources,
+        isAdmin: true,
+        userId: uid,
+        canBrowse: typeof bindings.browse === "function",
+        hasPersonalSpace,
+        spaces,
+        agents,
+        resources,
         users,
         authorizedUids: state.authorizedUids(),
         packageUid: process.getuid ? process.getuid() : null,
-        tokens: state.tokens(),
+        tokens,
         remotePort: remotePort || null,
         allowLoopback: state.allowLoopback(),
         ...state.manualFiles(),
@@ -655,20 +884,65 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
       return sendJson(res, 200, { ok: true, revokedProfileId: revoked.profileId, cleanupFailed, profiles: state.profiles(), tokens: state.tokens() });
     }
 
-    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|transfer|hand-off|hand-back|activate-tab|close-tab|focus|select|nav)$/.exec(pathname);
+    const spaceMatch = /^\/api\/space\/([^/]+)\/(frame|input|transfer|hand-off|hand-back|pause|resume|delegate|position|activate-tab|close-tab|focus|select|nav)$/.exec(pathname);
     if (!spaceMatch) return sendJson(res, 404, { error: "not found" });
     const spaceId = Number(spaceMatch[1]);
     const action = spaceMatch[2];
     const space = state.getSpace(spaceId);
-    if (!space) return sendJson(res, 404, { error: "space not found" });
+    if (!space || !canAccessSpace(req, space)) return sendJson(res, 404, { error: "space not found" });
 
     if (idle?.sleeping(space.profileId)) return sendJson(res, 409, { error: "环境休眠中，请先唤醒" });
     const perform = () => handleSpace(req, res, spaceId, action, space);
     return idle ? idle.run([space.profileId], perform) : perform();
   }
 
+  function snapshotControl(space) {
+    return {
+      control: space.control,
+      controlReason: space.controlReason,
+      ownership: space.ownership,
+      userHold: !!space.userHold,
+      paused: !!space.paused,
+      pausedFrom: space.pausedFrom || null,
+      caller: space.caller,
+      delegatedTo: space.delegatedTo || null,
+      revision: space.revision || 0,
+    };
+  }
+
+  function restoreControl(space, snap) {
+    Object.assign(space, snap);
+  }
+
+  async function savePersonalSessionSnapshot(space, extraPos = null) {
+    if (space.browserUid === undefined || typeof state.saveBrowseSession !== "function") return;
+    try {
+      const described = (await bindings.describeSpaces?.())?.find((s) => s.id === space.id);
+      if (!described || !Array.isArray(described.tabs)) return;
+      let skippedSensitive = 0;
+      const tabs = described.tabs.map((t) => {
+        const rawUrl = t.url || "about:blank";
+        const safeUrl = safeRestoreUrl(rawUrl);
+        if (!safeUrl) {
+          skippedSensitive += 1;
+          return { url: "about:blank", scrollX: 0, scrollY: 0 };
+        }
+        const scroll = extraPos && extraPos.targetId === t.targetId ? extraPos : null;
+        return {
+          url: safeUrl,
+          scrollX: Number.isFinite(scroll?.scrollX) && scroll.scrollX >= 0 ? Math.round(scroll.scrollX) : 0,
+          scrollY: Number.isFinite(scroll?.scrollY) && scroll.scrollY >= 0 ? Math.round(scroll.scrollY) : 0,
+        };
+      });
+      const activeIndex = Math.max(0, described.tabs.findIndex((t) => t.targetId === described.activeTargetId));
+      state.saveBrowseSession(space.browserUid, { tabs, activeIndex, skippedSensitive });
+    } catch {
+      // session metadata persistence is best-effort
+    }
+  }
+
   async function handleSpace(req, res, spaceId, action, space) {
-    if (state.getSpace(spaceId) !== space) return sendJson(res, 404, { error: "space not found" });
+    if (state.getSpace(spaceId) !== space || !canAccessSpace(req, space)) return sendJson(res, 404, { error: "space not found" });
     if (req.method === "GET" && action === "frame") {
       let query;
       try {
@@ -691,6 +965,21 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
       return sendJson(res, 200, frame);
     }
 
+    if (req.method === "GET" && action === "position") {
+      if (typeof viewer.getPosition !== "function") return sendJson(res, 501, { error: "not supported" });
+      let query;
+      try { query = new URL(req.url, "http://gateway").searchParams; } catch { query = new URLSearchParams(); }
+      const targetId = query.get("targetId") || undefined;
+      const pos = await viewer.getPosition(spaceId, targetId);
+      if (pos.error) return sendJson(res, pos.status || 400, { error: pos.error });
+      return sendJson(res, 200, {
+        targetId: pos.targetId,
+        scrollX: pos.scrollX,
+        scrollY: pos.scrollY,
+        sensitive: isSensitiveUrl(pos.url),
+      });
+    }
+
     if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
     let body;
     try {
@@ -699,41 +988,276 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
       return sendJson(res, 400, { error: error.message });
     }
 
+    if (action === "position") {
+      if (body.restore === true) {
+        if (typeof viewer.setPosition !== "function") return sendJson(res, 501, { error: "not supported" });
+        const current = await viewer.getPosition?.(spaceId, body.targetId);
+        if (current && !current.error && isSensitiveUrl(current.url)) {
+          return sendJson(res, 200, { ok: false, skippedSensitive: true, reason: "敏感页面不自动恢复位置" });
+        }
+        const restored = await viewer.setPosition(spaceId, body.targetId, body.scrollX, body.scrollY);
+        if (restored.error) return sendJson(res, restored.status || 400, { error: restored.error });
+        return sendJson(res, 200, restored);
+      }
+      await savePersonalSessionSnapshot(space, {
+        targetId: body.targetId,
+        scrollX: Number(body.scrollX) || 0,
+        scrollY: Number(body.scrollY) || 0,
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (action === "transfer") {
       const uid = fileUid(req) ?? (requireAdmin ? null : 0);
       if (!Number.isSafeInteger(uid) || !transfers || req.headers["x-fnab-transfer"] !== "1")
-        return sendJson(res, 403, { error: "需要管理员身份" });
+        return sendJson(res, 403, { error: "需要应用页面操作" });
+      if (space.paused) return sendJson(res, 409, { error: "已暂停操作，请先点击继续" });
       try {
         return sendJson(res, 200, await transfers.request(space, uid, body));
       } catch (error) {
         return sendJson(res, 409, { error: error.publicMessage || "传输失败，请检查页面、权限和剩余空间" });
       }
     }
-    if (action === "hand-off") {
-      transfers?.claim(space, fileUid(req) ?? (requireAdmin ? null : 0));
-      space.control = "user";
-      space.controlReason = "manual_takeover";
-      space.ownership = "agentDelegatedToUser";
-      space.userHold = true;
-      if (audit) audit.record({ event: "takeover.hand-off", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
-      if (onControlChange) onControlChange(space, "user", space.controlReason);
-      return sendJson(res, 200, { ok: true, control: space.control });
-    }
-    if (action === "hand-back") {
-      transfers?.release(space);
-      space.control = "agent";
-      space.controlReason = null;
-      space.ownership = "agent";
-      space.userHold = false;
-      if (audit) audit.record({ event: "takeover.hand-back", space: space.id, name: space.name, user: String(req.headers["x-trim-userid"] || "") });
-      if (onControlChange) onControlChange(space, "agent", null);
-      return sendJson(res, 200, { ok: true, control: space.control });
+
+    if (["hand-off", "hand-back", "pause", "resume", "delegate"].includes(action)) {
+      if (space.controlChanging) {
+        return sendJson(res, 409, {
+          error: "正在切换控制权，请稍候",
+          code: "CONTROL_BUSY",
+          control: space.control,
+          controlState: controlStateOf(space),
+          revision: space.revision || 0,
+        });
+      }
+      if (body.revision !== undefined) {
+        if (!Number.isInteger(body.revision) || body.revision !== (space.revision || 0)) {
+          return sendJson(res, 409, {
+            error: "控制状态已变化，请刷新后再试",
+            code: "CONTROL_CONFLICT",
+            control: space.control,
+            controlState: controlStateOf(space),
+            revision: space.revision || 0,
+          });
+        }
+      }
+      const userTag = String(requestUid(req) ?? req.headers["x-trim-userid"] ?? "");
+      const snap = snapshotControl(space);
+      space.controlChanging = true;
+      try {
+        if (action === "hand-off") {
+          transfers?.claim(space, fileUid(req) ?? (requireAdmin ? null : 0));
+          bindings.cancelPendingForSpace?.(space);
+          space.control = "user";
+          space.paused = false;
+          space.pausedFrom = null;
+          space.controlReason = "manual_takeover";
+          space.ownership = space.browserUid !== undefined ? "user" : "agentDelegatedToUser";
+          space.userHold = true;
+          space.revision = (space.revision || 0) + 1;
+          if (audit) audit.record({ event: "takeover.hand-off", space: space.id, name: space.name, user: userTag });
+          if (onControlChange) onControlChange(space, "user", space.controlReason);
+          return sendJson(res, 200, {
+            ok: true,
+            control: space.control,
+            controlState: controlStateOf(space),
+            paused: false,
+            revision: space.revision,
+          });
+        }
+        if (action === "hand-back") {
+          const caller = space.caller || "";
+          if (!caller || caller.startsWith("browser:") || !isAgentAuthorized(caller, req)) {
+            return sendJson(res, 409, {
+              error: "当前没有已授权的 AI Agent，请先选择并交给 AI",
+              code: "NO_AUTHORIZED_AGENT",
+              control: space.control,
+              controlState: controlStateOf(space),
+              revision: space.revision || 0,
+            });
+          }
+          transfers?.release(space);
+          space.control = "agent";
+          space.paused = false;
+          space.pausedFrom = null;
+          space.controlReason = null;
+          space.ownership = "agent";
+          space.userHold = false;
+          space.revision = (space.revision || 0) + 1;
+          if (audit) audit.record({ event: "takeover.hand-back", space: space.id, name: space.name, user: userTag });
+          if (onControlChange) onControlChange(space, "agent", null);
+          return sendJson(res, 200, {
+            ok: true,
+            control: space.control,
+            controlState: controlStateOf(space),
+            paused: false,
+            revision: space.revision,
+          });
+        }
+        if (action === "pause") {
+          if (space.paused) {
+            return sendJson(res, 200, {
+              ok: true,
+              control: space.control,
+              controlState: "paused",
+              paused: true,
+              pausedFrom: space.pausedFrom || "user",
+              revision: space.revision || 0,
+            });
+          }
+          const from = space.control === "agent" ? "agent" : "user";
+          bindings.cancelPendingForSpace?.(space);
+          space.pausedFrom = from;
+          space.control = "user";
+          space.paused = true;
+          space.controlReason = "paused";
+          space.userHold = true;
+          space.revision = (space.revision || 0) + 1;
+          if (audit) audit.record({ event: "takeover.pause", space: space.id, name: space.name, user: userTag, pausedFrom: from });
+          if (onControlChange) onControlChange(space, "user", "paused");
+          return sendJson(res, 200, {
+            ok: true,
+            control: space.control,
+            controlState: "paused",
+            paused: true,
+            pausedFrom: from,
+            revision: space.revision,
+          });
+        }
+        if (action === "resume") {
+          if (!space.paused) {
+            return sendJson(res, 200, {
+              ok: true,
+              control: space.control,
+              controlState: controlStateOf(space),
+              paused: false,
+              pausedFrom: null,
+              revision: space.revision || 0,
+            });
+          }
+          let to = space.pausedFrom === "agent" ? "agent" : "user";
+          let fallbackReason = "";
+          if (to === "agent") {
+            const caller = space.caller || "";
+            if (!caller || caller.startsWith("browser:") || !isAgentAuthorized(caller, req)) {
+              to = "user";
+              fallbackReason = "原 AI Agent 已不可用，已恢复为人工控制";
+            }
+          }
+          space.paused = false;
+          space.pausedFrom = null;
+          if (to === "agent") {
+            transfers?.release(space);
+            space.control = "agent";
+            space.controlReason = null;
+            space.ownership = "agent";
+            space.userHold = false;
+          } else {
+            transfers?.claim(space, fileUid(req) ?? (requireAdmin ? null : 0));
+            space.control = "user";
+            space.controlReason = "manual_takeover";
+            space.userHold = true;
+            if (space.browserUid !== undefined) space.ownership = "user";
+          }
+          space.revision = (space.revision || 0) + 1;
+          if (audit) audit.record({ event: "takeover.resume", space: space.id, name: space.name, user: userTag, to });
+          if (onControlChange) onControlChange(space, space.control, space.controlReason);
+          return sendJson(res, 200, {
+            ok: true,
+            control: space.control,
+            controlState: controlStateOf(space),
+            paused: false,
+            pausedFrom: null,
+            revision: space.revision,
+            ...(fallbackReason ? { warning: fallbackReason } : {}),
+          });
+        }
+        if (action === "delegate") {
+          if (req.headers["sec-fetch-site"] === "cross-site") {
+            return sendJson(res, 403, { error: "跨站请求被拒绝" });
+          }
+          const agentKey = typeof body.agentKey === "string" ? body.agentKey.trim() : "";
+          if (!agentKey || !isAgentAuthorized(agentKey, req)) {
+            return sendJson(res, 409, {
+              error: "所选 AI Agent 未授权、已吊销或不可用，请重新选择",
+              code: "AGENT_UNAVAILABLE",
+              control: space.control,
+              controlState: controlStateOf(space),
+              revision: space.revision || 0,
+            });
+          }
+          if (space.browserUid !== undefined && agentKey.startsWith("token:") && body.confirmLoginState !== true) {
+            return sendJson(res, 400, {
+              error: "交给远程令牌前请确认共享当前页面与登录态",
+              code: "CONFIRM_LOGIN_STATE_REQUIRED",
+            });
+          }
+          if (bindings.busy?.(space)) {
+            return sendJson(res, 409, {
+              error: "当前仍有进行中的 AI 调用，请先暂停或等待完成后再切换",
+              code: "AGENT_BUSY",
+              control: space.control,
+              controlState: controlStateOf(space),
+              revision: space.revision || 0,
+            });
+          }
+          const passwd = await readPasswdNames();
+          const tokenName = new Map((isAdmin(req) ? state.tokens() : []).map((t) => [t.id, t.name]));
+          const agents = buildAgents(req, passwd);
+          const picked = agents.find((a) => a.key === agentKey);
+          const oldCaller = space.caller;
+          transfers?.release(space);
+          bindings.cancelPendingForSpace?.(space);
+          space.caller = agentKey;
+          space.delegatedTo = agentKey;
+          space.control = "agent";
+          space.paused = false;
+          space.pausedFrom = null;
+          space.controlReason = null;
+          space.ownership = "agent";
+          space.userHold = false;
+          space.revision = (space.revision || 0) + 1;
+          if (audit) {
+            audit.record({
+              event: "takeover.delegate",
+              space: space.id,
+              name: space.name,
+              user: userTag,
+              agentKey,
+              profileId: space.profileId,
+            });
+          }
+          if (onControlChange) onControlChange(space, "agent", "delegated", agentKey, oldCaller);
+          return sendJson(res, 200, {
+            ok: true,
+            control: "agent",
+            controlState: "agent",
+            paused: false,
+            delegatedTo: agentKey,
+            agentName: picked?.name || agentLabel(agentKey, tokenName, passwd),
+            connected: !!picked?.connected,
+            warm: !!picked?.warm,
+            revision: space.revision,
+          });
+        }
+      } catch (error) {
+        restoreControl(space, snap);
+        return sendJson(res, 500, {
+          error: `控制权切换失败，已恢复原状态：${(error && error.message) || error}`,
+          code: "CONTROL_SWITCH_FAILED",
+          control: space.control,
+          controlState: controlStateOf(space),
+          revision: space.revision || 0,
+        });
+      } finally {
+        space.controlChanging = false;
+      }
     }
     if (action === "activate-tab" || action === "close-tab") {
       const result = action === "close-tab"
         ? await viewer.closeTab(spaceId, body.targetId)
         : await viewer.activateTab(spaceId, body.targetId);
       if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      if (space.browserUid !== undefined) void savePersonalSessionSnapshot(space);
       return sendJson(res, 200, result);
     }
     if (action === "input") {
@@ -754,6 +1278,9 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
     if (action === "nav") {
       const result = await viewer.navigate(spaceId, String(body.action || ""), body);
       if (result.error) return sendJson(res, result.status || 400, { error: result.error });
+      if (space.browserUid !== undefined && ["goto", "new", "others", "back", "forward"].includes(body.action)) {
+        void savePersonalSessionSnapshot(space);
+      }
       return sendJson(res, 200, result);
     }
     return sendJson(res, 404, { error: "not found" });

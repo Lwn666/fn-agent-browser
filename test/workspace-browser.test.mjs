@@ -195,6 +195,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     await wait(120);
   }
   async function load() {
+    await ev("try{sessionStorage.removeItem('fnab:session:v1');Object.defineProperty(sessionStorage,'setItem',{configurable:true,value:()=>{}})}catch{}").catch(() => {});
     await rpc("Page.navigate", { url });
     await wait(120);
     await until('document.readyState === "complete" && !!document.getElementById("stage")');

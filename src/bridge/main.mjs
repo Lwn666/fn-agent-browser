@@ -548,6 +548,8 @@ async function main() {
       transfers = createTransfers({ viewer, state, idle, trimApi, defaultDownloadDir,
         root: path.join(fnbHome(), "manual-transfers") });
       gateway = createGateway({
+        localAgents: () => bridge.localAgents(),
+        authorizeLocalUid: (uid) => !authorizePeer || authorizePeer(uid),
         onUploadPolicyChange: async (removed = []) => {
           const keys = removed.filter(uid => authorizePeer && !authorizePeer(uid)).map(uid => "uid:" + uid);
           for (const key of keys) bridge.forgetCaller(key);
@@ -592,8 +594,11 @@ async function main() {
           await cdp.remove(profileId);
         },
         networkIsolated: () => networkIsolationAvailable(),
-        onControlChange: (space, control, reason) => {
-          bridge.notifyControl(space, control, reason);
+        onControlChange: (space, control, reason, notifyKey = null, oldKey = null) => {
+          if (oldKey && oldKey !== notifyKey && !oldKey.startsWith("browser:")) {
+            bridge.notifyControl(space, "user", "reassigned", oldKey);
+          }
+          bridge.notifyControl(space, control, reason, notifyKey);
           // Z16: suspend/resume page.route interception as control changes.
           try { void Promise.resolve(bindings.refreshNetworkPolicy()).catch(() => {}); } catch { /* ignore */ }
         },

@@ -327,8 +327,8 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   async function input(spaceId, event) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
-    if (space.control !== "user") {
-      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    if (space.control !== "user" || space.paused) {
+      return { error: space.paused ? "已暂停操作，请先点击继续" : "task space is controlled by the agent; take over first", status: 409 };
     }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
@@ -351,7 +351,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
         return n === null ? null : Math.max(0, Math.min(layout.height, n * layout.height));
       };
       const badCoords = { error: "invalid coordinates", status: 400 };
-      const valid = () => state.getSpace(spaceId) === space && space.control === "user" &&
+      const valid = () => state.getSpace(spaceId) === space && space.control === "user" && !space.paused &&
         activeTarget(space) === targetId && space.tabs.includes(targetId);
       if (!valid()) return { error: "控制权或页面已变化", status: 409 };
       switch (event.type) {
@@ -549,8 +549,8 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   async function focusState(spaceId) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
-    if (space.control !== "user") {
-      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    if (space.control !== "user" || space.paused) {
+      return { error: space.paused ? "已暂停操作，请先点击继续" : "task space is controlled by the agent; take over first", status: 409 };
     }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
@@ -584,15 +584,15 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   async function selectText(spaceId, points) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
-    if (space.control !== "user") {
-      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    if (space.control !== "user" || space.paused) {
+      return { error: space.paused ? "已暂停操作，请先点击继续" : "task space is controlled by the agent; take over first", status: 409 };
     }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
     try {
       const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
-      if (space.control !== "user" || state.getSpace(spaceId) !== space || activeTarget(space) !== targetId ||
+      if (space.control !== "user" || space.paused || state.getSpace(spaceId) !== space || activeTarget(space) !== targetId ||
           (points?.targetId !== undefined && points.targetId !== targetId)) {
         return { error: "当前标签或控制权已变化", status: 409 };
       }
@@ -642,7 +642,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   async function closeTab(spaceId, targetId) {
     const space = state.getSpace(spaceId);
     if (!space || !space.tabs.includes(targetId)) return { error: "tab not in task space", status: 404 };
-    if (space.control !== "user") return { error: "take over first", status: 409 };
+    if (space.control !== "user" || space.paused) return { error: space.paused ? "已暂停操作，请先点击继续" : "take over first", status: 409 };
     if (space.tabs.length === 1 || closing.has(space)) return { error: "请保留至少一个标签页", status: 409 };
     closing.add(space);
     try {
@@ -666,12 +666,12 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   async function navigate(spaceId, action, body = {}) {
     const space = state.getSpace(spaceId);
     if (!space) return { error: "space not found", status: 404 };
-    if (space.control !== "user") {
-      return { error: "task space is controlled by the agent; take over first", status: 409 };
+    if (space.control !== "user" || space.paused) {
+      return { error: space.paused ? "已暂停操作，请先点击继续" : "task space is controlled by the agent; take over first", status: 409 };
     }
     const targetId = activeTarget(space);
     if (!targetId) return { error: "no active tab", status: 404 };
-    const valid = () => state.getSpace(spaceId) === space && space.control === "user" &&
+    const valid = () => state.getSpace(spaceId) === space && space.control === "user" && !space.paused &&
       activeTarget(space) === targetId && space.tabs.includes(targetId);
     const stale = { error: "当前标签或控制权已变化", status: 409 };
     if (!valid() || (body.targetId !== undefined && body.targetId !== targetId)) return stale;
@@ -711,7 +711,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       }
       try {
         const entry = await attach(targetId, space.profileId);
-        if (state.getSpace(spaceId) !== space || space.control !== "user" ||
+        if (state.getSpace(spaceId) !== space || space.control !== "user" || space.paused ||
             activeTarget(space) !== targetId || !space.tabs.includes(targetId)) {
           return { error: "当前标签或控制权已变化", status: 409 };
         }
@@ -859,5 +859,59 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     }
   }
 
-  return { attach, captureFrame, input, activateTab, closeTab, focusState, selectText, navigate, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
+  async function getPosition(spaceId, targetId = undefined) {
+    const space = state.getSpace(spaceId);
+    if (!space) return { error: "space not found", status: 404 };
+    const tid = targetId || activeTarget(space);
+    if (!tid || !space.tabs.includes(tid)) return { error: "tab not in task space", status: 404 };
+    try {
+      const entry = await attach(tid, space.profileId);
+      const res = await entry.hub.send(
+        "Runtime.evaluate",
+        {
+          expression: `({ scrollX: Math.max(0, Math.round(window.scrollX || 0)), scrollY: Math.max(0, Math.round(window.scrollY || 0)), url: location.href })`,
+          returnByValue: true,
+        },
+        entry.sessionId,
+      );
+      const val = res?.result?.value || {};
+      return {
+        targetId: tid,
+        scrollX: Number.isFinite(val.scrollX) && val.scrollX >= 0 ? val.scrollX : 0,
+        scrollY: Number.isFinite(val.scrollY) && val.scrollY >= 0 ? val.scrollY : 0,
+        url: typeof val.url === "string" ? val.url : "",
+      };
+    } catch {
+      return { targetId: tid, scrollX: 0, scrollY: 0, url: "" };
+    }
+  }
+
+  async function setPosition(spaceId, targetId, scrollX = 0, scrollY = 0) {
+    const space = state.getSpace(spaceId);
+    if (!space) return { error: "space not found", status: 404 };
+    if (space.control !== "user" || space.paused) {
+      return { error: space.paused ? "已暂停操作，请先点击继续" : "task space is controlled by the agent; take over first", status: 409 };
+    }
+    const tid = targetId || activeTarget(space);
+    if (!tid || !space.tabs.includes(tid)) return { error: "tab not in task space", status: 404 };
+    const x = finiteNumber(scrollX);
+    const y = finiteNumber(scrollY);
+    if (x === null || y === null || x < 0 || y < 0) return { error: "invalid scroll position", status: 400 };
+    try {
+      const entry = await attach(tid, space.profileId);
+      if (state.getSpace(spaceId) !== space || space.control !== "user" || space.paused || !space.tabs.includes(tid)) {
+        return { error: "当前标签或控制权已变化", status: 409 };
+      }
+      await entry.hub.send(
+        "Runtime.evaluate",
+        { expression: `window.scrollTo(${Math.round(x)}, ${Math.round(y)})` },
+        entry.sessionId,
+      );
+      return { ok: true, targetId: tid, scrollX: Math.round(x), scrollY: Math.round(y) };
+    } catch (error) {
+      return { error: `scroll restore failed: ${(error && error.message) || error}`, status: 502 };
+    }
+  }
+
+  return { attach, captureFrame, input, activateTab, closeTab, focusState, selectText, navigate, getPosition, setPosition, refreshNetworkPolicy, refreshDownloadPolicy: applyDownloadPolicy, reset };
 }

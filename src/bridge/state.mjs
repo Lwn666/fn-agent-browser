@@ -13,6 +13,7 @@ export function createState({ stateFile }) {
   const deleting = new Set();
   let libraries = new Map();
   let customProfiles = [];
+  const browseSessions = new Map();
   const resources = new Map();
   let allowLoopback = false;
   let manualUploads = false, manualDownloads = false;
@@ -68,6 +69,28 @@ export function createState({ stateFile }) {
             resources.set(item.id, { enabled: item.enabled, minutes: item.minutes });
         }
       }
+      if (Array.isArray(data.browseSessions)) {
+        for (const entry of data.browseSessions) {
+          if (!entry || !Number.isSafeInteger(entry.uid) || !Array.isArray(entry.tabs)) continue;
+          const tabs = entry.tabs
+            .filter((t) => t && typeof t.url === "string")
+            .slice(0, 20)
+            .map((t) => ({
+              url: t.url,
+              scrollX: Number.isFinite(t.scrollX) && t.scrollX >= 0 ? Math.round(t.scrollX) : 0,
+              scrollY: Number.isFinite(t.scrollY) && t.scrollY >= 0 ? Math.round(t.scrollY) : 0,
+            }));
+          const activeIndex = Number.isInteger(entry.activeIndex) && entry.activeIndex >= 0 && entry.activeIndex < tabs.length
+            ? entry.activeIndex : 0;
+          browseSessions.set(entry.uid, {
+            uid: entry.uid,
+            tabs,
+            activeIndex,
+            skippedSensitive: Number.isInteger(entry.skippedSensitive) && entry.skippedSensitive >= 0 ? entry.skippedSensitive : 0,
+            savedAt: typeof entry.savedAt === "string" ? entry.savedAt : new Date().toISOString(),
+          });
+        }
+      }
       if (Array.isArray(data.remoteTokens)) {
         remoteTokens = data.remoteTokens.filter(
           (t) => t && typeof t.id === "string" && typeof t.hash === "string",
@@ -109,7 +132,7 @@ export function createState({ stateFile }) {
   function persistFile() {
     if (!stateFile) return;
     const tmp = `${stateFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ libraries: [...libraries.values()], resources: Array.from(resources, ([id, value]) => ({ id, ...value })), nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, manualUploads, manualDownloads, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ libraries: [...libraries.values()], resources: Array.from(resources, ([id, value]) => ({ id, ...value })), browseSessions: [...browseSessions.values()], nextSpaceId, authorizedUids, remoteTokens, profiles: customProfiles, manualUploads, manualDownloads, allowLoopback, allowUploads, allowDownloads, allowRemoteLan, mcp, downloadDir, downloadUid }), { mode: 0o600 });
     renameSync(tmp, stateFile);
     try { chmodSync(stateFile, 0o600); } catch { /* ignore */ }
   }
@@ -148,6 +171,44 @@ export function createState({ stateFile }) {
     profileById(id) {
       return profileList().find((p) => p.id === id) || null;
     },
+    personalProfile(uid) {
+      const id = `browse-${uid}`;
+      if (!customProfiles.some(p => p.id === id)) {
+        customProfiles.push({ id, name: "独立浏览", createdAt: new Date().toISOString() });
+        persist();
+      }
+      return id;
+    },
+    getBrowseSession(uid) {
+      if (!Number.isSafeInteger(uid)) return null;
+      const entry = browseSessions.get(uid);
+      return entry ? { ...entry, tabs: entry.tabs.map((t) => ({ ...t })) } : null;
+    },
+    saveBrowseSession(uid, session) {
+      if (!Number.isSafeInteger(uid) || !session || !Array.isArray(session.tabs)) return null;
+      const tabs = session.tabs.slice(0, 20).map((t) => ({
+        url: typeof t?.url === "string" ? t.url : "about:blank",
+        scrollX: Number.isFinite(t?.scrollX) && t.scrollX >= 0 ? Math.round(t.scrollX) : 0,
+        scrollY: Number.isFinite(t?.scrollY) && t.scrollY >= 0 ? Math.round(t.scrollY) : 0,
+      }));
+      const activeIndex = Number.isInteger(session.activeIndex) && session.activeIndex >= 0 && session.activeIndex < tabs.length
+        ? session.activeIndex : 0;
+      const record = {
+        uid,
+        tabs,
+        activeIndex,
+        skippedSensitive: Number.isInteger(session.skippedSensitive) && session.skippedSensitive >= 0 ? session.skippedSensitive : 0,
+        savedAt: new Date().toISOString(),
+      };
+      const prev = browseSessions.get(uid);
+      browseSessions.set(uid, record);
+      try { persist(); } catch (error) {
+        if (prev) browseSessions.set(uid, prev);
+        else browseSessions.delete(uid);
+        throw error;
+      }
+      return record;
+    },
     createProfile(name) {
       const label = typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "Profile";
       const id = `p-${randomBytes(4).toString("hex")}`;
@@ -156,6 +217,7 @@ export function createState({ stateFile }) {
       return { id, name: label, isDefault: false };
     },
     async removeProfileData(id, remove) {
+      if (id.startsWith("browse-")) return false;
       // Keep the durable record until cleanup succeeds. Block new bindings while awaiting I/O.
       if (deleting.has(id) || this.profileTokenBound(id) ||
           customProfiles.filter((p) => p.id === id).length !== 1) return false;
@@ -168,6 +230,7 @@ export function createState({ stateFile }) {
       }
     },
     deleteProfile(id) {
+      if (id.startsWith("browse-")) return false;
       if (!id || id === "default") return false;
       // H1: a profile bound to a remote token must never be deleted — falling
       // back to the default profile would hand the token the admin's cookies
@@ -309,7 +372,7 @@ export function createState({ stateFile }) {
         // N2: a remote token never shares the default profile's login state.
         boundProfile = `token-${id}`;
         customProfiles.push({ id: boundProfile, name: `远程：${label}`.slice(0, 60), createdAt: new Date().toISOString() });
-      } else if (deleting.has(boundProfile) || !customProfiles.some((p) => p.id === boundProfile)) {
+      } else if (boundProfile.startsWith("browse-") || deleting.has(boundProfile) || !customProfiles.some((p) => p.id === boundProfile)) {
         return null;
       }
       const entry = {
@@ -355,6 +418,12 @@ export function createState({ stateFile }) {
   };
 }
 
+export function controlStateOf(space) {
+  if (!space) return "agent";
+  if (space.paused) return "paused";
+  return space.control === "user" ? "user" : "agent";
+}
+
 export function createSpace({ id, name, profileId, profileName, tabs }) {
   return {
     id,
@@ -368,6 +437,9 @@ export function createSpace({ id, name, profileId, profileName, tabs }) {
     activeTargetId: tabs[0] || null,
     control: "agent",
     controlReason: null,
+    paused: false,
+    pausedFrom: null,
+    revision: 1,
     // D5: set when the user manually takes over from the phone page. While
     // true, agent-side claimTaskSpace/takeOverTaskSpace cannot reclaim control;
     // only the phone's hand-back clears it.

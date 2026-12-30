@@ -421,15 +421,16 @@ test("docs: PRIVACY staging quotas and cli-staging degradation wording", () => {
   assert.match(privacy, /不会因暂存目录异常整桥拒绝启动/);
 });
 
-test("docs: TERMS/PRIVACY effective date and consent gate, version bumped to 1.2.48", () => {
+test("docs: TERMS/PRIVACY effective date and consent gate, version bumped to 1.2.49", () => {
   for (const rel of ["docs/TERMS.md", "docs/PRIVACY.md"]) {
     const doc = read(rel);
-    assert.match(doc, /^版本：1\.2\.48$/m, `${rel} version`);
+    assert.match(doc, /^版本：1\.2\.49$/m, `${rel} version`);
     assert.ok(doc.includes("生效日期：2026-12-30（待维护方确认）"), `${rel} effective date`);
     assert.match(doc, /安装或升级向导[\s\S]*需(?:阅读并)?同意/, `${rel} wizard consent`);
     assert.match(doc, /处理目的变化时，升级向导会重新请你确认/, `${rel} re-consent on purpose change`);
     assert.ok(doc.includes("不同意则不安装、不升级"), `${rel} refusal consequence`);
-    assert.match(doc, /PR #6 将顺延 1\.2\.49/, `${rel} PR #6 version note`);
+    assert.match(doc, /1\.2\.48（PR #11）/, `${rel} PR #11 history note`);
+    assert.match(doc, /1\.2\.47/, `${rel} production version note`);
   }
 });
 
@@ -440,25 +441,26 @@ test("docs: manifest candidate label and changelog gate shape", () => {
     assert.ok(match, `manifest field ${name}`);
     return match[1];
   };
-  assert.equal(field("version"), "1.2.48");
+  assert.equal(field("version"), "1.2.49");
   assert.match(field("desc"), /候选版，尚待 fnOS 真机验收/);
   const changelog = field("changelog");
-  assert.ok(changelog.startsWith("1.2.48："), "changelog must start with 1.2.48：");
-  const versions = changelog
-    .split(/(?=\d+\.\d+\.\d+：)/)
+  assert.ok(changelog.startsWith("1.2.49："), "changelog must start with 1.2.49：");
+  const parts = changelog.split(/(?=\d+\.\d+\.\d+：)/);
+  const versions = parts
     .map((part) => (part.match(/^(\d+\.\d+\.\d+)：/) || [])[1])
     .filter(Boolean);
-  assert.equal(versions[0], "1.2.48");
+  assert.equal(versions[0], "1.2.49");
+  assert.equal(versions[1], "1.2.48");
+  assert.equal(versions[2], "1.2.47");
   assert.equal(new Set(versions).size, versions.length, "changelog must not repeat a version");
-  const firstSegment = changelog.split(/(?=\d+\.\d+\.\d+：)/)[0] || "";
-  assert.match(firstSegment, /候选版，尚待 fnOS 真机验收/);
-  assert.match(firstSegment, /20 件/);
-  assert.match(firstSegment, /流式哈希/);
+  assert.match(parts[0] || "", /候选版，尚待 fnOS 真机验收/);
+  assert.match(parts[1] || "", /20 件/);
+  assert.match(parts[1] || "", /流式哈希/);
 });
 
 test("docs: RELEASE baseline, historical wording and store-risk tail", () => {
   const release = read("docs/RELEASE.md");
-  assert.match(release, /基于 9379ba1 深挖复审与 PR #11 复审补修，由既有已验收 1\.2\.47 生产包升版为 1\.2\.48（PR #6 将顺延 1\.2\.49）/);
+  assert.match(release, /已同步 main `fd9099f`（含 PR #9、#10 及 PR #11 1\.2\.48），基于既有已验收 1\.2\.47 生产包与已合入 main 的 1\.2\.48 顺延升版为 1\.2\.49/);
   assert.match(release, /记录提交与最终包 SHA-256/);
   assert.match(release, /深挖复审 20 件及 PR #11 复审补修/);
   assert.ok(release.includes("当时称正式上架候选版（现为候选待真机验收）"));

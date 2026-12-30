@@ -355,6 +355,24 @@ export class CdpConnection {
     }
   }
 
+  hasPendingFor(space) {
+    for (const entry of this.#sdkPending.values()) {
+      if (entry.meta.context?.space === space) return true;
+    }
+    return false;
+  }
+
+  dropSdkPendingForSpace(space) {
+    let dropped = 0;
+    for (const [id, entry] of [...this.#sdkPending.entries()]) {
+      if (entry.meta.context?.space !== space) continue;
+      if (entry.meta.method === "Target.createTarget") this.#abandonedCreates.add(id);
+      this.#sdkPending.delete(id);
+      dropped++;
+    }
+    return dropped;
+  }
+
   forwardSdkMessage(rawJson, context) {
     if (this.#closed) {
       this.#emitSdkSendError("CDP connection closed", "EGO_OPERATION_FAILED");

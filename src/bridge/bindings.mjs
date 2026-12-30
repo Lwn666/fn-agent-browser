@@ -1,6 +1,7 @@
 import path from "node:path";
 import { lstatSync, realpathSync } from "node:fs";
-import { createSpace } from "./state.mjs";
+import { controlStateOf, createSpace } from "./state.mjs";
+import { isSensitiveUrl, safeRestoreUrl } from "../shared/safety.mjs";
 import { BLOCKED_URL_PATTERNS, fetchPatterns, isBlockedScheme, isBlockedUrl, isBlockedUrlResolved } from "./netpolicy.mjs";
 import { captureSnapshot, resetSnapshotSessions } from "./snapshot/capture.mjs";
 import { localIso } from "../shared/time.mjs";
@@ -674,7 +675,15 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         }
       } else if (meta.method === "Target.createTarget" && response.result && response.result.targetId) {
         const space = meta.context && meta.context.space;
-        if (space && !space.tabs.includes(response.result.targetId)) {
+        const stale = !space || state.getSpace(space.id) !== space || space.control !== "agent" || space.paused ||
+          (meta.context.callerKey && space.caller !== meta.context.callerKey) ||
+          (meta.context.revision !== undefined && (space.revision || 0) !== meta.context.revision);
+        if (stale) {
+          const hub = space ? hubFor(space.profileId) : cdp;
+          hub.send("Target.closeTarget", { targetId: response.result.targetId }).catch(() => {});
+          return;
+        }
+        if (!space.tabs.includes(response.result.targetId)) {
           space.tabs.push(response.result.targetId);
           if (!space.activeTargetId) space.activeTargetId = response.result.targetId;
         }
@@ -754,7 +763,9 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       const ordered = active ? [active, ...live.filter(id => id !== active)] : live;
       return {
         id: s.id, taskId: s.name, name: s.name, createdBy: s.createdBy,
-        ownership: s.ownership, control: s.control, profileId: s.profileId, profileName: s.profileName,
+        ownership: s.ownership, control: s.control, controlState: controlStateOf(s), paused: !!s.paused,
+        revision: s.revision || 0, delegated: !!s.delegatedTo,
+        profileId: s.profileId, profileName: s.profileName,
         recentTabTitles: ordered.map(id => byTarget?.get(id)?.title || byTarget?.get(id)?.url || "").filter(Boolean).slice(0, 5),
         tabCount: live.length,
         ...(!byTarget ? { tabInfoCached: true } : {}),
@@ -1021,10 +1032,12 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       return { ok: true, value: null };
     }
     const space = resolved.space;
-    if (space.control === "user") {
-      sendError(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+    if (space.control === "user" || space.paused) {
+      sendError(space.controlReason || (space.paused ? "paused" : "manual_takeover"), "EGO_TASK_SPACE_USER_IN_CONTROL");
       return { ok: true, value: null };
     }
+    const callRevision = space.revision || 0;
+    const callCaller = space.caller;
     let msg;
     try {
       msg = JSON.parse(message);
@@ -1107,6 +1120,14 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       sendError("CDP connection closed", "EGO_OPERATION_FAILED");
       return { ok: true, value: null };
     }
+    if (state.getSpace(spaceId) !== space || space.control !== "agent" || space.paused ||
+        space.caller !== callCaller || (space.revision || 0) !== callRevision) {
+      sendError(
+        space.caller !== callCaller ? `Task space not found: ${spaceId}` : (space.controlReason || (space.paused ? "paused" : "manual_takeover")),
+        space.caller !== callCaller ? "EGO_TASK_SPACE_NOT_FOUND" : "EGO_TASK_SPACE_USER_IN_CONTROL",
+      );
+      return { ok: true, value: null };
+    }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     // Bound inline request bodies on SDK network events. The HTTP upload
     // itself stays entirely between Chrome and the destination. The buffer
@@ -1155,11 +1176,26 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       }
     }
     uploadStage?.selected();
-    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx), uploadStage, copies });
+    cdp.forwardSdkMessage(message, { space, callerKey: callerKey(ctx), revision: callRevision, uploadStage, copies });
     return { ok: true, value: null };
   }
 
-  async function handleEgoCall({ method, args, spaceId }, ctx) {
+  async function handleEgoCall(call, ctx) {
+    const id = call.method === "claimTaskSpace" ? call.args[0] : call.spaceId;
+    const space = state.getSpace(id);
+    if (!space || !visibleTo(space, ctx)) return dispatch(call, ctx);
+    space.agentCalls = (space.agentCalls || 0) + 1;
+    const before = space.control;
+    const beforePaused = !!space.paused;
+    try {
+      return await dispatch(call, ctx);
+    } finally {
+      space.agentCalls--;
+      if (before !== space.control || beforePaused !== !!space.paused) space.revision = (space.revision || 0) + 1;
+    }
+  }
+
+  async function dispatch({ method, args, spaceId }, ctx) {
     ctx?.signal?.throwIfAborted();
     if (!ctx?.cachedOnly && !ctx?.liveOnly) wireSdk(ctx);
     if (method === "sendCDPMessage") {
@@ -1199,8 +1235,8 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       space = resolved.space;
       if (ctx && ctx.caller && ctx.caller.client) space.callerClient = ctx.caller.client;
       space.lastActiveAt = localIso();
-      if (GATED_METHODS.has(method) && space.control === "user") {
-        return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+      if (GATED_METHODS.has(method) && (space.control === "user" || space.paused)) {
+        return fail(space.controlReason || (space.paused ? "paused" : "manual_takeover"), "EGO_TASK_SPACE_USER_IN_CONTROL");
       }
     }
 
@@ -1242,7 +1278,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
           const profiles = state.profiles().filter((p) => p.id === bound);
           return { ok: true, value: { profiles } };
         }
-        return { ok: true, value: { profiles: state.profiles() } };
+        return { ok: true, value: { profiles: state.profiles().filter(p => !p.id.startsWith("browse-")) } };
       }
 
       case "setRoute": {
@@ -1341,7 +1377,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
           }
         } else if (requestedProfile !== undefined && requestedProfile !== "" && requestedProfile !== "default") {
           const match = state.profiles().find((p) => p.id === requestedProfile);
-          if (!match) return fail("Profile not found", "EGO_PROFILE_NOT_FOUND");
+          if (!match || match.id.startsWith("browse-")) return fail("Profile not found", "EGO_PROFILE_NOT_FOUND");
           profileId = match.id;
         }
         const profile = state.profiles().find((p) => p.id === profileId);
@@ -1384,15 +1420,18 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         if (!target || !visibleTo(target, ctx)) {
           return fail(`Task space not found: ${id}`, "EGO_TASK_SPACE_NOT_FOUND");
         }
-        // D5: a manual takeover from the phone page holds control until the
-        // user taps hand-back; the agent cannot claim it back on its own.
-        if (target.userHold) {
-          return fail(target.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+        // D5: a manual takeover or pause holds control until the user hands
+        // back or resumes; the agent cannot claim it back on its own.
+        if (target.userHold || target.paused) {
+          return fail(target.controlReason || (target.paused ? "paused" : "manual_takeover"), "EGO_TASK_SPACE_USER_IN_CONTROL");
         }
         target.ownership = "agent";
         target.control = "agent";
+        target.paused = false;
+        target.pausedFrom = null;
         target.controlReason = null;
-        if (typeof args[1] === "string") {
+        target.revision = (target.revision || 0) + 1;
+        if (typeof args[1] === "string" && target.browserUid === undefined) {
           target.name = args[1];
           target.taskId = args[1];
         }
@@ -1400,6 +1439,9 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       }
 
       case "closeTaskSpace": {
+        if (space.browserUid !== undefined) {
+          return fail("Personal browsing space cannot be closed by an agent; call handOffTaskSpace or completeTaskSpace instead", "EGO_OPERATION_FAILED");
+        }
         const infos = await targetInfos(space.profileId);
         ctx?.signal?.throwIfAborted();
         reconcileTabs(space, infos);
@@ -1434,28 +1476,37 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
       case "completeTaskSpace": {
         space.ownership = "user";
         space.control = "user";
+        space.paused = false;
+        space.pausedFrom = null;
         space.controlReason = "manual_takeover";
-        space.userHold = false;
+        space.userHold = space.browserUid !== undefined;
+        space.revision = (space.revision || 0) + 1;
         return { ok: true, value: `${space.id} task space completed.` };
       }
 
       case "handOffTaskSpace": {
         space.control = "user";
+        space.paused = false;
+        space.pausedFrom = null;
         space.controlReason = "manual_takeover";
         space.ownership = "agentDelegatedToUser";
+        space.revision = (space.revision || 0) + 1;
         return { ok: true, value: `${space.id} has been handed off to the user.` };
       }
 
       case "takeOverTaskSpace": {
         // D5: takeOverTaskSpace is the documented resume path after an
         // agent-initiated handOffTaskSpace, but it must not override a manual
-        // takeover made from the phone page.
-        if (space.userHold) {
-          return fail(space.controlReason || "manual_takeover", "EGO_TASK_SPACE_USER_IN_CONTROL");
+        // takeover or pause made from the UI.
+        if (space.userHold || space.paused) {
+          return fail(space.controlReason || (space.paused ? "paused" : "manual_takeover"), "EGO_TASK_SPACE_USER_IN_CONTROL");
         }
         space.control = "agent";
+        space.paused = false;
+        space.pausedFrom = null;
         space.controlReason = null;
         space.ownership = "agent";
+        space.revision = (space.revision || 0) + 1;
         return { ok: true, value: `${space.id} has been taken over by the agent.` };
       }
 
@@ -1538,6 +1589,15 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         id: space.id,
         name: space.name,
         control: space.control,
+        controlState: controlStateOf(space),
+        paused: !!space.paused,
+        pausedFrom: space.pausedFrom || null,
+        revision: space.revision || 0,
+        browserUid: space.browserUid ?? null,
+        isPersonal: space.browserUid !== undefined,
+        delegatedTo: space.delegatedTo || null,
+        profileId: space.profileId || "default",
+        profileName: space.profileName || "",
         ownership: space.ownership,
         controlReason: space.controlReason,
         agentState: space.agentState,
@@ -1548,11 +1608,13 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         activeTargetId: space.activeTargetId,
         tabs: space.tabs.map((targetId) => {
           const info = byId.get(targetId);
+          const url = info?.url || "";
           return {
             targetId,
-            url: info?.url || "",
+            url,
             title: info?.title || "",
             active: targetId === space.activeTargetId,
+            sensitive: isSensitiveUrl(url),
           };
         }),
       };
@@ -1567,11 +1629,38 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     manualTouchBySpace.delete(id);
   }
 
+  function cancelPendingForSpace(space) {
+    if (!space) return 0;
+    try {
+      return hubFor(space.profileId).current?.dropSdkPendingForSpace?.(space) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function reclaimPersonalSpace(space) {
+    if (!space || space.browserUid === undefined) return;
+    cancelPendingForSpace(space);
+    space.caller = `browser:${space.browserUid}`;
+    space.delegatedTo = null;
+    space.control = "user";
+    space.paused = false;
+    space.pausedFrom = null;
+    space.userHold = true;
+    space.ownership = "user";
+    space.controlReason = "manual_takeover";
+    space.revision = (space.revision || 0) + 1;
+  }
+
   async function cleanupSpacesForCaller(key) {
     if (!key) return;
     const owned = state.spaces().filter((s) => s.caller === key);
     let cleanupFailed = false;
     await Promise.all(owned.map(async (space) => {
+      if (space.browserUid !== undefined) {
+        reclaimPersonalSpace(space);
+        return;
+      }
       // An exclusive profile will be stopped wholesale. In a shared browser
       // close only the departing caller's pages, including known popups.
       const shared = key.startsWith("uid:") || state.profileTokenBound(space.profileId) ||
@@ -1632,8 +1721,87 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     }
   }
 
+  const browsePending = new Map();
+
+  async function openBrowse(uid) {
+    const profileId = state.personalProfile(uid);
+    const existing = state.spaces().find(s => s.profileId === profileId && s.browserUid === uid);
+    if (existing) {
+      if (idle?.sleeping(profileId)) {
+        await idle.wake(profileId);
+      }
+      if (existing.tabs.length) {
+        return { space: existing, restored: false, skippedSensitive: 0, positions: {} };
+      }
+    }
+    const space = existing || createSpace({ id: state.allocateSpaceId(), name: "独立浏览", profileId, profileName: "独立浏览", tabs: [] });
+    if (!existing) {
+      Object.assign(space, {
+        browserUid: uid,
+        caller: "browser:" + uid,
+        delegatedTo: null,
+        mode: "browse",
+        control: "user",
+        paused: false,
+        pausedFrom: null,
+        userHold: true,
+        ownership: "user",
+        controlReason: "manual_takeover",
+        starting: true,
+        revision: 1,
+      });
+      state.addSpace(space);
+    } else {
+      space.starting = true;
+    }
+    try {
+      await idle?.wake(profileId);
+      await ensureProfile(profileId);
+      const saved = state.getBrowseSession?.(uid) || null;
+      let skippedSensitive = saved?.skippedSensitive || 0;
+      const positions = {};
+      if (saved && saved.tabs.length > 0) {
+        for (const tab of saved.tabs) {
+          const safeUrl = safeRestoreUrl(tab.url);
+          if (!safeUrl) {
+            skippedSensitive += 1;
+            const id = await createOwnedTarget(space, "about:blank");
+            positions[id] = { scrollX: 0, scrollY: 0, skippedSensitive: true };
+            continue;
+          }
+          let openUrl = safeUrl;
+          if (openUrl !== "about:blank" && await checkTargetUrl(openUrl)) {
+            openUrl = "about:blank";
+          }
+          const id = await createOwnedTarget(space, openUrl);
+          if (openUrl !== "about:blank") {
+            positions[id] = { scrollX: tab.scrollX || 0, scrollY: tab.scrollY || 0 };
+          }
+        }
+        space.activeTargetId = space.tabs[saved.activeIndex] || space.tabs[0] || null;
+        return { space, restored: true, skippedSensitive, positions };
+      }
+      await createOwnedTarget(space, "about:blank");
+      return { space, restored: false, skippedSensitive: 0, positions };
+    } catch (error) {
+      if (!existing) removeSpace(space.id);
+      throw error;
+    } finally {
+      space.starting = false;
+    }
+  }
+
   return {
     handleEgoCall,
+    cancelPendingForSpace,
+    reclaimPersonalSpace,
+    busy: space => !!(space.agentCalls > 0 || hubFor(space.profileId).current?.hasPendingFor?.(space)),
+    browse(uid) {
+      if (browsePending.has(uid)) return browsePending.get(uid);
+      const p = openBrowse(uid).finally(() => browsePending.delete(uid));
+      browsePending.set(uid, p);
+      return p;
+    },
     describeSpaces,
     hasSessionOverrides(id) {
       return routesBySpace.has(id) || uaBySpace.has(id) || manualViewportBySpace.has(id) || manualTouchBySpace.has(id);

@@ -2,7 +2,7 @@
   ".url": {
     "fn-agent-browser.Application": {
       "title": "Agent 浏览器",
-      "desc": "给 AI Agent 用的浏览器，可在手机上观察与接管",
+      "desc": "独立浏览，随时交给 AI 或接管",
       "icon": "images/icon_256.png",
       "type": "iframe",
       "microApp": true,
@@ -29,7 +29,7 @@
         "pathPerm": "hidden",
         "fullUrlPerm": "hidden"
       },
-      "allUsers": false
+      "allUsers": true
     }
   }
 }
