@@ -444,9 +444,14 @@ test("B-I1: checksums.json digest maps are cross-checked; unknown structures kee
   fx.pack();
   assert.throws(() => checkPackage(fx.file, "signed"), /checksums\.json digest mismatch/);
 
+  // Keys that do not all match outer entries (e.g. fnpack inner paths) are
+  // an unrecognised format: never reject a real signed package over a guess.
   fx.put(fx.outer, "META-INF/checksums.json", JSON.stringify({ "nope.txt": good["app.tgz"] }));
   fx.pack();
-  assert.throws(() => checkPackage(fx.file, "signed"), /checksums\.json entry not in package/);
+  checkPackage(fx.file, "signed");
+  fx.put(fx.outer, "META-INF/checksums.json", JSON.stringify({ ...good, "src/bridge/main.mjs": good["app.tgz"] }));
+  fx.pack();
+  checkPackage(fx.file, "signed");
 
   fx.put(fx.outer, "META-INF/checksums.json", '{"fixture":true}');
   fx.pack();

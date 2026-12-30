@@ -4,11 +4,13 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-// A checksums.json that maps package paths to hex digests (32 hex chars =
-// md5, 64 = sha256) is cross-checked against the packaged files; a listed
-// path missing from the package or a digest mismatch fails the check. Any
-// other structure is not recognised as a digest map (fnpack's exact format
-// is unconfirmed), so it only gets the non-empty-object check below.
+// A checksums.json that maps outer package paths to hex digests (32 hex
+// chars = md5, 64 = sha256) is cross-checked against the packaged files; a
+// digest mismatch fails the check. fnpack's exact format is unconfirmed
+// (keys might be inner app.tgz paths), so a map whose keys do not all match
+// outer entries is not recognised as an outer digest map and only gets the
+// non-empty-object check below — never reject a real signed package over an
+// unconfirmed format guess.
 function isDigestMap(data) {
   const entries = Object.entries(data);
   return entries.length > 0 && entries.every(([name, digest]) =>
@@ -18,9 +20,10 @@ function isDigestMap(data) {
 
 function verifyChecksums(data, entries, raw, file) {
   if (!isDigestMap(data)) return;
-  for (const [name, digest] of Object.entries(data)) {
+  const items = Object.entries(data).map(([name, digest]) => [name.replace(/^\.\//, ""), digest]);
+  if (!items.every(([name]) => entries.includes(name))) return;
+  for (const [name, digest] of items) {
     const index = entries.indexOf(name);
-    assert.ok(index >= 0, `checksums.json entry not in package: ${name}`);
     const content = execFileSync("tar", ["-xOzf", file, raw[index]]);
     const actual = createHash(digest.length === 32 ? "md5" : "sha256").update(content).digest("hex");
     assert.equal(actual, digest.toLowerCase(), `checksums.json digest mismatch: ${name}`);
