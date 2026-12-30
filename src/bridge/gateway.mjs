@@ -2,7 +2,7 @@ import { allowedFolder } from "./file-access.mjs";
 import http from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { chmod, readFile, rm } from "node:fs/promises";
+import { chmod, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { uaPresetList } from "../shared/ua.mjs";
 
@@ -817,7 +817,19 @@ export function createGateway({ onUploadPolicyChange, transfers, idle, state, bi
             resolve();
           });
         });
-        await chmod(socketPath, 0o660).catch(() => {});
+        // B-I4: verify the socket mode instead of swallowing chmod
+        // failures. Warn loudly on mismatch (fail-closed direction: the
+        // operator must see it) but do not block startup. Group ownership
+        // on the real fnOS device is not covered here.
+        try {
+          await chmod(socketPath, 0o660);
+          const info = await stat(socketPath);
+          if ((info.mode & 0o777) !== 0o660) {
+            process.stderr.write(`[gateway] warning: socket ${socketPath} mode is 0${(info.mode & 0o777).toString(8)}, expected 0660\n`);
+          }
+        } catch (error) {
+          process.stderr.write(`[gateway] warning: could not set/verify socket permissions on ${socketPath}: ${(error && error.message) || error}\n`);
+        }
       } else {
         await new Promise((resolve, reject) => {
           server.once("error", reject);

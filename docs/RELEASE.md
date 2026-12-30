@@ -1,11 +1,21 @@
-# Agent 浏览器 1.2.47
+# Agent 浏览器 1.2.48
 
-本候选包基于 c119386 复审，沿用版本号。尚待 fnOS 真机安装、网关权限、冷启动和签名身份验收。请记录提交和最终包 SHA-256。
+本候选包基于 9379ba1 深挖复审与 PR #11 复审补修，由既有已验收 1.2.47 生产包升版为 1.2.48（PR #6 将顺延 1.2.49），以便与生产环境既有 1.2.47 包清晰区分；请同步记录提交与最终包 SHA-256。尚待 fnOS 真机安装、网关权限、冷启动和签名身份验收，未完成真机验收前均为候选版。
 
-## 本版变化（1.2.47）
+## 本版变化（1.2.48）
 
-- 启动前检查 18770 端口占用并提示冲突。为每个浏览器环境提供独立的 HOME 和 XDG 目录，修复服务账号家目录不可用时 Chrome 启动失败的问题。
-- 修复首次启动误报 Chrome 重启的问题。浏览器意外退出并恢复后仍记录重启。
+本轮包含 9379ba1 深挖复审 20 件及 PR #11 复审补修（逐项处理方式与未覆盖面见 `docs/QA-1247-review.md` 追加段）：
+
+- 验包与构建：`scripts/check-fpk.mjs` 的 `verifyChecksums()` 改为 `spawn tar -xOzf` 流式哈希校验，避免 >1 MiB `app.tgz` 触发 `ENOBUFS`；`scripts/build-fpk.mjs` 的 `checkRootInputFiles()` 同步拒绝硬链接（`st.nlink > 1`）。
+- 网络与快照：`src/bridge/bindings.mjs` 的 `maxPostDataSize` 最小允许 `1`（将 `0`/负数/非法值/超上限钳位至 64 KiB），防止真 Chrome 159 将 `0` 解释为不限长；`src/bridge/snapshot/capture.mjs` 将 `backendNodeId` 守卫收紧为正整数。
+- 上传暂存：配额口径统一为每 UID/令牌总量 1 GiB、路径快照最多 24 件/768 MiB、CLI 独立 4 槽、单件 512 MiB、全局 2 GiB/64 件；cli-staging 目录异常时降级禁用上传、其余功能照常，不再整桥拒绝启动。
+- 可靠性：viewer 策略（Fetch/Network）失败时不累积 CDP session 并可重试，明确 session 失效错误（如 `Session with given id not found` / `Target closed`）直接 `forget()` 并 detach；网关 socket 组归属、flock 串行化与应用管理器超时、`NODE_BIN` 变化后 stop 不留孤儿桥接等启停路径加固；新进程非 98 退出或超时不丢弃存活 `existing` pidfile，`start_watchdog()` 创建 `watchdog.enabled` 前复查 `stop.requested`。
+- 同意与文案：用户协议与隐私说明标注生效日期 2026-12-30（待维护方确认），安装/升级向导需同意、处理目的变化时升级向导重新确认、不同意则不安装/不升级；manifest、QA、BETA、STATUS 统一 1.2.48 候选待真机口径。
+- 界面：修复收藏快捷入口加载期点 library tab 污染 shelf.list 导致编辑器标题/保存列表错误的问题，并同步更新 `#libraryTabs` 的 `aria-pressed` 高亮状态；清理无引用的 i-lock 图标残留，地址栏图标为通用地球图标。
+
+## 历史版本（1.2.47）
+
+- 既有已验收生产包（保留历史口径）：启动前检查 18770 端口占用并提示冲突；为每个浏览器环境提供独立的 HOME 和 XDG 目录，修复服务账号家目录不可用时 Chrome 启动失败的问题；修复首次启动误报 Chrome 重启的问题，浏览器意外退出并恢复后仍记录重启。
 
 ## 历史版本（1.2.46）
 
@@ -15,14 +25,14 @@
 
 ## 历史版本（1.2.45）
 
-- 正式上架候选版：完善 `docs/TERMS.md`、`docs/PRIVACY.md` 与 `README.md` 正式文案，帮助页入口统一为「用户协议」。
+- 当时称正式上架候选版（现为候选待真机验收）：完善 `docs/TERMS.md`、`docs/PRIVACY.md` 与 `README.md` 文案（当时称正式文案，现行文本以生效日期与同意门禁为准），帮助页入口统一为「用户协议」。
 - 兼容性与安全修复：`trim-api.mjs` 的 `convertPaths` 兼容接口直接返回数组；`gateway.mjs` 移除 `/api/profiles/:id` 与 `/api/tokens/:id` 重复的 `decodeURIComponent`；`web/index.html` 文件类型徽标改为纯文本节点插入，消除文件名特殊字符注入风险。
 - 构建与合规：`scripts/build-fpk.mjs` 的 `store` 与 `FNAB_STORE_CHECK=1` 许可校验改为输出风险提示并在显式传入 `--accept-redistribution-risk` / `FNAB_ACCEPT_REDISTRIBUTION_RISK=1` 时允许继续，保留全部签名、密钥与完整性校验；`docs/DISTRIBUTION.md` 补充用户提供的商店先例与许可风险策略。
 
 ## 历史版本（1.2.44）
 
 - 全新极简现代浏览器风 UI v1 改版：统一浅/深色设计 Token 与线性 SVG 图标；桌面端紧凑 1.5 层工具栏、胶囊标签、无框地址栏与居中毛玻璃底栏；手机端紧凑顶栏与 5 键毛玻璃浮动操作条；重做首页九宫格、日期分组历史与双卡文件管理。
-- 注：`v1.2.43-rc.1` 与 `v1.2.44-rc.1` 曾作为未签名预发布包发布至外部源，按 FnDepot V2 规范不可同版本替换，故本正式版本从 `1.2.45` 起编号。
+- 注：`v1.2.43-rc.1` 与 `v1.2.44-rc.1` 曾作为未签名预发布包发布至外部源，按 FnDepot V2 规范不可同版本替换，故当时编号口径称正式版本从 `1.2.45` 起编号（现仍为候选待真机验收）。
 
 ## 历史版本（1.2.43）
 
@@ -137,4 +147,4 @@ JS
 - 包用户运行，管理员经统一网关 app.sock 打开面板。本机桥接核验系统 UID，命令行管理仅限 root。usr-local-linker 提供命令行，data-share 创建应用共享目录。三个文件 scope 用于授权查询、路径转换和用户 ACL。
 - 新装默认 18770 仅回环，18771 MCP 关闭，浏览器访问回环及上传下载关闭。远程令牌允许执行受限 Node 脚本。网络命名空间不可用时直接网络隔离降级，设置页会提示。系统不支持 Chrome 沙箱时兼容模式会记录警告，FNAB_REQUIRE_CHROME_SANDBOX=1 可禁止回退。请用受信内容和专用测试账号。
 - 按上述流程验证观察、接管、交还。再用普通 UID 确认管理命令被拒绝，检查未授权目录拒绝、开关默认值、吊销后拒绝新轮次。升级前记录授权和 Profile，重启后应保留配置、清空任务。分别测试默认卸载重装和删除数据重装，共享下载应保留。
-- 候选版仅用于本地验证。须完成第三方许可、签名和真机验收后再提交。无预置账号。实际截图说明随材料目录交付。
+- 商店候选包须在显式确认再分发风险后构建（`--accept-redistribution-risk` 或 `FNAB_ACCEPT_REDISTRIBUTION_RISK=1`）；显式风险确认只放行构建，构建出的仍是商店候选，仍须完成签名与 fnOS 真机验收后方可提交商店。未完成验收前按候选包流转，并记录提交与包 SHA-256。无预置账号。实际截图说明随材料目录交付。

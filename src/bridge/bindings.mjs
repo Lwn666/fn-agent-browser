@@ -442,8 +442,14 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
   }
 
   async function refreshNetworkPolicy(spaceId) {
-    const sessions = [...sessionToTarget.keys()].filter(sid => spaceId === undefined || spaceForSession(sid)?.id === spaceId);
-    return (await Promise.all(sessions.map(applyNetworkPolicy))).every(Boolean);
+    // Never reject: fire-and-forget callers (clearRoutes, control changes)
+    // must not produce unhandled rejections; false means "not applied".
+    try {
+      const sessions = [...sessionToTarget.keys()].filter(sid => spaceId === undefined || spaceForSession(sid)?.id === spaceId);
+      return (await Promise.all(sessions.map(applyNetworkPolicy))).every(Boolean);
+    } catch {
+      return false;
+    }
   }
   const automationSuppressed = new Set();
   const sessionToTarget = new Map();
@@ -601,6 +607,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
             policyApplied.delete(sid);
             urlsBlocked.delete(sid);
             uaApplied.delete(sid);
+            automationSuppressed.delete(sid);
           }
         }
         if (
@@ -634,6 +641,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         policyApplied.delete(meta.params.sessionId);
         urlsBlocked.delete(meta.params.sessionId);
         uaApplied.delete(meta.params.sessionId);
+        automationSuppressed.delete(meta.params.sessionId);
       } else if (meta.method === "Target.getTargets" && response && response.result && Array.isArray(response.result.targetInfos)) {
         // S-M3: do not expose other callers' spaces in shared-profile
         // Target.getTargets results (own tabs, iframes and unknown targets stay).
@@ -1101,9 +1109,25 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
     }
     if (msg.method === "Target.activateTarget") space.activeTargetId = params.targetId;
     // Bound inline request bodies on SDK network events. The HTTP upload
-    // itself stays entirely between Chrome and the destination.
-    if (msg.method === "Network.enable" && (!Number.isSafeInteger(params.maxPostDataSize) || params.maxPostDataSize < 0 || params.maxPostDataSize > 64 * 1024)) {
-      message = JSON.stringify({ ...msg, params: { ...params, maxPostDataSize: 64 * 1024 } });
+    // itself stays entirely between Chrome and the destination. The buffer
+    // sizes get the same treatment (N10-A1): a caller asking Chrome to
+    // retain 2^40 bytes of network buffers must not be forwarded as-is.
+    if (msg.method === "Network.enable") {
+      const clampBuffer = (value, cap, min = 0) =>
+        Number.isSafeInteger(value) && value >= min && value <= cap ? value : cap;
+      const bounded = {
+        ...params,
+        // Chrome 159 treats maxPostDataSize: 0 as unlimited instead of empty,
+        // so require at least 1 and clamp 0/invalid/oversized values to 64 KiB.
+        maxPostDataSize: clampBuffer(params.maxPostDataSize, 64 * 1024, 1),
+        maxResourceBufferSize: clampBuffer(params.maxResourceBufferSize, 16 * 1024 ** 2),
+        maxTotalBufferSize: clampBuffer(params.maxTotalBufferSize, 64 * 1024 ** 2),
+      };
+      if (bounded.maxPostDataSize !== params.maxPostDataSize ||
+          bounded.maxResourceBufferSize !== params.maxResourceBufferSize ||
+          bounded.maxTotalBufferSize !== params.maxTotalBufferSize) {
+        message = JSON.stringify({ ...msg, params: bounded });
+      }
     }
     if (msg.method === "Browser.setDownloadBehavior") {
       message = JSON.stringify({ ...msg, params: { ...params, eventsEnabled: true } });
@@ -1123,9 +1147,10 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         ctx.signal?.throwIfAborted();
         if (!state.allowUploads()) throw new Error("disabled");
         message = JSON.stringify({ ...msg, params: { ...params, files } });
-      } catch {
+      } catch (error) {
         await Promise.allSettled(copies.map(copy => copy.cancel()));
-        sendError("Unable to isolate upload files", "EGO_OPERATION_FAILED");
+        // Keep the reason (e.g. disabled staging points at docs/QA.md).
+        sendError(`Unable to isolate upload files: ${(error && error.message) || error}`, "EGO_OPERATION_FAILED");
         return { ok: true, value: null };
       }
     }
@@ -1232,7 +1257,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         routesBySpace.set(space.id, rules);
         if (!await refreshNetworkPolicy(space.id)) {
           rules.splice(rules.indexOf(rule), 1);
-          void refreshNetworkPolicy(space.id);
+          void refreshNetworkPolicy(space.id).catch(() => {});
           return fail("Network policy update failed, retry page.route", "EGO_OPERATION_FAILED");
         }
         return { ok: true, value: { rules: rules.length } };
@@ -1242,7 +1267,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         const pattern = args[0];
         if (pattern === undefined) {
           routesBySpace.delete(space.id);
-          refreshNetworkPolicy();
+          void refreshNetworkPolicy().catch(() => {});
           return { ok: true, value: { rules: 0 } };
         }
         const probe = compileRoute(pattern, "continue");
@@ -1256,7 +1281,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         });
         if (rules.length) routesBySpace.set(space.id, rules);
         else routesBySpace.delete(space.id);
-        refreshNetworkPolicy();
+        void refreshNetworkPolicy().catch(() => {});
         return { ok: true, value: { rules: rules.length } };
       }
 
@@ -1402,7 +1427,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         }
         const id = space.id;
         removeSpace(id);
-        refreshNetworkPolicy();
+        void refreshNetworkPolicy().catch(() => {});
         return { ok: true, value: `${id} task space closed.` };
       }
 
@@ -1562,7 +1587,7 @@ export function createBindings({ staging, receiving = () => false, idle, state, 
         removeSpace(space.id);
       }
     }));
-    if (owned.length) refreshNetworkPolicy();
+    if (owned.length) void refreshNetworkPolicy().catch(() => {});
     if (cleanupFailed) throw new Error("caller tab cleanup incomplete");
   }
 

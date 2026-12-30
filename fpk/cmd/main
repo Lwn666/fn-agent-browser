@@ -17,8 +17,11 @@ fi
 DATA_DIR="${TRIM_PKGVAR:-$APP_DIR/var}"
 LOG_FILE="$DATA_DIR/bridge.log"
 PID_FILE="$DATA_DIR/app.pid"
+BRIDGE_PID_FILE="$DATA_DIR/bridge.pid"
 WATCHDOG_FILE="$DATA_DIR/watchdog.pid"
 WATCHDOG_ENABLED="$DATA_DIR/watchdog.enabled"
+WATCHDOG_TOKEN_FILE="$DATA_DIR/watchdog.token"
+STOP_REQUESTED="$DATA_DIR/stop.requested"
 NODE_BIN="${FNAB_NODE_BIN:-}"
 if [ -z "$NODE_BIN" ]; then
     for cand in /var/apps/nodejs_v22/target/bin/node /vol1/@appcenter/nodejs_v22/bin/node; do
@@ -37,7 +40,7 @@ mkdir -p "$DATA_DIR" "$DATA_DIR/run" "$APP_DIR/run" 2>/dev/null || true
 # traversable for authorized callers.
 if [ -L "$LOG_FILE" ] || { [ -e "$LOG_FILE" ] && [ ! -f "$LOG_FILE" ]; } || { [ -f "$LOG_FILE" ] && ! chmod 600 "$LOG_FILE"; }; then
     echo "Cannot secure bridge log" >&2
-    case "$1" in stop|status) LOG_FILE=/dev/null ;; *) exit 1 ;; esac
+    case "$1" in stop|status|is-bridge|secure-dirs) LOG_FILE=/dev/null ;; *) exit 1 ;; esac
 fi
 secure_socket_dirs() {
     [ ! -L "$DATA_DIR/run" ] && [ ! -L "$APP_DIR/run" ] || return 1
@@ -66,9 +69,40 @@ pid_is_bridge() {
     [ -r "/proc/$p/cmdline" ] || return 1
     local -a argv
     mapfile -d '' -t argv < "/proc/$p/cmdline" || return 1
-    # A configured shebang runtime adds its own path before the bridge script.
-    [[ ( /proc/$p/exe -ef "$NODE_BIN" && "${argv[1]}" == "$APP_DIR/src/bridge/main.mjs" ) ||
-       ( "${argv[1]}" == "$NODE_BIN" && "${argv[2]}" == "$APP_DIR/src/bridge/main.mjs" ) ]]
+    local exe exe_base argv1_base
+    exe="$(readlink "/proc/$p/exe" 2>/dev/null)" || return 1
+    exe="${exe% (deleted)}"
+    exe_base="${exe##*/}"
+    # N10-B1: a nodejs upgrade can move NODE_BIN while the old bridge keeps
+    # running, so identity must not pin the exact runtime path. Accept any
+    # node* executable whose argv[1] is exactly our bridge entry; checking
+    # the exe basename closes argv-only forgeries such as `yes`.
+    [[ "$exe_base" == node* ]] || return 1
+    if [[ "${argv[1]:-}" == "$APP_DIR/src/bridge/main.mjs" ]]; then
+        return 0
+    fi
+    # Shebang/wrapper form: node <runtime> <main.mjs>, where <runtime> is
+    # the configured NODE_BIN (a wrapper script need not be named node*) or
+    # a node* path from before a runtime move. The exe basename check above
+    # is what closes argv-only forgeries such as `yes`.
+    argv1_base="${argv[1]:-}"
+    argv1_base="${argv1_base##*/}"
+    [[ ( "${argv[1]:-}" == "$NODE_BIN" || "$argv1_base" == node* ) &&
+       "${argv[2]:-}" == "$APP_DIR/src/bridge/main.mjs" ]]
+}
+
+# True when some argv element is exactly the bridge entry, even if the
+# process identity check above failed (possible orphaned bridge).
+cmdline_has_main() {
+    local -a argv
+    local arg
+    [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+    [ -r "/proc/$1/cmdline" ] || return 1
+    mapfile -d '' -t argv < "/proc/$1/cmdline" || return 1
+    for arg in "${argv[@]}"; do
+        [ "$arg" = "$APP_DIR/src/bridge/main.mjs" ] && return 0
+    done
+    return 1
 }
 
 is_running() {
@@ -77,8 +111,29 @@ is_running() {
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && pid_is_bridge "$pid"
 }
 
+terminate_child() {
+    kill -TERM "$1" 2>/dev/null || true
+    local i=0
+    while kill -0 "$1" 2>/dev/null && [ $i -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -KILL "$1" 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+}
+
 start_process() {
+    local mode="${1:-explicit}"
+    # B-I6: a stop that timed out on the lifecycle lock leaves stop.requested
+    # behind. A watchdog restart must honour it; an explicit start clears it.
+    if [ "$mode" = watchdog ]; then
+        [ -e "$STOP_REQUESTED" ] && return 0
+    else
+        rm -f "$STOP_REQUESTED"
+    fi
     if is_running; then
+        # B-I4: repair socket-directory mode drift even when already running.
+        secure_socket_dirs || { fail "Cannot secure socket directories"; return 1; }
         log_msg "already running (pid=$(head -n 1 "$PID_FILE"))"
         return 0
     fi
@@ -90,10 +145,27 @@ start_process() {
         fail "app files incomplete: $APP_DIR"
         return 1
     fi
+    if [ -d "$BRIDGE_PID_FILE" ]; then
+        fail "bridge.pid is a directory ($BRIDGE_PID_FILE); remove it manually (rmdir) and retry"
+        return 1
+    fi
     secure_socket_dirs || { fail "Cannot secure socket directories"; return 1; }
-    rm -f "$DATA_DIR/bridge.pid" || return 1
+    # Remember a live bridge recorded only in bridge.pid (e.g. app.pid was
+    # lost): if the new child then dies on the occupied port (98), the live
+    # bridge's pid files and watchdog flag must not be deleted under it.
+    local existing="" cand pidfile
+    for pidfile in "$BRIDGE_PID_FILE" "$PID_FILE"; do
+        cand=$(head -n 1 "$pidfile" 2>/dev/null | tr -d '[:space:]')
+        if [ -n "$cand" ] && kill -0 "$cand" 2>/dev/null && pid_is_bridge "$cand"; then
+            existing="$cand"
+            break
+        fi
+    done
+    rm -f "$BRIDGE_PID_FILE" || { fail "Cannot remove stale bridge.pid"; return 1; }
     log_msg "starting: app_dir=$APP_DIR node=$NODE_BIN uid=$(id -u)"
-    rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
+    if [ -z "$existing" ]; then
+        rm -f "$GATEWAY_SOCKET" "$PUBLIC_SOCKET" "$INTERNAL_SOCKET" 2>/dev/null || true
+    fi
     FNAB_HOME="$DATA_DIR" \
     FNAB_SOCKET="$INTERNAL_SOCKET" \
     FNAB_PUBLIC_SOCKET="$PUBLIC_SOCKET" \
@@ -107,9 +179,18 @@ start_process() {
     echo "$child" > "$PID_FILE"
     i=0
     while [ $i -lt 900 ]; do
+        # A stop intent arriving during startup wins: stop the new child
+        # instead of declaring success over the queued stop.
+        if [ -e "$STOP_REQUESTED" ]; then
+            rm -f "$WATCHDOG_ENABLED"
+            terminate_child "$child"
+            rm -f "$PID_FILE" "$BRIDGE_PID_FILE"
+            fail "stop requested during start; bridge stopped"
+            return 1
+        fi
         # bridge.pid is published only after the TCP bind succeeds.
         if [ -S "$PUBLIC_SOCKET" ] && [ -S "$GATEWAY_SOCKET" ] &&
-            [ "$(cat "$DATA_DIR/bridge.pid" 2>/dev/null)" = "$child" ]; then
+            [ "$(cat "$BRIDGE_PID_FILE" 2>/dev/null)" = "$child" ]; then
             log_msg "running (pid=$child)"
             start_watchdog
             return 0
@@ -131,55 +212,98 @@ start_process() {
         done
         if kill -0 "$child" 2>/dev/null; then
             rm -f "$WATCHDOG_ENABLED"
+            if [ -n "$existing" ] && kill -0 "$existing" 2>/dev/null && pid_is_bridge "$existing"; then
+                echo "$existing" > "$BRIDGE_PID_FILE"
+            fi
             fail "bridge termination timed out (pid=$child)"
             return 1
         fi
     fi
     wait "$child"
     if [ "$?" = 98 ]; then
+        if [ -n "$existing" ] && kill -0 "$existing" 2>/dev/null && pid_is_bridge "$existing"; then
+            echo "$existing" > "$PID_FILE"
+            echo "$existing" > "$BRIDGE_PID_FILE"
+            fail "服务端口 ${FNAB_REMOTE_PORT:-18770} 已被占用（已有 bridge pid=$existing 在运行），请释放端口后重新启动应用"
+            return 1
+        fi
         rm -f "$PID_FILE" "$WATCHDOG_ENABLED"
         fail "服务端口 ${FNAB_REMOTE_PORT:-18770} 已被占用，请释放端口后重新启动应用"
         return 1
     fi
     log_msg "start failed; recent log:"
     tail -n 30 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do log_msg "  $line"; done
+    if [ -n "$existing" ] && kill -0 "$existing" 2>/dev/null && pid_is_bridge "$existing"; then
+        echo "$existing" > "$PID_FILE"
+        echo "$existing" > "$BRIDGE_PID_FILE"
+        fail "bridge failed to start (keeping live existing bridge pid=$existing; see $LOG_FILE)"
+        return 1
+    fi
     rm -f "$PID_FILE"
     fail "bridge failed to start (see $LOG_FILE)"
     return 1
 }
 
 pid_is_watchdog() {
-    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
     [ -r "/proc/$1/cmdline" ] || return 1
+    # B-I5: argv alone is forgeable, so the watchdog also carries a random
+    # token (0600 file) that must match its argv. Without a token file an
+    # old-format watchdog is deliberately not recognised: after an upgrade
+    # it will not be killed by stop, and it exits on its own once the
+    # enabled flag is removed. Even if stop->start recreates the flag within
+    # 15s, watchdog-start verifies watchdog.pid and token, so an old watchdog
+    # cannot launch a duplicate bridge.
+    [ -r "$WATCHDOG_TOKEN_FILE" ] || return 1
+    local token
+    token=$(head -n 1 "$WATCHDOG_TOKEN_FILE" 2>/dev/null | tr -d '[:space:]')
+    [ -n "$token" ] || return 1
     local -a argv
     [[ /proc/$1/exe -ef /proc/$$/exe ]] || return 1
     mapfile -d '' -t argv < "/proc/$1/cmdline" || return 1
-    [[ "${argv[1]}" == -c && "${argv[3]}" == _ && "${argv[5]}" == "$WATCHDOG_ENABLED" &&
-       "${argv[6]}" == "$PID_FILE" && "${argv[8]}" == "$APP_DIR/src/bridge/main.mjs" ]]
+    [[ "${#argv[@]}" == 10 && "${argv[1]}" == -c && "${argv[3]}" == _ &&
+       "${argv[4]}" == "$SCRIPT_DIR/$(basename -- "$0")" &&
+       "${argv[5]}" == "$WATCHDOG_ENABLED" && "${argv[6]}" == "$PID_FILE" &&
+       "${argv[8]}" == "$APP_DIR/src/bridge/main.mjs" && "${argv[9]}" == "$token" ]]
 }
 
 start_watchdog() {
     # Z10: the bridge should never stay down after an unexpected exit. A tiny
     # background loop restarts it when the pid disappears (stop removes the
     # enabled flag first so a deliberate stop is not undone).
+    # Re-check stop.requested before creating watchdog.enabled so a stop that
+    # timed out on lifecycle.lock does not leave a spinning watchdog behind.
+    if [ -e "$STOP_REQUESTED" ]; then
+        rm -f "$WATCHDOG_ENABLED"
+        return 0
+    fi
     : > "$WATCHDOG_ENABLED"
     if [ -r "$WATCHDOG_FILE" ]; then
         old=$(head -n 1 "$WATCHDOG_FILE" 2>/dev/null | tr -d '[:space:]')
         pid_is_watchdog "$old" && kill -0 "$old" 2>/dev/null && return 0
     fi
+    local token
+    token="$(head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 2>/dev/null | tr -d '[:space:]')"
+    if [ -z "$token" ]; then
+        token="$$-$(date +%s)-$RANDOM-$RANDOM"
+    fi
+    [ -L "$WATCHDOG_TOKEN_FILE" ] && rm -f "$WATCHDOG_TOKEN_FILE"
+    ( umask 077; printf '%s\n' "$token" > "$WATCHDOG_TOKEN_FILE" ) || return 1
+    chmod 600 "$WATCHDOG_TOKEN_FILE" || return 1
     nohup bash -c '
         self="$1"; flag="$2"; pidfile="$3"; log="$4"
         while [ -f "$flag" ]; do
             sleep 15
             [ -f "$flag" ] || break
+            "$self" secure-dirs >/dev/null 2>&1 || true
             pid=$(head -n 1 "$pidfile" 2>/dev/null | tr -d "[:space:]")
-            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && tr "\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -Fq "$5"; then
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && "$self" is-bridge "$pid" >/dev/null 2>&1; then
                 continue
             fi
             echo "$(date "+%Y-%m-%d %H:%M:%S") - watchdog: bridge not running, restarting" >> "$log"
             "$self" watchdog-start "$$" >> "$log" 2>&1 || true
         done
-    ' _ "$SCRIPT_DIR/$(basename -- "$0")" "$WATCHDOG_ENABLED" "$PID_FILE" "$LOG_FILE" "$APP_DIR/src/bridge/main.mjs" 9>&- </dev/null >/dev/null 2>&1 &
+    ' _ "$SCRIPT_DIR/$(basename -- "$0")" "$WATCHDOG_ENABLED" "$PID_FILE" "$LOG_FILE" "$APP_DIR/src/bridge/main.mjs" "$token" 9>&- </dev/null >/dev/null 2>&1 &
     echo $! > "$WATCHDOG_FILE"
 }
 
@@ -190,6 +314,7 @@ stop_watchdog() {
         pid_is_watchdog "$wd" && kill "$wd" 2>/dev/null || true
         rm -f "$WATCHDOG_FILE"
     fi
+    rm -f "$WATCHDOG_TOKEN_FILE"
 }
 
 stop_process() {
@@ -198,11 +323,17 @@ stop_process() {
         pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             if ! pid_is_bridge "$pid"; then
+                if cmdline_has_main "$pid"; then
+                    # Looks like our bridge but identity failed: never
+                    # silently orphan it by deleting the pid file.
+                    fail "pid=$pid references the bridge entry but identity check failed; keeping $PID_FILE, manual intervention required（请人工处理）"
+                    return 1
+                fi
                 log_msg "pid=$pid does not look like our bridge; leaving it alone"
             else
                 log_msg "stopping pid=$pid"
                 kill -TERM "$pid" 2>/dev/null
-            i=0
+                i=0
                 while kill -0 "$pid" 2>/dev/null && [ $i -lt 60 ]; do
                     sleep 0.1
                     i=$((i + 1))
@@ -222,29 +353,63 @@ stop_process() {
     return 0
 }
 
+# Internal helpers for the watchdog loop (strict identity, mode repair).
+case "$1" in
+    is-bridge)
+        pid_is_bridge "$2"
+        exit $?
+        ;;
+    secure-dirs)
+        secure_socket_dirs
+        exit $?
+        ;;
+esac
+
+# B-I6: record stop intent before taking the lock so a flock timeout does
+# not lose the stop: the watchdog flag is already gone and a queued
+# watchdog-start will see stop.requested and exit.
+if [ "$1" = stop ]; then
+    rm -f "$WATCHDOG_ENABLED"
+    [ -L "$STOP_REQUESTED" ] && rm -f "$STOP_REQUESTED"
+    printf '%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$STOP_REQUESTED" 2>/dev/null || true
+    chmod 600 "$STOP_REQUESTED" 2>/dev/null || true
+fi
+
 # Serialize lifecycle changes. A queued watchdog must still own its flag
 # after taking the lock. Neither long-lived child inherits descriptor 9.
 case "$1" in
     start|stop|restart|watchdog-start)
-        exec 9>"$DATA_DIR/lifecycle.lock" || exit 1
-        flock -w 110 9 || exit 1
+        lock_file="$DATA_DIR/lifecycle.lock"
+        # Never follow a planted symlink (exec > would truncate its target);
+        # unlink the link itself and create a plain file instead.
+        if [ -L "$lock_file" ]; then
+            rm -f -- "$lock_file" || { fail "Cannot remove lifecycle.lock symlink: $lock_file"; exit 1; }
+        fi
+        if [ -d "$lock_file" ]; then
+            rmdir -- "$lock_file" 2>/dev/null || {
+                fail "lifecycle.lock is a non-empty directory ($lock_file); remove it manually and retry"
+                exit 1
+            }
+        fi
+        exec 9>"$lock_file" || exit 1
+        flock -w 110 9 || { fail "timed out waiting for lifecycle lock"; exit 1; }
         ;;
 esac
 case "$1" in
     watchdog-start)
+        [ -e "$STOP_REQUESTED" ] && exit 0
         [ -f "$WATCHDOG_ENABLED" ] && [ "$(cat "$WATCHDOG_FILE")" = "$2" ] &&
             pid_is_watchdog "$2" || exit 0
-        start_process
+        start_process watchdog
         ;;
     start)
-        start_process
+        start_process explicit
         ;;
     stop)
         stop_process
         ;;
     restart)
-        stop_process
-        start_process
+        stop_process && start_process explicit
         ;;
     status)
         if is_running; then
@@ -258,3 +423,4 @@ case "$1" in
         exit 1
         ;;
 esac
+exit $?

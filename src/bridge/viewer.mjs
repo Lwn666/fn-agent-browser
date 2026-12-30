@@ -141,7 +141,8 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       const sid = msg.params && msg.params.sessionId;
       if (sid) {
         const entry = sessionBySid.get(sid);
-        if (entry) forget(entry.targetId);
+        // Chrome already detached this session; do not detach it again.
+        if (entry) forget(entry.targetId, { detach: false });
       }
     }
   });
@@ -203,7 +204,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     await startScreencast(entry).catch(() => {});
   }
 
-  function forget(targetId) {
+  function forget(targetId, { detach = true } = {}) {
     const entry = sessions.get(targetId);
     if (entry) {
       clearTimeout(entry.idle);
@@ -211,9 +212,25 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       sessionBySid.delete(entry.sessionId);
       for (const resolve of entry.waiters) resolve(null);
       entry.waiters.clear();
+      // N10-C1: dropping the local entry without detaching leaks the CDP
+      // session in Chrome; every forget path must release it (the
+      // detachedFromTarget event path opts out, Chrome already did).
+      if (detach && entry.sessionId) {
+        try {
+          Promise.resolve(entry.hub.send("Target.detachFromTarget", { sessionId: entry.sessionId })).catch(() => {});
+        } catch { /* session already gone */ }
+      }
     }
     sessions.delete(targetId);
     layouts.delete(targetId);
+  }
+
+  // N10-C1: a Fetch policy failure keeps the entry so the next poll retries
+  // on the same session (with backoff, see ensurePolicy) instead of
+  // attaching a fresh session every ~900ms. Any other failure means the
+  // session is dead: forget it and detach.
+  function forgetUnlessPolicy(targetId, error) {
+    if (!error || !error.policyFailed) forget(targetId);
   }
 
   function activeTarget(space) {
@@ -244,7 +261,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     try {
       entry = await attach(targetId, space.profileId);
     } catch (error) {
-      forget(targetId);
+      forgetUnlessPolicy(targetId, error);
       return { error: `frame capture failed: ${(error && error.message) || error}`, status: 502 };
     }
     watch(entry);
@@ -522,7 +539,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
           return { error: `unsupported input type: ${event.type}`, status: 400 };
       }
     } catch (error) {
-      forget(targetId);
+      forgetUnlessPolicy(targetId, error);
       return { error: `input failed: ${(error && error.message) || error}`, status: 502 };
     }
   }
@@ -558,7 +575,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       );
       return { editable: !!(result && result.result && result.result.value) };
     } catch (error) {
-      forget(targetId);
+      forgetUnlessPolicy(targetId, error);
       return { error: `focus check failed: ${(error && error.message) || error}`, status: 502 };
     }
   }
@@ -616,7 +633,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       const text = result && result.result ? String(result.result.value || "") : "";
       return { ok: true, text };
     } catch (error) {
-      forget(targetId);
+      forgetUnlessPolicy(targetId, error);
       return { error: `selection failed: ${(error && error.message) || error}`, status: 502 };
     }
   }
@@ -702,7 +719,8 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
         layouts.delete(targetId);
         if (result.errorText) return { error: result.errorText, status: 502 };
         return { ok: true };
-      } catch {
+      } catch (error) {
+        forgetUnlessPolicy(targetId, error);
         return { error: "无法打开网址", status: 502 };
       }
     }
@@ -729,7 +747,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       layouts.delete(targetId);
       return { ok: true };
     } catch (error) {
-      forget(targetId);
+      forgetUnlessPolicy(targetId, error);
       return { error: `navigation failed: ${(error && error.message) || error}`, status: 502 };
     }
   }
@@ -755,14 +773,63 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     return { ok: true };
   }
 
+  // N10-C1: mark Fetch policy failures so callers keep (and reuse) the
+  // session instead of forgetting it and leaking a fresh CDP session on
+  // every poll. The first two retries are immediate; from the third
+  // consecutive failure the retry backs off exponentially (cap ~15s) and
+  // polls inside the backoff window fail without touching CDP. After 10
+  // consecutive failures the session is forgotten and detached so a fresh
+  // session can be attached.
+  function policyError(error) {
+    const marked = error instanceof Error
+      ? error
+      : new Error(String((error && error.message) || error || "Fetch policy update failed"));
+    marked.policyFailed = true;
+    return marked;
+  }
+
+  const DEAD_SESSION_ERROR = /Session with given id not found|Target closed|No target with given id|Target has been closed|Session closed|Inspector\.targetCrashed/i;
+
+  function isDeadSessionError(error) {
+    const message = String((error && error.message) || error || "");
+    return DEAD_SESSION_ERROR.test(message);
+  }
+
+  function notePolicyFailure(entry, error) {
+    const marked = policyError(error);
+    entry.policyFailures = (entry.policyFailures || 0) + 1;
+    entry.policyError = marked;
+    // Explicit dead-session errors cannot recover on the same session;
+    // forget and detach immediately instead of waiting out 10 backoff rounds.
+    if (isDeadSessionError(error) || entry.policyFailures >= 10) {
+      forget(entry.targetId);
+    } else if (entry.policyFailures > 2) {
+      entry.policyRetryAt = Date.now() + Math.min(15000, 500 * 2 ** (entry.policyFailures - 3));
+    }
+    return marked;
+  }
+
   async function ensurePolicy(entry) {
     while (sessions.get(entry.targetId) === entry) {
       if (!entry.policyPending) {
         const enable = !isLoopbackAllowed();
-        if (enable === !!entry.intercepting) return entry;
+        if (enable === !!entry.intercepting) {
+          entry.policyFailures = 0;
+          entry.policyRetryAt = 0;
+          entry.policyError = null;
+          return entry;
+        }
+        if (entry.policyRetryAt && entry.policyRetryAt > Date.now()) {
+          throw policyError(entry.policyError || new Error("Fetch policy update failed; backing off"));
+        }
         entry.policyPending = entry.hub.send(enable ? "Fetch.enable" : "Fetch.disable",
           enable ? { patterns: fetchPatterns() } : {}, entry.sessionId)
-          .then(() => { entry.intercepting = enable; })
+          .then(() => {
+            entry.intercepting = enable;
+            entry.policyFailures = 0;
+            entry.policyRetryAt = 0;
+            entry.policyError = null;
+          }, (error) => { throw notePolicyFailure(entry, error); })
           .finally(() => { entry.policyPending = null; });
       }
       await entry.policyPending;
@@ -778,7 +845,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
   // Z11: reset only one profile's screencast sessions.
   function reset(profileId) {
     if (!profileId) {
-      for (const id of sessions.keys()) forget(id);
+      for (const id of [...sessions.keys()]) forget(id);
       attaching.clear();
       layouts.clear();
       sessionBySid.clear();

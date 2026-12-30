@@ -1,0 +1,38 @@
+[
+  {
+    "items": [
+      {
+        "helpText": "升级会保留应用数据目录 @appdata/fn-agent-browser 中的授权用户、远程令牌、操作日志与浏览器 Profile（登录态与 Cookie），原授权和设置继续有效。",
+        "type": "tips"
+      },
+      {
+        "field": "wizard_terms_consent",
+        "helpText": "请先阅读《用户协议》与《隐私说明》（应用帮助及随包 docs/TERMS.md、docs/PRIVACY.md，生效日期 2026-12-30）。选择「同意」即表示你已阅读并接受上述协议与说明；选择「不同意」将无法继续升级。",
+        "initValue": "disagree",
+        "label": "用户协议与隐私说明",
+        "options": [
+          {
+            "label": "我已阅读并同意《用户协议》与《隐私说明》",
+            "value": "agree"
+          },
+          {
+            "label": "不同意（将无法继续升级）",
+            "value": "disagree"
+          }
+        ],
+        "rules": [
+          {
+            "message": "请选择是否同意《用户协议》与《隐私说明》",
+            "required": true
+          },
+          {
+            "message": "需阅读并同意《用户协议》与《隐私说明》后才能继续升级",
+            "pattern": "^agree$"
+          }
+        ],
+        "type": "radio"
+      }
+    ],
+    "stepTitle": "升级 Agent 浏览器"
+  }
+]

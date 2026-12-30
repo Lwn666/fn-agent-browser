@@ -393,7 +393,7 @@
     background: var(--panel);
     box-shadow: var(--shadow-xs), 0 0 0 2px var(--accent-soft);
   }
-  .omnibox .lock { width: 13px; height: 13px; color: var(--faint); flex: none; }
+  .omnibox .addr-ico { width: 13px; height: 13px; color: var(--faint); flex: none; }
   #address {
     flex: 1; width: 0; min-width: 0; height: 100%; padding: 0;
     border: 0; border-radius: 0; background: transparent;
@@ -1332,7 +1332,6 @@
   <symbol id="i-takeover" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-handback" viewBox="0 0 24 24"><path d="M8.5 14L4 9.5 8.5 5"/><path d="M4.5 9.5h10a4.75 4.75 0 0 1 0 9.5h-2"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.1 5.6.8-4 4 .9 5.6-5-2.6-5 2.6.9-5.6-4-4 5.6-.8z"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -1385,7 +1384,7 @@
     </div>
     <div class="omnibox-wrap">
       <div class="omnibox">
-        <svg class="lock ico" aria-hidden="true"><use href="#i-globe"/></svg>
+        <svg class="addr-ico ico" aria-hidden="true"><use href="#i-globe"/></svg>
         <input id="address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="当前网址" placeholder="输入网址或 IP 地址，回车直达">
         <button type="button" class="omni-act" id="favQuickBtn" aria-label="收藏当前页" title="收藏当前页"><svg class="ico ico-sm"><use id="favQuickIcon" href="#i-star"/></svg></button>
         <button type="button" class="omni-act" id="addrReloadMobile" aria-label="刷新" title="刷新"><svg class="ico" style="width:14px;height:14px;"><use href="#i-reload"/></svg></button>
@@ -3513,12 +3512,26 @@
     var current = tab && /^https?:\/\//i.test(tab.url) ? tab.url.split(/[?#]/)[0] : "";
     shelf = { spaceId: space.id, targetId: currentTarget(space), scope: space.libraryScope, list: "favorites" };
     showDialog("library", "libraryClose");
+    if ($("libraryTabs")) {
+      Array.from($("libraryTabs").querySelectorAll("[data-list]")).forEach(function (b) {
+        b.setAttribute("aria-pressed", b.dataset.list === "favorites");
+      });
+    }
     $("libraryBody").textContent = "正在读取…";
     var ctx = shelf;
     libraryRequest(ctx, { action: "read" }).then(function (data) {
       if (shelf !== ctx) return;
       shelf.data = data;
-      libraryEdit(undefined, current);
+      // A library tab clicked while this read was in flight (its onclick is
+      // left over from a previous drawLibrary) must not retarget the
+      // favorite editor: restore the list, tab highlight, and pass it explicitly.
+      shelf.list = "favorites";
+      if ($("libraryTabs")) {
+        Array.from($("libraryTabs").querySelectorAll("[data-list]")).forEach(function (b) {
+          b.setAttribute("aria-pressed", b.dataset.list === "favorites");
+        });
+      }
+      libraryEdit(undefined, current, "favorites");
     }).catch(function (e) { if (shelf === ctx) $("libraryError").textContent = e.message; });
   });
 
@@ -3787,12 +3800,16 @@
     if (n < 1048576) return Math.round(n / 1024) + " KiB";
     return (n / 1048576).toFixed(2) + " MiB";
   }
-  function libraryEdit(item, current) {
+  function libraryEdit(item, current, listOverride) {
+    // Capture the target list now: shelf.list may be changed by a tab click
+    // while the editor is open (or before favQuick data arrived), and the
+    // title/save must keep writing to the list this editor was opened for.
+    var list = listOverride || shelf.list;
     var root = $("libraryBody");
     root.replaceChildren();
     var form = libraryElement(root, "form");
     form.className = "lib-form";
-    libraryElement(form, "h3", (item ? "编辑" : "添加") + (shelf.list === "favorites" ? "收藏" : "快捷入口"));
+    libraryElement(form, "h3", (item ? "编辑" : "添加") + (list === "favorites" ? "收藏" : "快捷入口"));
     var name = libraryInput(form, "名称（默认使用主机名）", item && item.name);
     name.maxLength = 60;
     var url = libraryInput(form, "网址或 IP 地址", item ? item.url : current);
@@ -3805,7 +3822,7 @@
     libraryElement(row, "button", "保存").className = "primary";
     form.onsubmit = function (e) {
       e.preventDefault();
-      updateLibrary({ action: "save", list: shelf.list, id: item && item.id, name: name.value, url: url.value });
+      updateLibrary({ action: "save", list: list, id: item && item.id, name: name.value, url: url.value });
     };
     (current || item ? name : url).focus();
   }
@@ -4086,7 +4103,13 @@
     $("libraryError").textContent = "";
     Array.from($("libraryTabs").querySelectorAll("[data-list]")).forEach(function (b) {
       b.setAttribute("aria-pressed", b.dataset.list === list);
-      b.onclick = function () { shelf.list = b.dataset.list; shelf.managing = false; drawLibrary(); };
+      b.onclick = function () {
+        // Tab handlers survive from a previous drawLibrary; while a fresh
+        // shelf is still loading (no data yet) a click must not retarget
+        // shelf.list away from the list the pending response belongs to.
+        if (!shelf || !shelf.data) return;
+        shelf.list = b.dataset.list; shelf.managing = false; drawLibrary();
+      };
     });
     if (list === "files") return filePanel(root, shelf);
     function entryRow(parent, item, opts) {
@@ -4105,7 +4128,7 @@
       if (item.at) libraryElement(line, "span", libClock(item.at, !!history)).className = "row-time";
       if (!opts.recent) {
         if (!history) {
-          var editBtn = libraryElement(line, "button", null, function () { libraryEdit(item); });
+          var editBtn = libraryElement(line, "button", null, function () { libraryEdit(item, undefined, list); });
           editBtn.className = "row-ico-btn";
           editBtn.title = "编辑";
           editBtn.setAttribute("aria-label", "编辑");
@@ -4146,7 +4169,7 @@
       mngBtn.type = "button";
       mngBtn.className = "text-btn" + (shelf.managing ? " accent" : "");
       mngBtn.innerHTML = libIcon("i-edit") + (shelf.managing ? "完成" : "管理");
-      var addBtn = libraryElement(acts, "button", null, function () { libraryEdit(undefined, ""); });
+      var addBtn = libraryElement(acts, "button", null, function () { libraryEdit(undefined, "", list); });
       addBtn.type = "button";
       addBtn.className = "libAdd";
       addBtn.innerHTML = libIcon("i-plus") + "添加";
@@ -4167,7 +4190,7 @@
         if (shelf.managing) {
           var mRow = libraryElement(wrap, "div");
           mRow.className = "tile-manage";
-          libraryElement(mRow, "button", "编辑", function () { libraryEdit(item); });
+          libraryElement(mRow, "button", "编辑", function () { libraryEdit(item, undefined, list); });
           var dBtn = libraryElement(mRow, "button", "删除", function () {
             showConfirm("删除「" + (item.name || item.url) + "」？", function () {
               updateLibrary({ action: "delete", list: list, id: item.id });
@@ -4176,7 +4199,7 @@
           dBtn.className = "danger";
         }
       });
-      var addTile = libraryElement(grid, "button", null, function () { libraryEdit(undefined, ""); });
+      var addTile = libraryElement(grid, "button", null, function () { libraryEdit(undefined, "", list); });
       addTile.className = "tile";
       addTile.innerHTML = '<span class="tile-ico c-add">' + libIcon("i-plus") + '</span><span class="tile-label">添加入口</span>';
 
@@ -4258,7 +4281,7 @@
     var favAdd = libraryElement(fHead, "button", null, function () {
       var space = selectedSpace(), tab = space.tabs.find(function (t) { return t.targetId === shelf.targetId; });
       var current = tab && /^https?:\/\//i.test(tab.url) ? tab.url.split(/[?#]/)[0] : "";
-      libraryEdit(undefined, current);
+      libraryEdit(undefined, current, list);
     });
     favAdd.className = "libAdd";
     favAdd.innerHTML = libIcon("i-star") + "收藏当前页";
