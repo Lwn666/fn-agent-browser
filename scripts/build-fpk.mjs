@@ -62,7 +62,12 @@ function dirSize(dir) {
 export function parseBuild(args, env = {}, warn = console.warn) {
   let mode = "debug";
   let modeSeen = false;
-  let acceptRisk = env.FNAB_ACCEPT_REDISTRIBUTION_RISK === "1";
+  // Same acceptance values as FNAB_STORE_CHECK (1/true); any other non-empty
+  // value is a configuration error, not a silent "no".
+  const riskEnv = env.FNAB_ACCEPT_REDISTRIBUTION_RISK ?? "";
+  if (!["", "1", "true"].includes(riskEnv))
+    throw new Error("Invalid FNAB_ACCEPT_REDISTRIBUTION_RISK (expected 1 or true)");
+  let acceptRisk = ["1", "true"].includes(riskEnv);
   for (const arg of args) {
     if (arg === "--accept-redistribution-risk") {
       acceptRisk = true;
@@ -87,14 +92,62 @@ export function parseBuild(args, env = {}, warn = console.warn) {
   return mode;
 }
 
-export function checkInputs(dir) {
+// Signing/secret material must never enter package inputs, including
+// backup forms (a.pem~, a.key-, "a.key ") and well-known secret filenames.
+// Keep in sync with is_signing_material() in check-payload.py.
+const SIGNING_EXT = /\.(key|pem|pfx|p12|crt|csr|der|p8|jks|keystore|cer|pkcs8|ppk|asc|gpg|pkcs12|p7b)(\.|$|[~\- ])/i;
+const SIGNING_NAMES = new Set([
+  "id_rsa", "id_ed25519", "id_ecdsa", "id_ecdsa_sk", "id_ed25519_sk", "id_xmss",
+  "credentials", "credentials.json",
+]);
+
+export function isSigningMaterialName(name) {
+  const lower = name.toLowerCase();
+  const stripped = lower.replace(/[~\- ]+$/, "");
+  if (SIGNING_NAMES.has(lower) || SIGNING_NAMES.has(stripped)) return true;
+  if (stripped === ".env" || lower.startsWith(".env.")) return true;
+  return SIGNING_EXT.test(name) || SIGNING_EXT.test(stripped);
+}
+
+// allowHardlinksIn lists relative subtrees exempt from the hardlink ban
+// ("" exempts the whole tree). vendor/chromium is staged with cp -al, so
+// its files legitimately have nlink > 1; everywhere else a hardlink could
+// smuggle host file contents into the package. Signing-material and link
+// checks still cover exempt subtrees.
+export function checkInputs(dir, { allowHardlinksIn = [] } = {}) {
   if (!lstatSync(dir).isDirectory()) throw new Error("Unsafe package directory");
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if ((!entry.isFile() && !entry.isDirectory()) ||
-        /\.(key|pem|pfx|p12|crt|csr|der|p8|jks|keystore|cer|pkcs8)(\.|$)/i.test(entry.name))
-      throw new Error("Links and signing material forbidden in package inputs: " + entry.name);
-    if (entry.isDirectory()) checkInputs(path.join(dir, entry.name));
+  const exempt = allowHardlinksIn.map(p => p.replace(/\/+$/, ""));
+  const walk = (current, rel) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const childRel = rel ? rel + "/" + entry.name : entry.name;
+      if ((!entry.isFile() && !entry.isDirectory()) || isSigningMaterialName(entry.name))
+        throw new Error("Links and signing material forbidden in package inputs: " + childRel);
+      if (entry.isDirectory()) {
+        walk(path.join(current, entry.name), childRel);
+      } else if (!exempt.some(p => p === "" || childRel === p || childRel.startsWith(p + "/")) &&
+          lstatSync(path.join(current, entry.name)).nlink > 1) {
+        throw new Error("Hard-linked file forbidden in package inputs: " + childRel);
+      }
+    }
+  };
+  walk(dir, "");
+}
+
+// Root package inputs are read directly during the build; require plain
+// regular files so a FIFO/device/link cannot hang or redirect the build.
+// .build/credits.html is generated when absent, so it is only checked when
+// present.
+export function checkRootInputFiles(dir) {
+  for (const name of ["fnab-mcp.mjs", "LICENSE", "README.md", "BUILD.md"]) {
+    let st;
+    try { st = lstatSync(path.join(dir, name)); }
+    catch { throw new Error("Missing package input file: " + name); }
+    if (!st.isFile()) throw new Error("Package input must be a regular file: " + name);
   }
+  let credits = null;
+  try { credits = lstatSync(path.join(dir, ".build/credits.html")); } catch { /* generated later */ }
+  if (credits && !credits.isFile())
+    throw new Error("Package input must be a regular file: .build/credits.html");
 }
 
 function main() {
@@ -106,8 +159,10 @@ function main() {
     if (lstatSync(path.join(root, name), { throwIfNoEntry:false })?.isSymbolicLink())
       throw new Error("Linked package input: " + name);
   }
+  checkRootInputFiles(root);
   for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium", "skill", "docs", "licenses",
-    "vendor/ego-lite/package/ego-browser/node_modules/acorn"]) checkInputs(path.join(root, dir));
+    "vendor/ego-lite/package/ego-browser/node_modules/acorn"])
+    checkInputs(path.join(root, dir), dir === "vendor/chromium" ? { allowHardlinksIn: [""] } : undefined);
   if (lstatSync(path.join(root, ".build/credits.html"), { throwIfNoEntry:false })?.isSymbolicLink())
     throw new Error("Linked credits file");
   const manifest = readFileSync(path.join(root, "fpk/manifest"), "utf8");
@@ -235,7 +290,7 @@ function main() {
   run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin"), path.join(app, "licenses"), path.join(app, "docs")]);
   run("chmod", ["+x", path.join(app, "bin/fn-agent-browser"), path.join(app, "src/fpk/peercred-proxy.py")]);
 
-  checkInputs(stage);
+  checkInputs(stage, { allowHardlinksIn: ["app/vendor/chromium"] });
   const outputDir = path.join(dist, mode);
   mkdirSync(outputDir, { recursive: true });
   const out = path.join(root, ".build/fn-agent-browser.fpk");

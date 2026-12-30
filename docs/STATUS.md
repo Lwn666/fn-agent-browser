@@ -1,21 +1,14 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-29（1.2.12 及更早的段落为历史记录）
+更新时间：2026-12-30（现行指令在前并标「现行」；历史记录段之后只放历史，1.2.12 及更早的段落为历史记录）
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.47**，待真机验收，预期签名构建路径为 `dist/signed/fn-agent-browser-1.2.47-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.47-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
+- 当前版本 **1.2.47**（候选版，尚待 fnOS 真机验收；同版本号多包以提交与包 SHA-256 区分），预期签名构建路径为 `dist/signed/fn-agent-browser-1.2.47-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.47-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
 - 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.47）
-- 复审基线为 c119386，见 [复审结果和待验项](QA-1247-review.md)。实际交付以提交和包摘要为准。
+- 复审基线为 9379ba1，见 [复审结果和待验项](QA-1247-review.md)。实际交付以提交和包摘要为准。
 
-## 历史记录（以下安装、待办与界面描述仅适用于当时的版本）
-
-- 1.2.12：补安装引导 wizard/install 与卸载向导 wizard/uninstall（保留/删除数据），uninstall_init 停服务、uninstall_callback 按选择清理数据；1.2.11 处理了 1914 报告附带观察（跨宿主迟到回答串线等），已安装。
-- 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
-- 交付判定：有对应版本的签名包、`应用目录 version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
-- 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
-
-## 怎么装/重启（开发侧）
+## 现行指令：怎么装/重启（开发侧）
 
 > **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/signed/fn-agent-browser-1.2.47-signed-local.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
 
@@ -29,11 +22,19 @@ sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，�
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 ```
 
-## 接入
+## 现行指令：接入
 
 - 本机：`/usr/local/bin/fn-agent-browser nodejs <<'JS' … JS`（uid 白名单，设置页「本机授权」）
 - 远程：`fn-agent-browser nodejs --remote <NAS>:18770 --token fnab_...`，或单文件 `remote-client.mjs`
 - 远程截图：远程调用方 `page.screenshot()` 默认返回 base64；显式传 `path`（`globalThis.EGO_BROWSER_OUTPUT_DIR` 内）则写文件并返回路径
+
+## 历史记录（以下安装、待办与界面描述仅适用于当时的版本）
+
+- 1.2.12：补安装引导 wizard/install 与卸载向导 wizard/uninstall（保留/删除数据），uninstall_init 停服务、uninstall_callback 按选择清理数据；1.2.11 处理了 1914 报告附带观察（跨宿主迟到回答串线等），已安装。
+- 1.2.8 复验（1923 报告）：Z14/Z15 复验通过，无新发现、无回归；Z10/Z11 在 1.2.8 私有实例复测仍成立。Z8 结论不变（远程 total 只算自己的空间）。`docs/QA.md`（QA 独立版，§9 结果表分「开发自测 / 内测结果」两列）、`docs/6-mcp.md`（MCP 接入）。
+- 交付判定：有对应版本的签名包、`应用目录 version.txt` 等于该版本、仓库工作区干净、`run/bridge.sock` 存在。
+- 测试报告：由维护者按轮次记录（内部流程，不在仓库内）。
+- 1.2.13–1.2.46 在本文件无逐版记录；该区间版本变化见 `docs/RELEASE.md` 的历史版本段，不要据本文件历史段推断现行行为。
 
 ## 1.0.20 已完成（对应报告勾选）
 
@@ -312,13 +313,15 @@ sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
 - 安装版 1.2.12 实测：`dist/fn-agent-browser-1.2.12.fpk` 含 `wizard/install`、`wizard/uninstall`；安装后 `/var/apps/fn-agent-browser/wizard/{install,uninstall}` 存在且为最新内容；`fn-agent-browser --version`/bridgeInfo 均为 1.2.12、运行正常；appcenter-cli uninstall 现在提示「Failed to uninstall ..., please uninstall it from Web UI.」（说明卸载向导已生效，需在 Web/App 应用中心里选保留/删除数据）；用假数据目录直接跑安装版 `uninstall_callback`：keep 保留全部文件（含隐藏文件）、delete 清空目录
 - 注意：因为有了 `wizard/uninstall`，`appcenter-cli uninstall` 不能再非交互卸载；开发侧换包可用 Web UI 卸载（可选保留/删除数据）后 `install-fpk`，或直接 `install-fpk` 覆盖升级
 
-## 已知未完成（按报告优先级）
+## 已知未完成（现行口径，2026-12-30）
 
-- G20 签名打包（需飞牛开发者中心证书；`--nosign` 仅本地内测）
-- G18/T1 真机验收（需用户手机）
-- T2/T3/T4 复测（多令牌隔离、重启后 Profile 持久、回环开关）——待测试对话
-- 上架素材截图（需真机）
+- 签名打包需飞牛开发者中心证书；`--nosign` 仅本地调试，不能替代签名包或商店候选包。商店候选须显式确认再分发风险后构建，仍须签名与真机验收。
+- fnOS 真机验收待做：网关 socket 组归属、flock/管理器超时、同意向导、NODE_BIN 变化后 stop、viewer 策略失败不累积 session、UI v1 视觉（胶囊标签/毛玻璃底栏/首页九宫格/双卡文件管理，桌面+手机、深浅色），清单见 `docs/QA.md`、`docs/BETA.md`。
+- 多令牌隔离、重启后 Profile 持久、回环开关等复测随真机验收一并完成。
+- 上架素材截图需真机拍摄。
 
-## 手机端功能速查（1.2.44）
+## 手机端功能速查（1.2.44，历史）
+
+> 历史界面描述，仅适用于 1.2.44 当时版本；现行 UI v1 以真机验收为准（胶囊标签、毛玻璃底栏、首页九宫格、双卡文件管理，见 `docs/QA.md` / `docs/BETA.md` 视觉验收项）。
 
 顶部为空间选择、状态徽标（控制方名称在徽标提示中）与「接管/交还」按钮；底栏为 键盘 / 回车 / 退格 / 指针 / 更多 5 个按钮；设置页为 授权 / 令牌 / 安全 / 资源 / 日志 / 关于；日志为 NAS 本地时间并显示 Agent 名与空间名。

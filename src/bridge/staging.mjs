@@ -3,20 +3,58 @@ import path from "node:path";
 import { lstat, mkdir, mkdtemp, open, readlink, readdir, rm } from "node:fs/promises";
 import { writeJsonLine } from "../shared/ndjson.mjs";
 
+// I-A5: when the staging directory cannot be trusted/created, the bridge
+// still starts with uploads disabled instead of dying wholesale. snapshot
+// and receive explain the outage and point at the recovery steps;
+// revoke/policyChanged/stop are no-ops so shutdown paths stay simple.
+export function createDisabledStaging(reason) {
+  const detail = String((reason && reason.message) || reason || "staging directory unavailable");
+  const message = `upload unavailable: CLI staging failed to initialize (${detail}); see docs/QA.md for recovery steps, then restart the app`;
+  function staging(socket) {
+    return {
+      selected() {},
+      confirm() {},
+      release() {},
+      take() { return null; },
+      async receive() {
+        try {
+          if (socket && !socket.destroyed) socket.end(JSON.stringify({ type: "fatal", message }) + "\n");
+        } catch { /* socket already gone */ }
+      },
+    };
+  }
+  staging.snapshot = async () => { throw new Error(message); };
+  staging.revoke = async () => {};
+  staging.policyChanged = async () => {};
+  staging.stop = async () => {};
+  staging.disabled = true;
+  return staging;
+}
+
 // Outside every script's writable roots. Chromium may still read a selected
 // File after the script exits, so release dispatched files on a bounded lease.
 export async function createStaging(root, allowed, {
   maxBytes = 2 * 1024 ** 3, idleMs = 60_000, receiveMs = 60 * 60_000,
   queueMs = 30 * 60_000, leaseMs = 30 * 60_000,
 } = {}) {
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const stat = await lstat(root);
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077))
-    throw new Error("unsafe CLI staging directory");
-  for (const name of await readdir(root)) {
-    if (/^file-[a-zA-Z0-9]{6}$/.test(name)) await rm(path.join(root, name), { recursive: true, force: true });
+  try {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const stat = await lstat(root);
+    if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077))
+      throw new Error("unsafe CLI staging directory");
+    for (const name of await readdir(root)) {
+      if (/^file-[a-zA-Z0-9]{6}$/.test(name)) await rm(path.join(root, name), { recursive: true, force: true });
+    }
+  } catch (error) {
+    // Point at the recovery steps (stop, verify ownership/0700, quarantine
+    // the bad directory, restart) instead of a bare errno.
+    throw Object.assign(
+      new Error(`CLI staging unavailable: ${(error && error.message) || error}; see docs/QA.md for recovery steps`),
+      { code: error && error.code, cause: error },
+    );
   }
   const active = new Map();
+  let stopped = false;
   let reserved = 0, count = 0;
   const usage = new Map();
   function reserve(key, size, snapshot = false) {
@@ -49,6 +87,7 @@ export async function createStaging(root, allowed, {
   // Open once, verify the descriptor against the permitted physical path,
   // then copy only the reserved bytes. Chrome never sees the mutable source.
   staging.snapshot = async (source, { expected, stat }, key, signal) => {
+    if (stopped) throw new Error("upload unavailable: staging stopped");
     if (!allowed(key)) throw new Error("upload unavailable");
     const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     let release, dir, timer, cancelled = false, copying = true, cleanup;
@@ -56,14 +95,25 @@ export async function createStaging(root, allowed, {
     const cancel = async () => {
       cancelled = true;
       if (copying) await done.promise;
-      return cleanup ??= (async () => {
+      if (cleanup) return cleanup;
+      // A failed cleanup must stay retryable: do not cache the rejection,
+      // keep the active registration, and release the quota only after the
+      // directory is actually gone.
+      cleanup = (async () => {
         clearTimeout(timer);
         if (dir) await rm(dir, { recursive: true, force: true });
         release?.();
+        release = undefined;
         const slots = active.get(key);
         slots?.delete(cancel);
         if (!slots?.size) active.delete(key);
       })();
+      try {
+        await cleanup;
+      } catch (error) {
+        cleanup = null;
+        throw error;
+      }
     };
     try {
       const before = await input.stat({ bigint: true });
@@ -73,6 +123,9 @@ export async function createStaging(root, allowed, {
       const size = Number(before.size);
       signal?.throwIfAborted();
       if (!allowed(key)) throw new Error("upload unavailable");
+      // Rechecked synchronously with registration below: a stop() that ran
+      // while the source was being verified must not gain a new lease.
+      if (stopped) throw new Error("upload unavailable: staging stopped");
       release = reserve(key, size, true);
       const slots = active.get(key) || new Set();
       slots.add(cancel);
@@ -98,7 +151,9 @@ export async function createStaging(root, allowed, {
       return { file, cancel };
     } catch (error) {
       copying = false;
-      await cancel();
+      // Keep the original error; a failed cleanup stays registered so a
+      // later revoke/stop can retry it.
+      await cancel().catch(() => {});
       throw error;
     } finally { copying = false; done.resolve(); await input.close(); }
   };
@@ -107,31 +162,42 @@ export async function createStaging(root, allowed, {
     if (results.includes(false)) throw new Error("upload cleanup incomplete");
   };
   staging.policyChanged = () => Promise.all([...active.keys()].filter(uid => !allowed(uid)).map(staging.revoke));
-  staging.stop = () => Promise.all([...active.keys()].map(staging.revoke));
+  staging.stop = async () => {
+    stopped = true;
+    await Promise.all([...active.keys()].map(staging.revoke));
+  };
   return staging;
 
   function staging(socket, caller) {
     let dir, file, handle, size, timer, deadline, release;
     let bytes = 0, busy = false, closed = false, dispatched = false, selected = 0;
     let cleaning, received;
-    const cleanup = () => cleaning ??= (async () => {
-      clearTimeout(timer);
-      clearTimeout(deadline);
-      try {
-        try { await handle?.close(); } finally {
-          if (dir) await rm(dir, { recursive: true, force: true });
+    const cleanup = () => {
+      if (cleaning) return cleaning;
+      // A failed cleanup must stay retryable: do not cache the failure,
+      // keep the active registration, and release the quota only after the
+      // directory is actually gone.
+      cleaning = (async () => {
+        clearTimeout(timer);
+        clearTimeout(deadline);
+        try {
+          try { await handle?.close(); } finally {
+            if (dir) await rm(dir, { recursive: true, force: true });
+          }
+        } catch (error) {
+          process.stderr.write(`[stage] cleanup failed: ${error.code}\n`);
+          cleaning = null;
+          return false;
         }
         release?.();
-      } catch (error) {
-        process.stderr.write(`[stage] cleanup failed: ${error.code}\n`);
-        return false;
-      } finally {
+        release = undefined;
         const slots = active.get(caller.uid);
         slots?.delete(cancel);
         if (!slots?.size) active.delete(caller.uid);
-      }
-      return true;
-    })();
+        return true;
+      })();
+      return cleaning;
+    };
     const cancel = async () => {
       closed = true;
       if (!dispatched) socket.destroy();
@@ -167,6 +233,8 @@ export async function createStaging(root, allowed, {
         return file;
       },
       async receive(msg) {
+        if (stopped)
+          return fail("local upload unavailable: staging stopped");
         if (closed || busy || dispatched || caller.kind !== "local" || !allowed(caller.uid))
           return fail("local upload unavailable: check authorization and 设置 → 安全 → 文件上传");
         busy = true;

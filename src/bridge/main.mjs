@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createStaging } from "./staging.mjs";
+import { createDisabledStaging, createStaging } from "./staging.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -392,8 +392,17 @@ async function main() {
       ? (uid) => uid === 0 || (uid !== selfUid && state.isAuthorized(uid))
       : undefined;
     const peerSecret = publicSocket ? randomBytes(24).toString("hex") : null;
-    const staging = await createStaging(path.resolve(fnbHome(), "cli-staging"),
-      uid => state.allowUploads() && (typeof uid === "string" || !authorizePeer || authorizePeer(uid)));
+    // I-A5: a broken cli-staging directory must not take the whole bridge
+    // down. Degrade to uploads-disabled (snapshot/receive explain why and
+    // point at docs/QA.md) and keep serving everything else.
+    let staging;
+    try {
+      staging = await createStaging(path.resolve(fnbHome(), "cli-staging"),
+        uid => state.allowUploads() && (typeof uid === "string" || !authorizePeer || authorizePeer(uid)));
+    } catch (error) {
+      process.stderr.write(`[staging] upload staging unavailable, uploads disabled: ${(error && error.message) || error} (see docs/QA.md for recovery steps, then restart the app)\n`);
+      staging = createDisabledStaging(error);
+    }
     const bindings = createBindings({ staging, receiving: id => transfers?.receiving(id), idle, state, cdp, allowLoopback: loopbackAllowed, audit, version: appVersion, checkCustomDownload: publicSocket ? validDownload : null, remotePort, remoteHost: currentRemoteHost, downloadRoots, downloadRootsFor, uploadRootsFor, networkIsolated: () => networkIsolationAvailable() });
     bindingsRef = bindings;
     // Route each CDP event to the caller that owns its page (browser-wide
@@ -565,15 +574,19 @@ async function main() {
           await rm(dir, { recursive: true, force: true });
         },
         onTokenRevoked: async (token) => {
-          // C-6: close the Chrome/hub for a token-only Profile once no other
-          // token uses it. Keep its directory so a new token can reuse it.
-          const profileId = token && token.profileId;
-          if (!profileId || profileId === "default") return;
+          if (!token || token.id === undefined) return;
+          const profileId = token.profileId;
           const revokedKey = `token:${token.id}`;
+          // N10-A2: caller cleanup runs for every revoked token, including
+          // default-profile and profile-less ones; only closing the
+          // Chrome/hub is limited to a non-default profile.
           try { if (bridge && typeof bridge.forgetCaller === "function") bridge.forgetCaller(revokedKey); } catch { /* ignore */ }
           // Remove only the revoked token's task spaces. A profile may be shared
           // with a local caller, so never delete spaces owned by someone else.
           await Promise.all([staging.revoke(revokedKey), bindingsRef.cleanupSpacesForCaller(revokedKey)]);
+          // C-6: close the Chrome/hub for a token-only Profile once no other
+          // token uses it. Keep its directory so a new token can reuse it.
+          if (!profileId || profileId === "default") return;
           if (state.profileTokenBound(profileId)) return;
           if (state.spaces().some((s) => s.profileId === profileId)) return;
           await cdp.remove(profileId);
@@ -582,7 +595,7 @@ async function main() {
         onControlChange: (space, control, reason) => {
           bridge.notifyControl(space, control, reason);
           // Z16: suspend/resume page.route interception as control changes.
-          try { bindings.refreshNetworkPolicy(); } catch { /* ignore */ }
+          try { void Promise.resolve(bindings.refreshNetworkPolicy()).catch(() => {}); } catch { /* ignore */ }
         },
         onRemoteLanChange: async (allow) => {
           if (!remotePort) return null;

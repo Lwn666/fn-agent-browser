@@ -5,6 +5,30 @@ import re
 import sys
 import tarfile
 
+# Signing/secret material must never ship in the package, including backup
+# forms (a.pem~, a.key-, "a.key ") and well-known secret filenames. Every
+# path segment is checked, so a.key/secret.txt is rejected too.
+# Keep in sync with isSigningMaterialName() in build-fpk.mjs.
+SIGNING_EXT = re.compile(
+    r"\.(key|pem|pfx|p12|crt|csr|der|p8|jks|keystore|cer|pkcs8|ppk|asc|gpg|pkcs12|p7b)(\.|$|[~\- ])",
+    re.I,
+)
+SIGNING_NAMES = {
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_ecdsa_sk", "id_ed25519_sk", "id_xmss",
+    "credentials", "credentials.json",
+}
+MAX_MANIFEST_BYTES = 1024 * 1024
+
+
+def is_signing_material(segment):
+    lower = segment.lower()
+    stripped = lower.rstrip("~- ")
+    if lower in SIGNING_NAMES or stripped in SIGNING_NAMES:
+        return True
+    if stripped == ".env" or lower.startswith(".env."):
+        return True
+    return bool(SIGNING_EXT.search(segment) or SIGNING_EXT.search(stripped))
+
 
 def check(archive, required, outer=False):
     seen = set()
@@ -21,7 +45,7 @@ def check(archive, required, outer=False):
             if name not in ("META-INF/developer.crt", "META-INF/signature.json", "META-INF/checksums.json"):
                 raise ValueError(f"unexpected metadata: {name}")
             continue
-        if re.search(r"\.(key|pem|pfx|p12|crt|csr|der|p8|jks|keystore|cer|pkcs8)(\.|$)", name, re.I):
+        if any(is_signing_material(part) for part in name.split("/")):
             raise ValueError(f"signing material: {name}")
         if name not in required:
             continue
@@ -38,7 +62,12 @@ def check(archive, required, outer=False):
                 while raw.read(65536):  # include the gzip trailer in the integrity check
                     pass
         elif name in ("manifest", "version.txt"):
-            values[name] = stream.read(65536).decode().strip()
+            # Read the whole manifest (bounded): a checksum line past the
+            # old 64 KiB prefix must not be silently ignored.
+            data = stream.read(MAX_MANIFEST_BYTES + 1)
+            if len(data) > MAX_MANIFEST_BYTES:
+                raise ValueError(f"oversized file: {name}")
+            values[name] = data.decode().strip()
     if required - seen:
         raise ValueError(f"missing files: {required - seen}")
     return values
