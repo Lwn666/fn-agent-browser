@@ -2,20 +2,45 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync, readFileSync } from "node:fs";
+import { posix as posixPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// A checksums.json that maps outer package paths to hex digests (32 hex
-// chars = md5, 64 = sha256) is cross-checked against the packaged files; a
-// digest mismatch fails the check. fnpack's exact format is unconfirmed
-// (keys might be inner app.tgz paths), so a map whose keys do not all match
-// outer entries is not recognised as an outer digest map and only gets the
-// non-empty-object check below — never reject a real signed package over an
-// unconfirmed format guess.
+const HASH_LENGTHS = Object.freeze({
+  sha256: 64,
+  sha512: 128,
+  md5: 32,
+});
+
+// Supported META-INF/checksums.json formats:
+// 1. fnpack manifest: { version: 1, hash: "sha256"|"sha512"|"md5", files: [{ path, <hash> }] }
+//    Every entry path must be safe, unique, present in outer tar entries, and
+//    match the streamed digest.
+// 2. Legacy flat map: { "<path>": "<md5|sha256 hex>" } where every key matches
+//    an outer tar entry.
+// Genuinely unrecognized structures emit a warning to stderr and skip outer
+// cross-checking instead of failing silently or guessing.
 function isDigestMap(data) {
   const entries = Object.entries(data);
   return entries.length > 0 && entries.every(([name, digest]) =>
     typeof digest === "string" && /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64})$/.test(digest) &&
     name !== "" && !name.startsWith("/") && !name.split("/").includes(".."));
+}
+
+function normalizeChecksumPath(rawPath) {
+  assert.ok(typeof rawPath === "string", `checksums.json entry path must be a string: ${String(rawPath)}`);
+  assert.ok(!rawPath.includes("\0"), `checksums.json entry path contains null byte: ${rawPath}`);
+  assert.ok(!rawPath.includes("\\"), `checksums.json unsafe path separator: ${rawPath}`);
+  assert.ok(!rawPath.startsWith("/"), `checksums.json absolute path not allowed: ${rawPath}`);
+  const stripped = rawPath.replace(/^(?:\.\/)+/, "");
+  assert.ok(stripped !== "", "checksums.json entry path must not be empty");
+  assert.ok(!stripped.startsWith("/"), `checksums.json absolute path not allowed: ${rawPath}`);
+  assert.ok(!stripped.split("/").includes(".."), `checksums.json path traversal not allowed: ${rawPath}`);
+  const normalized = posixPath.normalize(stripped);
+  assert.ok(
+    normalized !== "" && normalized !== "." && !normalized.startsWith("/") && !normalized.split("/").includes(".."),
+    `checksums.json invalid path: ${rawPath}`,
+  );
+  return normalized;
 }
 
 const STREAM_HASH_SCRIPT = `
@@ -94,22 +119,69 @@ function hashTarEntries(file, items) {
   return JSON.parse(out);
 }
 
+function verifyDigestTargets(file, targets) {
+  const digests = hashTarEntries(file, targets.map(({ rawName, algo }) => ({ rawName, algo })));
+  for (let i = 0; i < targets.length; i++) {
+    assert.equal(digests[i], targets[i].expected, `checksums.json digest mismatch: ${targets[i].name}`);
+  }
+}
+
+function verifyFnpackChecksums(data, entries, raw, file) {
+  assert.strictEqual(data.version, 1, `checksums.json unsupported version: ${String(data.version)}`);
+  const algo = data.hash;
+  assert.ok(
+    typeof algo === "string" && Object.hasOwn(HASH_LENGTHS, algo),
+    `checksums.json unsupported hash algorithm: ${String(algo)}`,
+  );
+  assert.ok(data.files.length > 0, "checksums.json files array must be non-empty");
+  const hexLen = HASH_LENGTHS[algo];
+  const digestRe = new RegExp(`^[0-9a-fA-F]{${hexLen}}$`);
+  const seen = new Set();
+  const targets = data.files.map((item, idx) => {
+    assert.ok(item && typeof item === "object" && !Array.isArray(item), `checksums.json files[${idx}] must be an object`);
+    const name = normalizeChecksumPath(item.path);
+    assert.ok(!seen.has(name), `checksums.json duplicate path: ${name}`);
+    seen.add(name);
+    const entryIndex = entries.indexOf(name);
+    assert.ok(entryIndex !== -1, `checksums.json missing entry in package: ${name}`);
+    const expected = Object.hasOwn(item, algo) ? item[algo] : undefined;
+    assert.ok(
+      typeof expected === "string" && digestRe.test(expected),
+      `checksums.json invalid ${algo} digest for ${name}: expected ${hexLen} hex chars`,
+    );
+    return {
+      name,
+      rawName: raw[entryIndex],
+      algo,
+      expected: expected.toLowerCase(),
+    };
+  });
+  verifyDigestTargets(file, targets);
+}
+
 function verifyChecksums(data, entries, raw, file) {
-  if (!isDigestMap(data)) return;
+  if (Array.isArray(data.files)) {
+    verifyFnpackChecksums(data, entries, raw, file);
+    return;
+  }
+  if (!isDigestMap(data)) {
+    console.error("check-fpk: warning: skipping META-INF/checksums.json verification (unrecognized format)");
+    return;
+  }
   const items = Object.entries(data).map(([name, digest]) => [name.replace(/^\.\//, ""), digest]);
-  // Intentional compatibility guard: until fnpack's checksums.json format is
-  // confirmed, any key absent from outer entries skips outer cross-checking.
-  if (!items.every(([name]) => entries.includes(name))) return;
+  // Legacy compatibility guard: a flat digest map whose keys do not all match
+  // outer entries cannot be verified as outer checksums, so warn and skip.
+  if (!items.every(([name]) => entries.includes(name))) {
+    console.error("check-fpk: warning: skipping META-INF/checksums.json verification (unrecognized format: digest map keys do not all match outer entries)");
+    return;
+  }
   const targets = items.map(([name, digest]) => ({
     name,
     rawName: raw[entries.indexOf(name)],
     algo: digest.length === 32 ? "md5" : "sha256",
     expected: digest.toLowerCase(),
   }));
-  const digests = hashTarEntries(file, targets.map(({ rawName, algo }) => ({ rawName, algo })));
-  for (let i = 0; i < targets.length; i++) {
-    assert.equal(digests[i], targets[i].expected, `checksums.json digest mismatch: ${targets[i].name}`);
-  }
+  verifyDigestTargets(file, targets);
 }
 
 // Structural check only. Platform signature trust is checked by fnOS.

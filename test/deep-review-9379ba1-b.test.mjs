@@ -533,6 +533,172 @@ test("H1: verifyChecksums streams >1 MiB app.tgz without ENOBUFS and fails on ta
   assert.throws(() => checkPackage(fx.file, "signed"), /checksums\.json digest mismatch: app\.tgz/);
 });
 
+function signedPackageFixture(t, { largeApp = false } = {}) {
+  const fx = packageFixture(t);
+  const key = join(fx.base, "key.pem"), cert = join(fx.base, "cert.pem");
+  const gen = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-keyout", key,
+    "-out", cert, "-days", "1", "-nodes", "-subj", "/CN=fnab-test"], { encoding: "utf8" });
+  assert.equal(gen.status, 0, gen.stderr);
+  fx.put(fx.outer, "META-INF/signature.json", '{"fixture":true}');
+  fx.put(fx.outer, "META-INF/developer.crt", readFileSync(cert, "utf8"));
+  if (largeApp) fx.put(fx.inner, "blob.bin", randomBytes(2 * 1024 * 1024));
+  fx.pack();
+  const appTgz = join(fx.outer, "app.tgz");
+  if (largeApp) assert.ok(statSync(appTgz).size > 1024 * 1024, "fixture app.tgz must exceed 1 MiB");
+  const writeChecksums = obj => {
+    fx.put(fx.outer, "META-INF/checksums.json", JSON.stringify(obj));
+    fx.pack();
+  };
+  return { ...fx, appTgz, writeChecksums };
+}
+
+test("fnpack checksums.json: files array streams >1 MiB app.tgz, checks algorithms and catches tampering", t => {
+  const fx = signedPackageFixture(t, { largeApp: true });
+  const appSha256 = fx.digest(fx.appTgz, "sha256");
+  const manifestSha256 = fx.digest(join(fx.outer, "manifest"), "sha256");
+  const cmdSha256 = fx.digest(join(fx.outer, "cmd/main"), "sha256");
+
+  // Valid sha256 manifest including ./ prefix normalization and uppercase hex.
+  fx.writeChecksums({
+    version: 1,
+    hash: "sha256",
+    files: [
+      { path: "app.tgz", sha256: appSha256 },
+      { path: "./manifest", sha256: manifestSha256.toUpperCase() },
+      { path: "cmd/main", sha256: cmdSha256 },
+    ],
+  });
+  const cliOk = spawnSync(process.execPath, ["scripts/check-fpk.mjs", "signed", fx.file], { encoding: "utf8" });
+  assert.equal(cliOk.status, 0, cliOk.stderr);
+  assert.doesNotMatch(cliOk.stderr, /warning/i);
+
+  // Valid sha512 and md5 manifests.
+  fx.writeChecksums({
+    version: 1,
+    hash: "sha512",
+    files: [{ path: "app.tgz", sha512: fx.digest(fx.appTgz, "sha512") }],
+  });
+  checkPackage(fx.file, "signed");
+
+  fx.writeChecksums({
+    version: 1,
+    hash: "md5",
+    files: [{ path: "manifest", md5: fx.digest(join(fx.outer, "manifest"), "md5") }],
+  });
+  checkPackage(fx.file, "signed");
+
+  // Tampered app.tgz fails verification.
+  fx.writeChecksums({
+    version: 1,
+    hash: "sha256",
+    files: [{ path: "app.tgz", sha256: appSha256 }],
+  });
+  fx.put(fx.inner, "blob.bin", randomBytes(2 * 1024 * 1024));
+  fx.pack();
+  assert.throws(() => checkPackage(fx.file, "signed"), /checksums\.json digest mismatch: app\.tgz/);
+});
+
+test("fnpack checksums.json: validates version, algorithm, files, paths, presence and digest format", t => {
+  const fx = signedPackageFixture(t);
+  const appSha256 = fx.digest(fx.appTgz, "sha256");
+  const manifestSha256 = fx.digest(join(fx.outer, "manifest"), "sha256");
+
+  // Missing tar entry must fail rather than silently skipping.
+  fx.writeChecksums({
+    version: 1,
+    hash: "sha256",
+    files: [{ path: "missing.bin", sha256: "0".repeat(64) }],
+  });
+  assert.throws(() => checkPackage(fx.file, "signed"), /missing entry in package: missing\.bin/);
+
+  // Duplicate paths (exact and normalized ./ variant).
+  fx.writeChecksums({
+    version: 1,
+    hash: "sha256",
+    files: [
+      { path: "app.tgz", sha256: appSha256 },
+      { path: "./app.tgz", sha256: appSha256 },
+    ],
+  });
+  assert.throws(() => checkPackage(fx.file, "signed"), /duplicate path: app\.tgz/);
+
+  fx.writeChecksums({
+    version: 1,
+    hash: "sha256",
+    files: [
+      { path: "manifest", sha256: manifestSha256 },
+      { path: "manifest", sha256: manifestSha256 },
+    ],
+  });
+  assert.throws(() => checkPackage(fx.file, "signed"), /duplicate path: manifest/);
+
+  // Unsafe or invalid paths.
+  for (const badPath of ["", "./", ".", "/app.tgz", ".//app.tgz", "../app.tgz", "./../app.tgz", "cmd/../manifest", "cmd\\main", "a\0b"]) {
+    fx.writeChecksums({
+      version: 1,
+      hash: "sha256",
+      files: [{ path: badPath, sha256: appSha256 }],
+    });
+    assert.throws(() => checkPackage(fx.file, "signed"), /checksums\.json/, JSON.stringify(badPath));
+  }
+
+  // Unsupported version and empty files array.
+  for (const version of [0, 2, "1", undefined]) {
+    fx.writeChecksums({
+      ...(version === undefined ? {} : { version }),
+      hash: "sha256",
+      files: [{ path: "app.tgz", sha256: appSha256 }],
+    });
+    assert.throws(() => checkPackage(fx.file, "signed"), /unsupported version/, String(version));
+  }
+  fx.writeChecksums({ version: 1, hash: "sha256", files: [] });
+  assert.throws(() => checkPackage(fx.file, "signed"), /must be non-empty/);
+
+  // Unsupported hash algorithm.
+  for (const hash of ["sha1", "SHA256", "blake2b", "", undefined]) {
+    fx.writeChecksums({
+      version: 1,
+      ...(hash === undefined ? {} : { hash }),
+      files: [{ path: "app.tgz", sha256: appSha256 }],
+    });
+    assert.throws(() => checkPackage(fx.file, "signed"), /unsupported hash algorithm/, String(hash));
+  }
+
+  // Wrong digest length / mismatched field name / non-hex characters.
+  const badDigestCases = [
+    { hash: "sha256", entry: { path: "app.tgz", sha256: fx.digest(fx.appTgz, "md5") } },
+    { hash: "sha256", entry: { path: "app.tgz", md5: fx.digest(fx.appTgz, "md5") } },
+    { hash: "sha256", entry: { path: "app.tgz", sha256: "z".repeat(64) } },
+    { hash: "sha512", entry: { path: "app.tgz", sha512: appSha256 } },
+    { hash: "md5", entry: { path: "app.tgz", md5: appSha256 } },
+  ];
+  for (const { hash, entry } of badDigestCases) {
+    fx.writeChecksums({ version: 1, hash, files: [entry] });
+    assert.throws(() => checkPackage(fx.file, "signed"), /invalid .* digest/, JSON.stringify({ hash, entry }));
+  }
+
+  // Non-object entry inside files array.
+  fx.writeChecksums({ version: 1, hash: "sha256", files: ["app.tgz"] });
+  assert.throws(() => checkPackage(fx.file, "signed"), /files\[0\] must be an object/);
+});
+
+test("checksums.json: warns on stderr when skipping genuinely unknown formats", t => {
+  const fx = signedPackageFixture(t);
+  const appSha256 = fx.digest(fx.appTgz, "sha256");
+
+  // Unknown JSON object.
+  fx.writeChecksums({ fixture: true });
+  const unknownObj = spawnSync(process.execPath, ["scripts/check-fpk.mjs", "signed", fx.file], { encoding: "utf8" });
+  assert.equal(unknownObj.status, 0, unknownObj.stderr);
+  assert.match(unknownObj.stderr, /warning:.*skipping META-INF\/checksums\.json verification/i);
+
+  // Flat map with keys that do not all match outer entries.
+  fx.writeChecksums({ "nope.txt": appSha256 });
+  const unmatchedMap = spawnSync(process.execPath, ["scripts/check-fpk.mjs", "signed", fx.file], { encoding: "utf8" });
+  assert.equal(unmatchedMap.status, 0, unmatchedMap.stderr);
+  assert.match(unmatchedMap.stderr, /warning:.*skipping META-INF\/checksums\.json verification/i);
+});
+
 test("B-I1: check-fpk CLI reports usage instead of a bare stack", () => {
   for (const args of [[], ["bogus", "x.fpk"], ["debug"], ["debug", "/nonexistent/x.fpk"], ["debug", "a", "b"]]) {
     const result = spawnSync(process.execPath, ["scripts/check-fpk.mjs", ...args], { encoding: "utf8" });
