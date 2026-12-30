@@ -5,7 +5,7 @@
 import { checkPackage } from "./check-fpk.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { realpathSync, lstatSync, cpSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { realpathSync, lstatSync, cpSync, chmodSync, mkdirSync, readFileSync, rmSync, renameSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHROMIUM_VERSION, CHROME_SHA256 } from "./fetch-chromium.mjs";
@@ -153,6 +153,47 @@ export function checkRootInputFiles(dir) {
     throw new Error("Hard-linked file forbidden in package inputs: .build/credits.html");
 }
 
+// Normalize staged FPK permissions so a 0700 source clone or umask 0077 build
+// cannot leave public files/dirs (version.txt, app/ui, app/skill, config, etc.)
+// unreadable to non-owner users such as CLI --version callers.
+function isExecutableStagePath(rel) {
+  if (rel.startsWith("cmd/") || rel.startsWith("app/bin/")) return true;
+  if (rel === "app/src/fpk/peercred-proxy.py") return true;
+  if (rel.endsWith(".sh")) return true;
+  if (rel.startsWith("app/vendor/chromium/")) {
+    const base = path.posix.basename(rel);
+    if (["chrome", "chrome_crashpad_handler", "chrome_sandbox", "chrome-wrapper"].includes(base)) return true;
+    if (/\.so(\.|$)/.test(base)) return true;
+  }
+  return false;
+}
+
+export function normalizeStagePermissions(stageDir) {
+  const rootStat = lstatSync(stageDir);
+  if (!rootStat.isDirectory()) throw new Error("Unsafe package stage directory");
+  if ((rootStat.mode & 0o777) !== 0o755) chmodSync(stageDir, 0o755);
+  const walk = (current, rel) => {
+    for (const entry of readdirSync(current)) {
+      if (isSigningMaterialName(entry))
+        throw new Error("Signing material forbidden in package stage: " + (rel ? rel + "/" + entry : entry));
+      const fullPath = path.join(current, entry);
+      const childRel = rel ? rel + "/" + entry : entry;
+      const st = lstatSync(fullPath);
+      if (st.isDirectory()) {
+        if ((st.mode & 0o777) !== 0o755) chmodSync(fullPath, 0o755);
+        walk(fullPath, childRel);
+      } else if (st.isFile()) {
+        const targetMode = isExecutableStagePath(childRel) ? 0o755 : 0o644;
+        // Skip redundant chmod on already-normalized files (avoids touching hardlinked vendor/chromium inodes).
+        if ((st.mode & 0o777) !== targetMode) chmodSync(fullPath, targetMode);
+      } else {
+        throw new Error("Unsafe entry in package stage: " + childRel);
+      }
+    }
+  };
+  walk(stageDir, "");
+}
+
 function main() {
   const mode = parseBuild(process.argv.slice(2), process.env);
   for (const name of ["src", "web", "fpk", "vendor", "vendor/ego-sdk", "vendor/chromium", "skill",
@@ -194,8 +235,6 @@ function main() {
   }
   cpSync(path.join(root, "fpk/config"), path.join(stage, "config"), { recursive: true });
   cpSync(path.join(root, "fpk/cmd"), path.join(stage, "cmd"), { recursive: true });
-  // uninstall_init and the watchdog execute cmd/main directly.
-  run("chmod", ["-R", "755", path.join(stage, "cmd")]);
 
   const app = path.join(stage, "app");
   mkdirSync(app, { recursive: true });
@@ -290,8 +329,7 @@ function main() {
     copyRequired(src, path.join(docsDir, name), name);
   }
 
-  run("chmod", ["-R", "a+rX", path.join(app, "vendor"), path.join(app, "src"), path.join(app, "www"), path.join(app, "bin"), path.join(app, "licenses"), path.join(app, "docs")]);
-  run("chmod", ["+x", path.join(app, "bin/fn-agent-browser"), path.join(app, "src/fpk/peercred-proxy.py")]);
+  normalizeStagePermissions(stage);
 
   checkInputs(stage, { allowHardlinksIn: ["app/vendor/chromium"] });
   const outputDir = path.join(dist, mode);

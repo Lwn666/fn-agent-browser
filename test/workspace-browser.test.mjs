@@ -45,7 +45,7 @@ async function launch(t, handle, live) {
       await exit;
       clearTimeout(timer);
     }
-    await rm(home, { recursive: true, force: true, maxRetries: 5 });
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     assert.deepEqual(errors, []);
   });
   browser.stdio[4].setEncoding("utf8").on("data", chunk => {
