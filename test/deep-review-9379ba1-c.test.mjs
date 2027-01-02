@@ -320,6 +320,33 @@ test("A-I5: visibilitychange aborts on hide and re-checks state/actions on retur
   assert.deepEqual(order, ["refresh", "check"]);
 });
 
+test("A-I5: bfcache pageshow keeps an explicit leave-view pause and only refreshes state", () => {
+  const snippet = sliceBetween(
+    html,
+    'window.addEventListener("pageshow"',
+    'window.addEventListener("blur"',
+  );
+  let handler = null;
+  const calls = [];
+  const ctx = {
+    window: { addEventListener: (type, fn) => { assert.equal(type, "pageshow"); handler = fn; } },
+    paused: true,
+    refreshState: async () => { calls.push("refresh"); },
+    reconnect: () => { calls.push("reconnect"); },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(snippet, ctx);
+  assert.equal(typeof handler, "function");
+
+  handler({ persisted: false });
+  assert.deepEqual(calls, [], "normal load must not reconnect");
+  handler({ persisted: true });
+  assert.deepEqual(calls, ["refresh"], "bfcache restore must not clear an explicit leave-view pause");
+  ctx.paused = false;
+  handler({ persisted: true });
+  assert.deepEqual(calls, ["refresh", "reconnect"], "ordinary bfcache return still resumes viewing");
+});
+
 test("A-I5: mobile morePanel nav wiring, status fetch while menu open, loading label flips back to 刷新", async () => {
   // The more panel carries the mobile nav controls with their labels.
   const panel = sliceBetween(html, '<div id="morePanel"', '<div id="sheet"');

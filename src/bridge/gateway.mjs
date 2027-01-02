@@ -392,6 +392,16 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
         const result = await bindings.browse(uid);
         const space = result?.space || result;
         if (!space) return sendJson(res, 500, { error: "无法创建独立浏览空间" });
+        const restoredPositions = result?.positions || {};
+        const livePositions = personalPositionsFor(space.id);
+        for (const [targetId, pos] of Object.entries(restoredPositions)) {
+          if (!pos || pos.skippedSensitive || !space.tabs?.includes(targetId)) continue;
+          livePositions.set(targetId, {
+            url: null,
+            scrollX: positionNumber(pos.scrollX),
+            scrollY: positionNumber(pos.scrollY),
+          });
+        }
         if (audit) audit.record({ event: "browse.open", user: String(uid), space: space.id });
         return sendJson(res, 200, {
           ok: true,
@@ -914,31 +924,81 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
     Object.assign(space, snap);
   }
 
-  async function savePersonalSessionSnapshot(space, extraPos = null) {
+  // Live per-tab positions keyed by space id + Chrome target id. Kept in
+  // memory so tab reorder, close and same-URL tabs keep their own positions;
+  // disk still stores only the sanitized URL and coordinates.
+  const personalPositions = new Map();
+  const personalSnapshotQueues = new Map();
+
+  function personalPositionsFor(spaceId) {
+    let map = personalPositions.get(spaceId);
+    if (!map) {
+      map = new Map();
+      personalPositions.set(spaceId, map);
+    }
+    return map;
+  }
+
+  function positionNumber(value) {
+    return Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+  }
+
+  async function savePersonalSessionSnapshotNow(space, extraPos = null) {
     if (space.browserUid === undefined || typeof state.saveBrowseSession !== "function") return;
     try {
       const described = (await bindings.describeSpaces?.())?.find((s) => s.id === space.id);
       if (!described || !Array.isArray(described.tabs)) return;
+      const positions = personalPositionsFor(space.id);
+      const liveIds = new Set(described.tabs.map((t) => t.targetId));
+      for (const id of [...positions.keys()]) if (!liveIds.has(id)) positions.delete(id);
+      const extra = extraPos && typeof extraPos.targetId === "string" ? extraPos : null;
+      const hasAckUrl = !!(extra && typeof extra.url === "string" && extra.url);
+      const ackUrl = hasAckUrl ? safeRestoreUrl(extra.url) : null;
       let skippedSensitive = 0;
       const tabs = described.tabs.map((t) => {
         const rawUrl = t.url || "about:blank";
         const safeUrl = safeRestoreUrl(rawUrl);
         if (!safeUrl) {
           skippedSensitive += 1;
+          positions.delete(t.targetId);
           return { url: "about:blank", scrollX: 0, scrollY: 0 };
         }
-        const scroll = extraPos && extraPos.targetId === t.targetId ? extraPos : null;
-        return {
-          url: safeUrl,
-          scrollX: Number.isFinite(scroll?.scrollX) && scroll.scrollX >= 0 ? Math.round(scroll.scrollX) : 0,
-          scrollY: Number.isFinite(scroll?.scrollY) && scroll.scrollY >= 0 ? Math.round(scroll.scrollY) : 0,
-        };
+        let entry = positions.get(t.targetId);
+        const urlChanged = !!(entry && entry.url && entry.url !== safeUrl);
+        if (urlChanged) entry = null;
+        if (extra && extra.targetId === t.targetId) {
+          // A receipt from the previous page must not be attached to a new URL.
+          const applyAck = hasAckUrl ? ackUrl === safeUrl : !urlChanged;
+          if (applyAck) {
+            entry = {
+              url: safeUrl,
+              scrollX: positionNumber(extra.scrollX),
+              scrollY: positionNumber(extra.scrollY),
+            };
+          }
+        }
+        if (!entry) entry = { url: safeUrl, scrollX: 0, scrollY: 0 };
+        else if (!entry.url) entry.url = safeUrl;
+        positions.set(t.targetId, entry);
+        return { url: safeUrl, scrollX: entry.scrollX, scrollY: entry.scrollY };
       });
       const activeIndex = Math.max(0, described.tabs.findIndex((t) => t.targetId === described.activeTargetId));
       state.saveBrowseSession(space.browserUid, { tabs, activeIndex, skippedSensitive });
     } catch {
       // session metadata persistence is best-effort
     }
+  }
+
+  function savePersonalSessionSnapshot(space, extraPos = null) {
+    if (space.browserUid === undefined || typeof state.saveBrowseSession !== "function") return Promise.resolve();
+    const copy = extraPos && typeof extraPos === "object" ? { ...extraPos } : null;
+    const previous = personalSnapshotQueues.get(space.id) || Promise.resolve();
+    const next = previous.catch(() => {}).then(() => savePersonalSessionSnapshotNow(space, copy));
+    personalSnapshotQueues.set(space.id, next);
+    next.finally(() => {
+      if (personalSnapshotQueues.get(space.id) === next) personalSnapshotQueues.delete(space.id);
+    }).catch(() => {});
+    return next;
   }
 
   async function handleSpace(req, res, spaceId, action, space) {
@@ -977,6 +1037,7 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
         scrollX: pos.scrollX,
         scrollY: pos.scrollY,
         sensitive: isSensitiveUrl(pos.url),
+        url: safeRestoreUrl(pos.url),
       });
     }
 
@@ -997,12 +1058,25 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
         }
         const restored = await viewer.setPosition(spaceId, body.targetId, body.scrollX, body.scrollY);
         if (restored.error) return sendJson(res, restored.status || 400, { error: restored.error });
+        if (space.browserUid !== undefined) {
+          const restoredId = restored.targetId || body.targetId;
+          const restoredUrl = current && !current.error ? safeRestoreUrl(current.url) : null;
+          if (typeof restoredId === "string" && (restoredUrl || personalPositionsFor(space.id).has(restoredId))) {
+            const prev = personalPositionsFor(space.id).get(restoredId);
+            personalPositionsFor(space.id).set(restoredId, {
+              url: restoredUrl || prev?.url || null,
+              scrollX: positionNumber(restored.scrollX ?? body.scrollX),
+              scrollY: positionNumber(restored.scrollY ?? body.scrollY),
+            });
+          }
+        }
         return sendJson(res, 200, restored);
       }
       await savePersonalSessionSnapshot(space, {
         targetId: body.targetId,
         scrollX: Number(body.scrollX) || 0,
         scrollY: Number(body.scrollY) || 0,
+        url: typeof body.url === "string" ? body.url : null,
       });
       return sendJson(res, 200, { ok: true });
     }

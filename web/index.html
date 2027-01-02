@@ -2211,10 +2211,12 @@
         method: "GET",
       }).then(function (pos) {
         if (!pos || pos.sensitive) return;
+        var payload = { targetId: pos.targetId || tid, scrollX: pos.scrollX || 0, scrollY: pos.scrollY || 0 };
+        if (typeof pos.url === "string" && pos.url) payload.url = pos.url;
         return api("space/" + cur.id + "/position", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ targetId: pos.targetId || tid, scrollX: pos.scrollX || 0, scrollY: pos.scrollY || 0 }),
+          body: JSON.stringify(payload),
         });
       }).catch(function () {});
     }, 800);
@@ -3684,7 +3686,12 @@
     clearReconnectTimer();
     invalidateView();
   });
-  window.addEventListener("pageshow", function (e) { if (e.persisted) reconnect(); });
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    // Returning from bfcache must not override an explicit "退出查看".
+    if (paused) refreshState();
+    else reconnect();
+  });
   window.addEventListener("blur", releaseAllPointers);
   // Safari's proprietary viewport pinch gesture.
   ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
