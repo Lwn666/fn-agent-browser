@@ -19,7 +19,7 @@ function extractFunction(source, name) {
 // Run the real gesture functions from web/index.html inside a vm context with
 // controllable clock / rects / input sink.
 function makeGestureRuntime({ scale = 1, now = 1000 } = {}) {
-  const names = ["gestureStart", "gestureMove", "gestureEnd", "stagePointXY", "releaseAllPointers"];
+  const names = ["sendWheel", "gestureStart", "gestureMove", "gestureEnd", "stagePointXY", "releaseAllPointers"];
   const src = names.map((name) => extractFunction(indexHtml, name)).join("\n");
   const stageRect = { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 844 };
   const frameRectVal = { left: 0, top: 0, right: 390, bottom: 390 * (800 / 1280), width: 390, height: 390 * (800 / 1280) };
@@ -646,7 +646,8 @@ test("queued input and delayed focus from an older view are dropped even on retu
     inputEpoch: 1, focusTicket: 0, stateStatus: "ok", paused: false,
     session: { target: "tab1", ready: true, control: "user" }, selectedSpace: () => ({ id: 1 }),
     inputChain: new Promise(resolve => { finish = resolve; }),
-    api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); },
+    withDeadline: work => work,
+    api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); return { ok: true }; },
     document: { hidden: false }, setTimeout: fn => fn(), toast() {},
   };
   vm.createContext(ctx);

@@ -1,25 +1,53 @@
 # 当前状态（交接用）
 
-更新时间：2026-12-30（现行指令在前并标「现行」；历史记录段之后只放历史，1.2.12 及更早的段落为历史记录）
+更新于 2027-01-02。前两节记录开发机复核结果与操作方式，历史记录仅供追溯。
 
 ## 版本与交付判定
 
-- 当前版本 **1.2.50**（基于已实测 `1.2.49` 与已合入 main `fd9099f` 含 PR #11 `1.2.48` 顺延升版，含 build-fpk 权限归一化、Node 22/清理稳定性与 chunk-upload 同步分段计时；尚待 NAS 复测与 1.2.47→1.2.50 升级验证，当前生产版为 `1.2.47`，`1.2.48` 为已合入 main 的 PR #11 历史），预期签名构建路径为 `dist/signed/fn-agent-browser-1.2.50-signed-local.fpk`（商店风险确认构建为 `dist/store/fn-agent-browser-1.2.50-store-signed.fpk`）。`1.2.43` / `1.2.44` 为历史未签名预发布包。
-- 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.50）
+- 开发机已于 2026-12-30 从 `1.2.47` 覆盖升级至 **1.2.50**。2027-01-01 复核时，安装版本和 `9c0304f` 的清单一致，安装目录 `src/` 与该提交逐文件相同。其他设备及商店状态须另行核实。
+- 首轮 **1.2.51** 签名候选以 `9c0304f` 为起点，路径 `dist/signed/fn-agent-browser-1.2.51-signed-local.fpk`。旧包及其验收记录保留。B2.2 对应 **1.2.52** 本地签名候选，包含 B2.1 的弱网交接修复，目标文件 `dist/signed/fn-agent-browser-1.2.52-signed-local.fpk`。不能拿旧包验证新改动。构建步骤见 [BUILD.md](../BUILD.md)，下一轮见 [路线和维护规范](ROADMAP.md)。
+- 验收文档：`docs/BETA.md`、`docs/QA.md`（1.2.53，手机阅读与断线提示联合候选，未实装）。B2.2 的实际包摘要、源码指纹和隔离测试证据单独记录在 `../runs/B2.2-JxDzQY/`，不将本地运行记录写入安装包。
 - 复审基线为 9379ba1，见 [复审结果和待验项](QA-1247-review.md)。实际交付以提交和包摘要为准。
+
+### B2.1 弱网交接（2027-01-02，工作树增量）
+
+- 以两个隔离 Chromium、开发网关与回环表单验证。首测扩展版 8 个场景有 7 个失败；修复后 9 个场景全部通过。同步时防止切页打断末字；不确定的输入保持本窗口只读，核对后手动解除；交接校验原标签，迟到的输入校验接管轮次。标记不保存正文，不替代其他设备的控制权管理。
+- Node 22 完整回归 389/389，0 跳过、失败、取消。日志 `../runs/20270102-023534-full-IrJV3s/browser/test.tap`，首测和验收记录 `../runs/B2.1-1JMhiM/`。步骤见 [QA](QA.md)。
+- 与首轮包比对的 42 个运行相关文件中，`web/index.html`、`src/bridge/gateway.mjs`、`src/bridge/viewer.mjs` 三个不同。旧包及旧记录摘要不变。本轮没有构建、安装、重启或推送。后续先用新版本号另建候选并验证，再安排可恢复的覆盖升级与手机真机复验。
+
+### 1.2.51 本地验证（2027-01-02）
+
+- 工作分支 `fix/mobile-handoff-1251`，含迁移后已有的修改，尚未提交或推送。签名候选 SHA-256：`a885194cb038eae28a43ec8e0808e888cdaac47d8cd0f8bb15d058175d14d943`。`fnpack` 证书指纹与包内一致，应用归档 108 个普通文件逐一核对；未做 fnOS 平台信任验证。
+- 本机开发目录下，`../runs/20270102-005218-full-aAesCT/browser/test.tap` 为 Node 22 全量 379/379。`../runs/mobile-1251-Q3i4X7/` 下 `before*.tap` 为修复前现场，`checked.tap` 为宿主尺寸模拟复验，`recheck26.tap` 为 Node 26 专项 59/59，`staged.tap` 为打包副本启动、接管与中文读回结果。路径从仓库根计算；重复测试不累计计数。
+- 未改动现有安装。待实机确认覆盖升级、iOS / Android 输入法与宿主菜单、旧 fnOS 共享文件夹授权。自动化检查发现 1 条系统最低版本警告，见 [路线](ROADMAP.md)。
+
+### B3.1 后台返回与 bfcache（2027-01-02，工作树增量）
+
+- 真实 Chromium 复现：延迟输入确认时切后台、切任务、切标签、交还途中切后台，均不重放、不串写，核对提示保持；发现「退出查看」后离开页面再从 bfcache 后退返回会自动重连并清除暂停。`web/index.html` 的 `pageshow` 已改为暂停时只刷新状态、不重连；新增 `test/background-recovery.test.mjs` 与 `deep-review-9379ba1-c` 单元回归。
+- 未改版本号、未安装、未推送；正式新包与维护另单。10 项体检与后续缺口见 `../runs/B3.1-xrA9GkU3/README.md`。
+
+### B3.2 个人浏览多标签阅读位置（2027-01-02，工作树增量）
+
+- 复现「保存 A 位置 → 激活 B → 保存 B」后 A 位置被清零；根因是网关会话快照只带入单个标签位置、其余标签写 0，且未保存标签身份。网关改为按空间内 `targetId` 保留各标签位置，导航换页按安全 URL 重置，敏感页不落盘，关闭/调序/同 URL/跨空间/迟到回执按目标隔离；前端位置回执携带清理后的页面 URL 以拒绝旧页迟到回执。新增 `test/personal-positions.test.mjs`（5 项）。
+- 持久化格式未新增敏感字段；未改版本号、未安装、未推送。失败基线、隔离回归与复验步骤见 `../runs/B3.2-992iMXxl/README.md`。
+
+### B3.4 手机界面与交互集中检查（2027-01-03，工作树增量）
+
+- 用真实 Chromium 与合成 API 探针检查 390×844 竖屏、320×568 窄屏、844×390 横屏、弹层、快捷访问、首次引导、断线恢复和模拟键盘弹出：修复关闭标签、地址栏刷新、弹层关闭、更多面板关闭、引导/恢复按钮、快捷访问库内按钮/搜索/开关、横屏顶栏等小于 44px 的命中区域；键盘弹出时 toast 改到键盘可视区域上方，不再被遮挡。
+- 新增 `test/mobile-ui-polish.test.mjs`（静态 CSS 规则 + 真实 Chromium 布局回归 2 项）；未改版本号、未安装、未推送。证据与失败基线见 `../runs/B3.4-gIcKxeQq/README.md`。
 
 ## 现行指令：怎么装/重启（开发侧）
 
-> **禁止使用 `appcenter-cli install-local`**：它会先卸载应用并清空 `/vol1/@appdata/fn-agent-browser`（state/令牌/Profile/审计全失）。覆盖升级只用：`stop fn-agent-browser` → `install-fpk dist/signed/fn-agent-browser-1.2.50-signed-local.fpk` → `start fn-agent-browser` → `status fn-agent-browser`。
+1. 先核对已安装版本、候选版本、签名与包摘要。保留旧包和必要备份，确认可以中断现有会话后，再通过应用中心「手动安装」选择同名、更高版本的包，核对升级提示和向导。
+2. 避免使用 `appcenter-cli install-local` 覆盖升级，它可能先卸载并清理应用数据。本机对已安装应用执行 `install-fpk` 曾返回成功但保留旧版。遇到这种情况应检查实际版本，勿卸载重装。
+3. 升级后核对应用中心版本、安装目录的 `version.txt` 及 CLI 版本。再确认入口可打开，执行 [QA.md](QA.md) 里的启动、浏览、接管与授权回归。单看命令退出码或进程状态不足以判定升级成功。
+
+以下命令仅查询本机状态。
 
 ```bash
-npm run build-fpk -- signed
-sudo -n /usr/trim/bin/appcenter-cli stop fn-agent-browser
-sudo -n /usr/trim/bin/appcenter-cli install-fpk dist/signed/fn-agent-browser-1.2.50-signed-local.fpk
-sudo -n /usr/trim/bin/appcenter-cli start fn-agent-browser   # 常报 10500，以 status 为准
-# 注意：1.2.12 起有 wizard/uninstall，`appcenter-cli uninstall` 会提示从 Web UI 卸载
-# （Web/App 应用中心卸载时可选择保留数据或删除全部数据）
 sudo -n /usr/trim/bin/appcenter-cli status fn-agent-browser
+cat /var/apps/fn-agent-browser/target/version.txt
+/usr/local/bin/fn-agent-browser --version
 ```
 
 ## 现行指令：接入

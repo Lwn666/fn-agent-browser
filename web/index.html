@@ -290,7 +290,7 @@
   }
   .delegate-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 16px 18px 10px; }
   .delegate-head h2 { margin: 0; font-size: 16px; font-weight: 640; flex: 1; }
-  .delegate-head .sheet-close { position: static; flex: none; width: 32px; height: 32px; font-size: 20px; }
+  .delegate-head .sheet-close { position: static; flex: none; width: 44px; height: 44px; font-size: 22px; }
   #delegateBody { padding: 0 18px 14px; overflow: auto; -webkit-overflow-scrolling: touch; }
   #delegateBody > p { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
   .agent-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
@@ -329,7 +329,7 @@
     display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px 16px;
     border-top: 1px solid var(--line);
   }
-  .delegate-actions button { min-height: 36px; border-radius: var(--r-pill); padding: 0 16px; }
+  .delegate-actions button { min-height: 44px; border-radius: var(--r-pill); padding: 0 16px; }
   .guide-notice {
     margin: 0 0 12px; padding: 9px 12px; border-radius: var(--r-md);
     background: var(--you-wash); border: 1px solid var(--you-edge-2);
@@ -339,7 +339,7 @@
     display: flex; gap: 8px; align-items: center; margin: 0 0 16px; flex-wrap: wrap;
   }
   .guide-browse-cta button.primary {
-    min-height: 40px; padding: 0 18px; border-radius: var(--r-pill);
+    min-height: 44px; padding: 0 18px; border-radius: var(--r-pill);
     display: inline-flex; align-items: center; gap: 6px;
   }
   @media (max-width: 680px) {
@@ -526,6 +526,12 @@
   #addrHintDesk svg.ico { width: 13px; height: 13px; color: var(--faint); }
 
   /* ---- Stage ---- */
+  #inputReview {
+    display: flex; flex: none; align-items: center; gap: 10px;
+    padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+    background: var(--warm-bg); color: var(--text); font-size: 13px; line-height: 1.45;
+  }
+  #reviewInputBtn { flex: none; min-height: 44px; margin-left: auto; padding-inline: 10px; }
   #stage {
     position: relative; flex: 1; min-height: 0; overflow: hidden;
     background: var(--stage);
@@ -565,7 +571,7 @@
   #connection > div { margin: auto; max-width: 440px; overflow-wrap: anywhere; }
   #connection h3 { font-size: 17px; margin: 0; font-weight: 600; }
   #connection p { font-size: 13.5px; color: var(--muted); line-height: 1.65; margin: 10px 0 14px; }
-  #connection button { margin: 4px; min-height: 40px; border-radius: var(--r-pill); padding: 0 18px; }
+  #connection button { margin: 4px; min-height: 44px; border-radius: var(--r-pill); padding: 0 18px; }
   #connection .ico { color: var(--blue); width: 28px; height: 28px; margin: 0 auto 14px; }
   #connection.loading .ico { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -581,7 +587,7 @@
   .guide .sub { margin-top: 3px; font-size: 12.5px; color: var(--faint); line-height: 1.55; }
   .guide pre { margin: 8px 0 0; padding: 11px 13px; background: var(--panel); border-radius: var(--r-md); box-shadow: var(--shadow-xs); color: var(--pre-text); font: 11.5px/1.6 var(--mono); white-space: pre; max-height: 190px; overflow: auto; }
   .guide .btns { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
-  .guide .btns button { flex: 1; min-height: 40px; padding: 0 12px; border-radius: var(--r-pill); white-space: nowrap; }
+  .guide .btns button { flex: 1; min-height: 44px; padding: 0 12px; border-radius: var(--r-pill); white-space: nowrap; }
 
   /* ============================================================
      3. Floating Frosted Bottom Dock (#tools / #keys)
@@ -622,6 +628,8 @@
   #keys button.pressed { background: var(--fill-active); color: var(--text); transform: scale(.94); }
   #keys button.kb-hint { color: var(--you-strong); box-shadow: inset 0 0 0 2px var(--you-dot); }
   #keys button svg.ico { width: 15.5px; height: 15.5px; }
+  #zoomBtn.active .zoom-plus { display: none; }
+  @media (min-width: 960px) { #keys #zoomBtn { display: none; } }
 
   /* Pinyin composition preview + hidden IME stay outside footer */
   #composeBar {
@@ -675,7 +683,8 @@
   #confirmText { font-size: 14px; line-height: 1.6; margin-bottom: 14px; white-space: pre-wrap; word-break: break-word; }
   #confirmPanel label { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin-bottom: 14px; }
   #confirmPanel label[hidden] { display: none; }
-  #confirmPanel button { border-radius: var(--r-pill); padding: 7px 16px; }
+  #confirmPanel button { border-radius: var(--r-pill); padding: 7px 16px; min-height: 44px; }
+  #copyPanel .row-btns button { min-height: 44px; }
   #deleteBound { flex: none; width: 18px; height: 18px; accent-color: var(--danger); }
 
   #sheetMask {
@@ -705,9 +714,9 @@
   #morePanel .grid .ico { width: 18px; height: 18px; }
   .kbd { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 6px; font: 550 11px/1 var(--mono); color: var(--muted); }
   .choices { display: grid; grid-template-columns: 2fr 1fr 1.2fr; gap: 6px; max-width: 600px; margin: 10px auto; }
-  .choices select { min-width: 0; width: 100%; height: 36px; padding: 0 8px; background: var(--fill); color: var(--text); border: 0; border-radius: var(--r-sm); font-size: 12.5px; }
+  .choices select { min-width: 0; width: 100%; height: 44px; padding: 0 8px; background: var(--fill); color: var(--text); border: 0; border-radius: var(--r-sm); font-size: 12.5px; }
   #morePanel .close-row { margin: 8px auto 0; max-width: 600px; }
-  #morePanel .close-row button { width: 100%; height: 38px; border-radius: var(--r-pill); color: var(--muted); background: var(--fill); border: 0; }
+  #morePanel .close-row button { width: 100%; height: 44px; border-radius: var(--r-pill); color: var(--muted); background: var(--fill); border: 0; }
 
   /* ============================================================
      4. Library Modal (Segmented Control + 3x3 Grid + Cards + Files)
@@ -737,7 +746,7 @@
   }
   #library button { white-space: nowrap; }
   #libraryTabs .seg button {
-    height: 30px; min-height: 30px; padding: 0 15px; border-radius: var(--r-pill);
+    height: 44px; min-height: 44px; padding: 0 15px; border-radius: var(--r-pill);
     border: 0; background: transparent; color: var(--muted);
     font-size: 13px; font-weight: 520; flex: none;
     transition: background .15s, color .15s, box-shadow .15s;
@@ -752,7 +761,7 @@
   }
   #libraryTabs #libraryClose {
     position: absolute; right: 14px; top: 50%; transform: translateY(-50%);
-    width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 50%;
+    width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%;
     border: 0; background: var(--fill); color: var(--muted);
     display: grid; place-items: center; font-size: 16px;
   }
@@ -775,7 +784,7 @@
   /* Inline search / URL box */
   .lib-search {
     display: flex; align-items: center; gap: 9px;
-    height: 40px; padding: 0 8px 0 13px;
+    height: 44px; padding: 0 4px 0 13px;
     border-radius: var(--r-md); background: var(--panel);
     box-shadow: var(--shadow-xs); margin-bottom: 18px;
   }
@@ -786,7 +795,7 @@
   }
   .lib-search input::placeholder { color: var(--faint); }
   .lib-search .enter-btn {
-    height: 24px; min-width: 28px; padding: 0 8px; border: 0; border-radius: 6px;
+    height: 44px; min-width: 44px; padding: 0 8px; border: 0; border-radius: 8px;
     background: var(--fill) !important; color: var(--muted) !important; font-size: 11px; font-weight: 600;
     font-family: var(--mono); box-shadow: none !important;
   }
@@ -801,7 +810,7 @@
   }
   .lib-form h3 { font-size: 15px !important; color: var(--text) !important; margin-bottom: 12px !important; }
   .lib-form input {
-    width: 100%; height: 40px; border-radius: var(--r-md);
+    width: 100%; height: 44px; border-radius: var(--r-md);
     border: 1px solid var(--line-2); background: var(--raise);
     color: var(--text); padding: 0 12px; font-size: 14px; outline: none;
   }
@@ -809,7 +818,7 @@
   .lib-form input:focus { border-color: var(--blue); }
   .lib-form p { margin: 10px 0 14px; color: var(--faint); }
   .lib-form .libRow { display: flex; gap: 8px; justify-content: flex-end; }
-  .lib-form button { height: 34px; border-radius: var(--r-pill); padding: 0 16px; }
+  .lib-form button { height: 44px; border-radius: var(--r-pill); padding: 0 16px; }
 
   .sec-head { display: flex; align-items: center; justify-content: space-between; margin: 2px 2px 10px; gap: 8px; }
   .sec-title { font-size: 12.5px; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
@@ -822,7 +831,7 @@
   .sec-actions { display: flex; align-items: center; gap: 4px; }
   .text-btn, #library .libAdd {
     display: inline-flex; align-items: center; gap: 4px;
-    height: 26px; padding: 0 9px; border-radius: var(--r-sm);
+    height: 44px; padding: 0 9px; border-radius: var(--r-sm);
     border: 0; background: transparent; color: var(--muted);
     font-size: 12px; font-weight: 540; cursor: pointer;
   }
@@ -832,7 +841,7 @@
   .text-btn.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
   .text-btn svg.ico, #library .libAdd svg.ico { width: 13px; height: 13px; }
   .clear-btn {
-    height: 36px !important; padding: 0 11px !important;
+    height: 44px !important; padding: 0 11px !important;
     background: var(--panel) !important; box-shadow: var(--shadow-xs);
     border-radius: var(--r-md) !important;
   }
@@ -880,7 +889,7 @@
     display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 2px;
   }
   .tile-manage button {
-    height: 22px; padding: 0 7px; border-radius: 6px; border: 0;
+    height: 44px; padding: 0 10px; border-radius: 8px; border: 0;
     background: var(--fill); color: var(--muted); font-size: 11px;
   }
   .tile-manage button:hover { background: var(--fill-hover); color: var(--text); }
@@ -928,7 +937,7 @@
   }
   .row-time { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
   .row-ico-btn {
-    width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; flex: none;
+    width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; flex: none;
     background: transparent; color: var(--faint); display: grid; place-items: center;
   }
   .row-ico-btn:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); }
@@ -968,22 +977,24 @@
   .dropzone strong { font-size: 12.5px; font-weight: 560; color: var(--text); }
   .dropzone span { font-size: 11px; color: var(--faint); }
   .dropzone .pick-btn {
-    margin-top: 4px; height: 28px; padding: 0 13px; border-radius: var(--r-pill);
+    margin-top: 4px; height: 44px; padding: 0 13px; border-radius: var(--r-pill);
     border: 0; font-size: 12px; font-weight: 560;
   }
   .file-inputs-select {
-    width: 100%; height: 32px; margin-top: 8px; padding: 0 8px;
+    width: 100%; height: 44px; margin-top: 8px; padding: 0 8px;
     border-radius: var(--r-sm); border: 1px solid var(--line-2);
     background: var(--raise); color: var(--text); font-size: 12px;
   }
 
   .lib-switch {
-    margin-left: auto; flex: none; width: 38px; height: 22px; padding: 2px;
+    margin-left: auto; flex: none; width: 44px; height: 44px; padding: 11px 3px;
     border-radius: var(--r-pill); border: 0; background: var(--fill-active);
+    background-clip: content-box;
     cursor: pointer; position: relative; transition: background .18s;
   }
   .lib-switch::before {
     content: ""; display: block; width: 18px; height: 18px; border-radius: 50%;
+    margin: 2px 0 0 2px;
     background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.22); transition: transform .18s;
   }
   .lib-switch[aria-checked="true"] { background: var(--agent-dot); }
@@ -995,7 +1006,7 @@
   .dir-picker-wrap { position: relative; }
   .dir-picker {
     width: 100%; display: flex; align-items: center; gap: 8px;
-    padding: 8px 11px; border-radius: var(--r-md); border: 0;
+    min-height: 44px; padding: 8px 11px; border-radius: var(--r-md); border: 0;
     background: var(--fill); color: var(--text); font-size: 12.5px; font-weight: 520;
     text-align: left; cursor: pointer;
   }
@@ -1009,7 +1020,7 @@
     box-shadow: var(--shadow-float); padding: 4px; max-height: 180px; overflow-y: auto;
   }
   .dir-opt {
-    width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: var(--r-sm);
+    width: 100%; text-align: left; min-height: 44px; padding: 7px 10px; border: 0; border-radius: var(--r-sm);
     background: transparent; color: var(--text); font-size: 12.5px;
     display: flex; align-items: center; gap: 7px; white-space: normal; word-break: break-all;
   }
@@ -1067,7 +1078,7 @@
   .prog-track progress::-webkit-progress-value { background: linear-gradient(90deg, #4263eb, #6c8cff); border-radius: var(--r-pill); }
   .prog-track progress::-moz-progress-bar { background: linear-gradient(90deg, #4263eb, #6c8cff); border-radius: var(--r-pill); }
   .tx-actions { display: flex; align-items: center; gap: 5px; flex: none; }
-  .save-pill { height: 28px; padding: 0 12px; border-radius: var(--r-pill); border: 0; font-size: 12px; font-weight: 560; }
+  .save-pill { height: 44px; padding: 0 12px; border-radius: var(--r-pill); border: 0; font-size: 12px; font-weight: 560; }
   .done-chip {
     display: inline-flex; align-items: center; gap: 4px;
     height: 24px; padding: 0 9px; border-radius: var(--r-pill);
@@ -1094,13 +1105,13 @@
   .sheet-head { flex: none; position: relative; text-align: center; background: var(--panel); border-bottom: 1px solid var(--line); }
   .sheet-head h1 { font-size: 17px; font-weight: 620; line-height: 48px; margin: 0; }
   .sheet-close {
-    position: absolute; top: 10px; right: 12px; z-index: 2;
-    width: 32px; height: 32px; padding: 0; border-radius: 50%;
+    position: absolute; top: 6px; right: 8px; z-index: 2;
+    width: 44px; height: 44px; padding: 0; border-radius: 50%;
     background: var(--fill); border: 0; color: var(--muted);
     font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center;
   }
   .sheet-close:hover { background: var(--fill-hover); color: var(--text); }
-  #sheetBox #sheetClose { width: 34px; height: 34px; top: 7px; right: 10px; font-size: 20px; }
+  #sheetBox #sheetClose { width: 44px; height: 44px; top: 2px; right: 8px; font-size: 22px; }
   #sheetGrip { display: none; }
   #sheetTabs { display: flex; gap: 2px; padding: 0 10px 8px; }
   #sheetTabs button {
@@ -1115,7 +1126,7 @@
   #sheetBody p { margin: 4px 0 10px; }
   #sheetBody pre { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r-md); padding: 11px 12px; font: 12px/1.6 var(--mono); color: var(--pre-text); white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; margin: 8px 0; }
   #sheetBody code { font-family: var(--mono); font-size: .92em; color: var(--text); background: var(--fill); border-radius: 5px; padding: 1px 5px; }
-  #sheetBody .field { width: 100%; padding: 9px 12px; border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font: inherit; font-size: 14px; outline: none; min-height: 40px; }
+  #sheetBody .field { width: 100%; padding: 9px 12px; border-radius: var(--r-md); border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font: inherit; font-size: 14px; outline: none; min-height: 44px; }
   #sheetBody .settings-card .field { background: var(--raise); }
   #sheetBody .field:focus { border-color: var(--blue); }
   #sheetBody .field.grow { flex: 1; flex-basis: 130px; min-width: 0; width: auto; }
@@ -1149,11 +1160,12 @@
   .user-row input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--agent-dot); flex: none; }
   .user-row button { flex: none; white-space: nowrap; margin-left: auto; }
   #sheetBody input[role=switch] {
-    appearance: none; -webkit-appearance: none; order: 1; width: 42px; height: 24px;
-    border-radius: var(--r-pill); border: 0; background: var(--fill-active); padding: 3px; cursor: pointer;
+    appearance: none; -webkit-appearance: none; order: 1; width: 44px; height: 44px;
+    border-radius: var(--r-pill); border: 0; background: var(--fill-active); padding: 10px 1px;
+    background-clip: content-box; cursor: pointer;
     transition: background .18s;
   }
-  #sheetBody input[role=switch]::before { content: ""; display: block; background: #fff; width: 18px; height: 18px; border-radius: 50%; transition: transform .18s; box-shadow: 0 1px 3px rgba(0,0,0,.22); }
+  #sheetBody input[role=switch]::before { content: ""; display: block; background: #fff; width: 18px; height: 18px; border-radius: 50%; margin: 3px 0 0 3px; transition: transform .18s; box-shadow: 0 1px 3px rgba(0,0,0,.22); }
   #sheetBody input[role=switch]:checked { background: var(--accent-grad); }
   #sheetBody input[role=switch]:checked::before { transform: translateX(18px); }
   #sheetBody summary { line-height: 40px; cursor: pointer; color: var(--blue); font-weight: 560; }
@@ -1193,11 +1205,11 @@
     background: var(--line-2); margin: 9px auto 0; flex: none;
   }
   #helpClose {
-    width: 36px; height: 36px; top: 10px; right: 12px; font-size: 20px;
+    width: 44px; height: 44px; top: 6px; right: 10px; font-size: 22px;
     background: var(--fill); color: var(--text); border: 0;
   }
   #helpBody { padding: 8px 20px calc(20px + env(safe-area-inset-bottom, 0px)); overflow: auto; flex: 1; }
-  #helpBody h2 { margin: 10px 0 8px; font-size: 16px; font-weight: 620; letter-spacing: -.01em; padding-right: 40px; }
+  #helpBody h2 { margin: 10px 0 8px; font-size: 16px; font-weight: 620; letter-spacing: -.01em; padding-right: 52px; }
   #helpBody p { font-size: 13px; color: var(--muted); line-height: 1.68; margin: 4px 0 10px; }
   #helpBody pre { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r-md); padding: 11px 13px; font: 12px/1.6 var(--mono); color: var(--pre-text); white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow: auto; margin: 8px 0; }
   #helpBody code { font-family: var(--mono); font-size: .92em; color: var(--text); background: var(--fill); border-radius: 5px; padding: 1px 5px; }
@@ -1266,7 +1278,7 @@
      ============================================================ */
   @media (max-width: 959px) {
     #addrHintDesk, #helpQuickBtn, #fsQuickBtn, #navBackHeader, #navFwdHeader, #navReloadHeader, #favQuickBtn, #newTabQuick { display: none; }
-    #addrReloadMobile { display: inline-grid; }
+    #addrReloadMobile { display: inline-grid; width: 44px; height: 44px; }
     header #tabRow { order: 3; }
     #stage, #connection, #empty { margin: 0; border-radius: 14px 14px 0 0; }
     #addressBar { padding: 2px 10px 5px; gap: 6px; }
@@ -1275,7 +1287,7 @@
     #homeBtn, #filesQuickBtn {
       width: 44px; height: 44px; border-radius: var(--r-pill); background: var(--fill);
     }
-    #goBtn { height: 28px; padding: 0 8px; }
+    #goBtn { height: 44px; min-width: 44px; padding: 0 10px; }
     .omnibox:not(:focus-within) #goBtn { display: none; }
     #tabRow { padding: 0 10px 5px; }
     #hint { display: none; }
@@ -1300,14 +1312,32 @@
     .picker { flex: 1; max-width: none; background: transparent; }
     .picker select { font-size: 13.5px; min-width: 44px; min-height: 44px; padding: 6px 20px 6px 6px; }
     .badge { margin-left: 0; padding: 0 8px; height: 24px; font-size: 11.5px; }
-    #controlBtn { min-width: 0; height: 30px; min-height: 30px; padding: 0 11px; font-size: 12px; }
+    #controlBtn { min-width: 44px; height: 44px; min-height: 44px; padding: 0 11px; font-size: 12px; }
+    #pauseBtn { min-width: 44px; height: 44px; min-height: 44px; }
+    #chromeToggleBtn, #fsExit { min-height: 44px; }
     #settingsBtn { min-width: 44px; min-height: 44px; width: 44px; height: 44px; }
     .tabGroup { min-height: 44px; align-items: center; }
     .tab { min-width: 44px; min-height: 44px; }
-    .closeTab { width: 28px; height: 28px; }
+    .closeTab { width: 44px; height: 44px; margin-right: 2px; }
     body.fnapp .logo, body.immersive .logo { display: none; }
   }
 
+  @media (max-width: 759px) and (orientation: portrait) {
+    /* Use the existing 44px picker row; don't take height from the page. */
+    body:not(.chrome-hidden) #controlBtn, body:not(.chrome-hidden) #pauseBtn { min-height: 44px; min-width: 44px; }
+  }
+
+  /* fnOS reserves 88px for its own controls. Settings remain under More. */
+  @media (max-width: 430px) {
+    body.fnapp.has-space #settingsBtn, body.has-space .logo { display: none; }
+    body.fnapp.has-space .badge { padding-inline: 6px; gap: 4px; }
+    body.fnapp.has-space header { gap: 3px; }
+  }
+  @media (max-width: 374px) {
+    body.fnapp.has-space .badge::before, body.fnapp.has-space #controlBtn .ico { display: none; }
+    body.fnapp.has-space #controlBtn { padding-inline: 6px; }
+    body.fnapp.has-space .picker select { padding-left: 2px; padding-right: 16px; }
+  }
   @media (max-width: 359px) {
     .logo { display: none; }
     header { gap: 3px; padding-inline: calc(6px + env(safe-area-inset-left, 0px)) calc(6px + env(safe-area-inset-right, 0px)); }
@@ -1366,12 +1396,12 @@
     }
     .lib-handle { display: block; margin: 0; padding: 8px 0 2px; width: 100%; height: auto; background: var(--panel); border-radius: 0; }
     .lib-handle::before { content: ""; display: block; width: 34px; height: 4px; border-radius: 2px; background: var(--line-2); margin: 0 auto; }
-    #libraryTabs { padding: 7px 46px 10px 14px; justify-content: flex-start; }
+    #libraryTabs { padding: 7px 58px 10px 14px; justify-content: flex-start; }
     #libraryTabs .seg { width: 100%; justify-content: space-between; }
     #libraryTabs .seg button { flex: 1; padding: 0 6px; font-size: 12.5px; }
-    #libraryTabs #libraryClose { right: 10px; width: 28px; height: 28px; min-height: 28px; }
+    #libraryTabs #libraryClose { right: 10px; width: 44px; height: 44px; min-height: 44px; }
     #libraryBody { padding: 12px 13px 10px; }
-    .lib-search { margin-bottom: 13px; height: 38px; }
+    .lib-search { margin-bottom: 13px; height: 44px; }
     .shortcut-grid { gap: 9px 6px; padding: 12px 8px 10px; margin-bottom: 14px; }
     .tile { gap: 5px; padding: 4px 2px; }
     .tile-ico { width: 46px; height: 46px; border-radius: 13px; }
@@ -1491,6 +1521,10 @@
     </div>
   </form>
   </div>
+  <section id="inputReview" hidden>
+    <span id="reviewInputText" role="alert"></span>
+    <button id="reviewInputBtn" type="button" class="primary">已核对，恢复</button>
+  </section>
   <main id="stage" hidden>
     <img id="frame" alt="远程网页">
     <svg id="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2 L4 20 L9 15.5 L12.3 22 L15.2 20.6 L11.9 14.2 L18.5 14 Z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>
@@ -1533,6 +1567,10 @@
       <button data-key="Enter"><svg class="ico"><use href="#i-enter"/></svg><span>回车</span></button>
       <button data-key="Backspace"><svg class="ico"><use href="#i-bksp"/></svg><span>退格</span></button>
       <button id="mouseBtn"><svg class="ico"><use href="#i-cursor"/></svg><span>指针</span></button>
+      <button type="button" id="zoomBtn" aria-controls="frame" disabled>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/><path d="M8 11h6"/><path class="zoom-plus" d="M11 8v6"/></svg>
+        <span id="zoomLabel">放大</span>
+      </button>
       <button id="moreBtn"><svg class="ico"><use href="#i-more"/></svg><span>更多</span></button>
     </div>
   </footer>
@@ -1654,7 +1692,7 @@
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  if (/FNAppType\/|FNOS/i.test(navigator.userAgent || "")) document.body.classList.add("fnapp");
+  if (/FNAppType\/|FNAppVer\/|FNOS/i.test(navigator.userAgent || "")) document.body.classList.add("fnapp");
   var app = $("app"), stage = $("stage"), frame = $("frame"), ime = $("ime");
   var state = { spaces: [], users: [], authorizedUids: [], packageUid: null, sharedPaths: null, sharedPathsError: "", sharedPathsLoading: false };
   var selectedId = null;
@@ -1854,6 +1892,7 @@
         if (!res.ok) {
           var error = new Error(data.error || ("HTTP " + res.status));
           error.status = res.status;
+          error.code = data.code;
           throw error;
         }
         return data;
@@ -1943,12 +1982,22 @@
     app.style.bottom = "auto";
     var compose = typeof $ === "function" ? $("composeBar") : null;
     var topChromeEl = typeof $ === "function" ? $("topChrome") : null;
+    var toastEl = typeof $ === "function" ? $("toast") : null;
     if (compose) {
       if (kb && topChromeEl && topChromeEl.getBoundingClientRect) {
         var tr = topChromeEl.getBoundingClientRect();
         compose.style.top = Math.max(0, Math.round(tr.bottom + 8)) + "px";
       } else {
         compose.style.top = "";
+      }
+    }
+    if (toastEl) {
+      if (kb && vv && typeof vv.height === "number" && vv.height > 0) {
+        var vvBottom = vvTop + vv.height;
+        var layoutH = window.innerHeight || h;
+        toastEl.style.bottom = Math.max(12, Math.round(layoutH - vvBottom + 12)) + "px";
+      } else {
+        toastEl.style.bottom = "";
       }
     }
     if (kbChanged && typeof view === "object" && view && view.zoom <= 1.01) {
@@ -2012,6 +2061,11 @@
     var fit = Math.min(r.width / iw, r.height / ih);
     if (view.mode === "width") fit = r.width / iw;
     if (view.mode === "native") fit = frameInfo.width / iw;
+    // Keep the same part of a zoomed, fitted image centred across rotations.
+    if (view.zoom > 1.01 && view.fitW && view.fitH && !view.overflow) {
+      view.panX *= (iw * fit) / view.fitW;
+      view.panY *= (ih * fit) / view.fitH;
+    }
     view.overflow = iw * fit > r.width + 1 || ih * fit > r.height + 1;
     view.fitW = Math.max(1, iw * fit);
     view.fitH = Math.max(1, ih * fit);
@@ -2031,7 +2085,34 @@
     frame.style.height = view.fitH + "px";
     frame.style.transform = "translate(" + (view.baseX + view.panX) + "px," + (view.baseY + view.panY) + "px) scale(" + view.zoom + ")";
     if (typeof syncCursor === "function") syncCursor();
+    if (typeof syncZoomButton === "function") syncZoomButton();
   }
+  function syncZoomButton() {
+    var enlarged = view.zoom > 1.01 || view.overflow;
+    $("zoomBtn").classList.toggle("active", enlarged);
+    setText($("zoomLabel"), enlarged ? "复位" : "放大");
+  }
+  $("zoomBtn").addEventListener("click", function () {
+    if (!frameReady() || this.disabled || topDialog()) return;
+    releaseAllPointers();
+    selectCancel();
+    noteChromeInteraction();
+    if (view.zoom > 1.01 || view.overflow) {
+      view.mode = $("scaleMode").value = "fit";
+      resetView();
+      layoutFrame();
+    } else {
+      // Zoom locally about the image centre (or the touchpad cursor), not
+      // the viewport centre: letterboxing and the keyboard can move the image.
+      var anchor = mouseMode && cursorPos ? remotePoint(cursorPos.x, cursorPos.y) : null;
+      view.zoom = Math.max(2, Math.min(3, frameInfo.width / view.fitW));
+      view.panX = (1 - view.zoom) * view.fitW * (anchor ? anchor.x : 0.5);
+      view.panY = (1 - view.zoom) * view.fitH * (anchor ? anchor.y : 0.5);
+      clampView();
+      applyTransform();
+    }
+    saveSessionPointer();
+  });
   function resetView() {
     view.zoom = 1; view.panX = 0; view.panY = 0;
     applyTransform();
@@ -2069,6 +2150,30 @@
   var previousId = null, paused = false;
   var changes = new Map(); // one outstanding mutation per space, including confirmation
   var failedReturns = new Set();
+  // A lost receipt cannot distinguish a failed request from a completed
+  // submission. Retain only identifiers, never text or a replayable request.
+  var inputReviews = new Map(), reviewKey = "fnab:input-review:v1";
+  try {
+    var storedReviews = JSON.parse(sessionStorage.getItem(reviewKey) || "[]");
+    if (Array.isArray(storedReviews)) storedReviews.forEach(function (entry) {
+      if (Array.isArray(entry) && Number.isSafeInteger(entry[0]) && typeof entry[1] === "string" && entry[1]) {
+        inputReviews.set(entry[0], entry[1]);
+      }
+    });
+  } catch (e) {}
+  function saveInputReviews() {
+    try {
+      if (inputReviews.size) sessionStorage.setItem(reviewKey, JSON.stringify(Array.from(inputReviews)));
+      else sessionStorage.removeItem(reviewKey);
+    } catch (e) {} // Storage may be disabled; the current viewer still stays locked.
+  }
+  $("reviewInputBtn").addEventListener("click", function () {
+    if (this.disabled || !frameReady() || !session.reviewTarget || session.id !== selectedId) return;
+    inputReviews.delete(selectedId);
+    session.reviewTarget = null;
+    saveInputReviews();
+    renderWorkspace();
+  });
   var SESSION_STORE_KEY = "fnab:session:v1";
   var RECONNECT_DELAYS = [1500, 3000, 6000, 10000];
   var reconnectTimer = null, reconnectAttempt = 0, wasDisconnected = false;
@@ -2122,10 +2227,12 @@
         method: "GET",
       }).then(function (pos) {
         if (!pos || pos.sensitive) return;
+        var payload = { targetId: pos.targetId || tid, scrollX: pos.scrollX || 0, scrollY: pos.scrollY || 0 };
+        if (typeof pos.url === "string" && pos.url) payload.url = pos.url;
         return api("space/" + cur.id + "/position", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ targetId: pos.targetId || tid, scrollX: pos.scrollX || 0, scrollY: pos.scrollY || 0 }),
+          body: JSON.stringify(payload),
         });
       }).catch(function () {});
     }, 800);
@@ -2148,8 +2255,8 @@
   function frameReady() {
     return !!(session && session.ready && !paused && !document.hidden && stateStatus === "ok");
   }
-  function isUserControl() {
-    return frameReady() && session.control === "user" && !session.paused;
+  function isUserControl(alreadyQueued) {
+    return frameReady() && session.control === "user" && !session.paused && !session.reviewTarget && (!session.draining || alreadyQueued === true);
   }
   function resetInput() {
     inputEpoch++;
@@ -2165,7 +2272,7 @@
     $("mouseBtn").classList.remove("active");
     $("kbdBtn").classList.remove("kb-hint");
     lastKeySentAt = {};
-    lastNonEmptyAt = 0;
+    enterDown = false;
     composing = false;
     ime.value = "";
     if (document.activeElement === ime) ime.blur();
@@ -2174,6 +2281,14 @@
   }
   function invalidateView() {
     var old = session;
+    // A frame/state poll or pagehide may invalidate us before fetch rejects.
+    // In that case its eventual handler must not unlock the replacement view.
+    // An intentional switch can discard an entirely unsent queue (e.g. a
+    // pending focus probe). Only a dispatched write has an unknown outcome.
+    if (old && old.writeInFlight) {
+      inputReviews.set(old.id, old.target);
+      saveInputReviews();
+    }
     session = null;
     if (old) {
       clearTimeout(old.timer);
@@ -2198,7 +2313,7 @@
     var s = selectedSpace(), target = currentTarget(s);
     var cState = spaceControlState(s);
     var active = !(s && s.sleeping) && !resourceOpen() && !paused && !document.hidden && stateStatus === "ok" && target && !changes.has(s.id);
-    if (session && (!active || session.id !== s.id || session.target !== target || session.control !== s.control || session.controlState !== cState)) invalidateView();
+    if (session && (!active || session.id !== s.id || session.target !== target || session.control !== s.control || session.controlState !== cState || session.revision !== s.revision)) invalidateView();
     if (!session && active) startSession(s, target);
     renderWorkspace();
   }
@@ -2257,6 +2372,8 @@
           } else {
             clearSessionPointer();
             sessionExpiredNotice = "原会话已失效或已关闭，未重复执行任何操作。";
+            // The empty-state notice is hidden when another task is available.
+            if (state.spaces.length) toast(sessionExpiredNotice + "请核对当前任务。");
           }
         }
       }
@@ -2280,6 +2397,12 @@
         lastKnownStateBySpace.set(s.id, { controlState: spaceControlState(s), revision: s.revision || 0, targetId: currentTarget(s) });
       });
       if (curSpace) saveSessionPointer();
+      inputReviews.forEach(function (_, id) {
+        if (!state.spaces.some(function (s) { return s.id === id; })) {
+          inputReviews.delete(id);
+          saveInputReviews();
+        }
+      });
       failedReturns.forEach(function (id) {
         if (!state.spaces.some(function (s) { return s.id === id && s.control === "user"; })) failedReturns.delete(id);
       });
@@ -2289,6 +2412,10 @@
         changes.delete(id);
         var s = state.spaces.find(function (item) { return item.id === id; });
         if (!s) return;
+        if (op.changedTab) {
+          if (selectedId === id) toast("标签页已变化，未交接。请核对当前网页。");
+          return;
+        }
         if (!op.tab && op.control === "agent" && s.control === "user") {
           failedReturns.add(id);
           toast("「" + shortName(s.name || "任务 " + id) + "」交还未确认，仍由你控制。" +
@@ -2440,6 +2567,17 @@
     var showSpace = !!space && !denied;
     var idle = ok && !space && !paused;
     var handing = op && !op.tab;
+    var draining = !!(session && session.draining);
+    var reviewTarget = inputReviews.get(selectedId);
+    var reviewing = !!(reviewTarget && user);
+    $("inputReview").hidden = !reviewing || !ok;
+    if (reviewing) {
+      var elsewhere = currentTarget(space) !== reviewTarget;
+      var canReturn = elsewhere && space.tabs.some(function (t) { return t.targetId === reviewTarget; });
+      setText($("reviewInputText"), "输入已暂停，" + (elsewhere ? "原标签的" : "") + "提交结果未知。" +
+        (canReturn ? "请切回原标签核对，勿重复提交。" : "请先核对，勿重复提交。"));
+      $("reviewInputBtn").disabled = !ready || canReturn;
+    }
     document.body.classList.toggle("has-space", showSpace);
     document.body.dataset.control = !ok || handing ? "unknown" : space ? (isPaused ? "paused" : space.control) : "idle";
     document.title = (task ? task + " · " : "") + "Agent 浏览器";
@@ -2454,7 +2592,9 @@
     var status = denied || frameDenied ? "无权限" : stateStatus === "error" ? "状态未知" : !ok ? "连接中" :
       !space ? "空闲" : handing ? "确认中" : space.sleeping ? "已休眠" : isPaused ? "已暂停" :
       isPersonal && !canHandBack ? "独立浏览" : user ? "你已接管" : "Agent 操作中";
-    setText(badge, status);
+    var compact = document.body.classList.contains("fnapp") && window.innerWidth <= 430;
+    setText(badge, compact && status === "Agent 操作中" ? "AI 操作中" : status);
+    badge.setAttribute("aria-label", status);
     badge.className = "badge" + (!frameDenied && ok && space && !handing ?
       isPaused ? " paused" : isPersonal && !canHandBack ? " browse" : user ? " user" : " agent" : "");
     badge.title = !frameDenied && ok && space && !space.sleeping && !handing ?
@@ -2462,21 +2602,21 @@
       isPersonal && !canHandBack ? "你的独立浏览空间，可随时交给已授权的 AI 继续" :
       (user ? "已暂停调用 · " : "控制中 · ") + (space.callerName || "Agent") : status;
     btn.hidden = !showSpace;
-    btn.disabled = !ok || !space || !!op || (!user && !isPaused && !ready);
-    btn.setAttribute("aria-busy", String(!!handing));
+    btn.disabled = !ok || !space || !!op || draining || reviewing || (!user && !isPaused && !ready);
+    btn.setAttribute("aria-busy", String(!!handing || draining));
     var ctlIcon = $("controlIcon");
     if (ctlIcon) {
       if (isPaused) ctlIcon.setAttribute("href", "#i-play");
       else if (isPersonal && !canHandBack) ctlIcon.setAttribute("href", "#i-spark");
       else ctlIcon.setAttribute("href", user ? "#i-handback" : "#i-takeover");
     }
-    var ctlText = handing ? op.label + "中…" :
+    var ctlText = draining ? "同步中…" : handing ? op.label + "中…" :
       failedReturns.has(selectedId) ? "重试交还" :
       isPaused ? "继续" :
       isPersonal && !canHandBack ? "交给 AI" :
       user ? "交还" : "接管";
     setText($("controlLabel") || btn, ctlText);
-    btn.title = handing ? "正在确认控制权" :
+    btn.title = reviewing ? "请先核对提交结果" : draining ? "等待最后一次输入送达后再交接" : handing ? "正在确认控制权" :
       isPaused ? "继续之前的操作" :
       isPersonal && !canHandBack ? "选择已授权的 AI Agent 并从当前页面继续" :
       user ? "交还给 Agent" : "暂停 Agent 调用并接管";
@@ -2499,9 +2639,10 @@
       $("emptyNotice").hidden = !sessionExpiredNotice;
       setText($("emptyNotice"), sessionExpiredNotice);
     }
-    if ($("delegateMoreBtn")) $("delegateMoreBtn").disabled = !ok || !space || !!op;
+    if ($("delegateMoreBtn")) $("delegateMoreBtn").disabled = !ok || !space || !!op || draining || !!reviewTarget;
     if ($("browseMoreBtn")) $("browseMoreBtn").disabled = !ok || browsingInFlight;
     $("tools").hidden = !showSpace;
+    $("zoomBtn").disabled = !ready || !!op || draining;
     document.querySelectorAll("button[data-key], #mouseBtn, #kbdBtn, #selBtn, #navBackBtn, #navFwdBtn, #navTopBtn, #navReloadBtn").forEach(function (b) { b.disabled = !isUserControl(); });
     $("tabRow").hidden = !showSpace || space.sleeping || !space.tabs.length;
     var tabs = $("tabs"), target = currentTarget(space);
@@ -2537,7 +2678,7 @@
       group.classList.toggle("active", active);
       el.className = "tab" + (active ? " active" : "");
       el.setAttribute("aria-pressed", String(active));
-      el.disabled = !ok || !!op || paused;
+      el.disabled = !ok || !!op || paused || draining;
       el.title = titleStr;
       el.firstChild.className = "tab-fav c" + ci;
       var useEl = el.firstChild.querySelector("use");
@@ -2551,7 +2692,7 @@
     });
     var ntb = $("newTabQuick");
     if (ntb) { ntb.hidden = !user || space.sleeping; ntb.disabled = !isUserControl() || !!op; }
-    var hText = !ready ? "输入已暂停" : isPaused ? "已暂停" : user ? "可操作" : "仅查看";
+    var hText = !ready || reviewing || draining ? "输入已暂停" : isPaused ? "已暂停" : user ? "可操作" : "仅查看";
     var hIcon = !ready ? "#i-reload" : isPaused ? "#i-pause" : user ? "#i-cursor" : "#i-eye";
     setText($("hintText"), hText);
     $("hintIcon").setAttribute("href", hIcon);
@@ -2620,7 +2761,8 @@
   // One poll per session. Decode off-screen and swap only the exact image
   // we validated; never assign an unverified JPEG to the visible element.
   function startSession(space, target, error) {
-    session = { id: space.id, target: target, control: space.control, controlState: spaceControlState(space), paused: !!space.paused, seq: -1, jpeg: "", ready: false, error: error };
+    session = { id: space.id, target: target, revision: space.revision, reviewTarget: inputReviews.get(space.id),
+      control: space.control, controlState: spaceControlState(space), paused: !!space.paused, seq: -1, jpeg: "", ready: false, error: error };
     scheduleFrame(session, error ? 1000 : 0);
   }
   function scheduleFrame(owner, delay) {
@@ -2695,6 +2837,32 @@
   function changeSpace(action, tab, trigger, extraBody) {
     var s = selectedSpace();
     if (!s || changes.has(s.id) || stateStatus !== "ok") return;
+    var passing = action === "hand-back" || action === "delegate";
+    if (passing && inputReviews.has(s.id)) return;
+    if (passing && session && session.pendingInputs) {
+      // Keep this view alive until the final keystroke lands. Pause, switching
+      // tasks, a failed input or a disconnect invalidates this intent entirely.
+      if (!isUserControl()) return;
+      var owner = session, revision = s.revision;
+      owner.draining = true;
+      stopInertia();
+      renderWorkspace();
+      withDeadline(inputChain, 12000).then(function () {
+        if (session !== owner) return;
+        owner.draining = false;
+        if (!isUserControl() || selectedId !== owner.id || selectedSpace().revision !== revision || topDialog()) {
+          renderWorkspace();
+          toast("交接已取消，请核对当前页面");
+          return;
+        }
+        changeSpace(action, tab, trigger, extraBody);
+      }, function () {
+        if (session !== owner) return;
+        reconnect();
+        toast("操作未确认，已取消交接。请检查页面");
+      });
+      return;
+    }
     var labels = { "hand-off": "接管", "hand-back": "交还", pause: "暂停", resume: "继续", delegate: "交给 AI", "activate-tab": "切换网页" };
     var targetControl = action === "hand-back" || action === "delegate" ? "agent" : action === "resume" ? (s.pausedFrom || "user") : "user";
     var targetState = action === "pause" ? "paused" : action === "resume" ? (s.pausedFrom || "user") : targetControl;
@@ -2705,6 +2873,7 @@
     syncView();
     var payload = tab ? { targetId: tab } : Object.assign({}, extraBody || {});
     if (!tab && Number.isInteger(s.revision)) payload.revision = s.revision;
+    if (passing) payload.targetId = currentTarget(s);
     withDeadline(api("space/" + s.id + "/" + action, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     }), 12000).then(function (data) {
@@ -2719,6 +2888,7 @@
     }).catch(function (err) {
       op.error = true;
       if (err && err.message) op.errorMsg = err.message;
+      op.changedTab = err && err.code === "TAB_CHANGED";
     }).then(function () {
       op.done = true;
       // Supersede every poll started before completion, even on transport
@@ -2726,8 +2896,9 @@
       refreshState();
     });
   }
-  var selectedAgentKey = "";
+  var selectedAgentKey = "", delegateContext = null;
   function closeDelegateSheet() {
+    delegateContext = null;
     hideDialog("delegateSheet");
   }
   function renderDelegateSheet() {
@@ -2788,6 +2959,7 @@
   function openDelegateSheet() {
     var s = selectedSpace();
     if (!s || changes.has(s.id) || stateStatus !== "ok") return;
+    delegateContext = { epoch: inputEpoch, id: s.id, revision: s.revision };
     selectedAgentKey = s.delegatedTo || (s.caller && !s.caller.startsWith("browser:") ? s.caller : "");
     renderDelegateSheet();
     showDialog("delegateSheet", "delegateClose");
@@ -2797,12 +2969,17 @@
   $("delegateSheet").addEventListener("click", function (e) { if (e.target === $("delegateSheet")) closeDelegateSheet(); });
   $("delegateSubmit").addEventListener("click", function () {
     var s = selectedSpace();
-    if (!s || !selectedAgentKey) return;
+    if (!delegateContext || !selectedAgentKey) return;
+    if (!s || s.id !== delegateContext.id || inputEpoch !== delegateContext.epoch || s.revision !== delegateContext.revision) {
+      closeDelegateSheet();
+      toast("任务或页面已变化，请重新选择 AI");
+      return;
+    }
     var agents = Array.isArray(state.agents) ? state.agents : [];
     var picked = agents.find(function (a) { return a.key === selectedAgentKey; });
     if (!picked) return;
     var needsConfirm = !!(s.isPersonal && picked.kind === "remote");
-    var confirmed = !$("delegateConfirmLogin") || $("delegateConfirmLogin").checked;
+    var confirmed = !!($("delegateConfirmLogin") && $("delegateConfirmLogin").checked);
     if (needsConfirm && !confirmed) return;
     closeDelegateSheet();
     changeSpace("delegate", null, $("controlBtn"), { agentKey: selectedAgentKey, confirmLoginState: needsConfirm ? confirmed : false });
@@ -2908,7 +3085,7 @@
     if (!b || !pressed.has(b)) return;
     var epoch = pressed.get(b);
     pressed.delete(b);
-    if (epoch !== inputEpoch && b.matches("#controlBtn, .tab, .closeTab, #goBtn, [data-key], #kbdBtn, #mouseBtn, #selBtn, [data-control], [id^=nav]")) {
+    if (epoch !== inputEpoch && b.matches("#controlBtn, #reviewInputBtn, .tab, .closeTab, #goBtn, [data-key], #kbdBtn, #mouseBtn, #zoomBtn, #selBtn, [data-control], [id^=nav]")) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
@@ -2947,26 +3124,42 @@
   function sendInput(event) {
     var space = selectedSpace();
     if (!isUserControl()) {
-      if (frameReady()) toast("先点「接管」才能操作");
+      if (frameReady() && !session.draining && !session.reviewTarget) toast("先点「接管」才能操作");
       return Promise.resolve();
     }
-    var epoch = inputEpoch;
-    // Serialize: the remote page must see text before the Enter that submits it.
-    // No automatic retry: a click that reached the page before a 502 must not
-    // be delivered twice; a failure is reported once instead.
-    var body = JSON.stringify(Object.assign({}, event, { targetId: session.target }));
-    var spaceId = space.id;
+    var epoch = inputEpoch, owner = session, spaceId = space.id;
+    // Combine only adjacent, unsent deltas at the same point and in the same
+    // direction. A key, a click or a direction change is an ordering barrier.
+    var tail = owner.queuedWheel;
+    if (event.type === "wheel" && tail && tail.x === event.x && tail.y === event.y &&
+        tail.dx * event.dx >= 0 && tail.dy * event.dy >= 0) {
+      tail.dx += event.dx; tail.dy += event.dy;
+      return inputChain;
+    }
+    owner.queuedWheel = event.type === "wheel" ? event : null;
+    owner.pendingInputs = (owner.pendingInputs || 0) + 1;
     inputChain = inputChain.then(function () {
-      if (epoch !== inputEpoch || !isUserControl()) return;
-      return api("space/" + spaceId + "/input", {
-        method: "POST",
+      if (owner.queuedWheel === event) owner.queuedWheel = null;
+      if (epoch !== inputEpoch || owner !== session || !isUserControl(true)) return;
+      owner.writeInFlight = !["move", "wheel", "focusEditable"].includes(event.type);
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      return withDeadline(api("space/" + spaceId + "/input", {
+        method: "POST", signal: ctrl ? ctrl.signal : undefined,
         headers: { "Content-Type": "application/json" },
-        body: body
-      }).then(function () {
-        if (event.type === "wheel" || event.type === "click") schedulePositionSave();
+        body: JSON.stringify(Object.assign({}, event, { targetId: owner.target, revision: owner.revision }))
+      }), 12000, ctrl).then(function (data) {
+        if (!data || data.ok !== true) throw new Error("未收到输入确认");
+        if (owner === session && (event.type === "wheel" || event.type === "click")) schedulePositionSave();
       }).catch(function (e) {
-        inputError(epoch, e);
+        if (owner !== session) return;
+        // A failed request might already have taken effect. Do not replay it
+        // or submit a partially filled form with a queued Enter.
+        reconnect();
+        toast((owner.draining ? "已取消交接，" : "") + "操作未确认，请检查页面：" + e.message);
       });
+    }).finally(function () {
+      owner.writeInFlight = false;
+      owner.pendingInputs--;
     });
     return inputChain;
   }
@@ -3080,6 +3273,13 @@
   var TAP_MAX_MS = 1200;
   var pointerGenSeq = 0;
 
+  // Latch scroll to the pane under the first touch (or the virtual cursor).
+  // A gesture starting in the letterbox keeps the old centre-scroll fallback.
+  function sendWheel(point, dx, dy) {
+    var event = { type: "wheel", dx: dx, dy: dy };
+    if (point && point.inside) { event.x = point.x; event.y = point.y; }
+    sendInput(event);
+  }
   function gestureStart(id, clientX, clientY, fromTouch) {
     stopInertia();
     if (selectMode) return;
@@ -3096,6 +3296,7 @@
         startX: clientX, startY: clientY, lastX: clientX, lastY: clientY,
         moved: false, at: Date.now(), panX: view.panX, panY: view.panY,
         remoteDrag: view.dragMode, mouse: mouseMode, touch: !!fromTouch, multi: false,
+        scrollPoint: remotePoint(clientX, clientY),
         cursorStart: (mouseMode && cursorPos) ? { x: cursorPos.x, y: cursorPos.y } : null
       };
       gesture = null;
@@ -3128,6 +3329,7 @@
         panX: view.panX,
         panY: view.panY,
         scroll: mouseMode,
+        scrollPoint: mouseMode && cursorPos ? remotePoint(cursorPos.x, cursorPos.y) : null,
         lastMx: (arr[0].cx + arr[1].cx) / 2,
         lastMy: (arr[0].cy + arr[1].cy) / 2,
         lastDist: Math.hypot(dx, dy) || 1
@@ -3162,7 +3364,7 @@
           var sdx = mx - gesture.lastMx, sdy = my - gesture.lastMy;
           gesture.lastMx = mx; gesture.lastMy = my;
           lastWheelAt = nowS;
-          if (Math.abs(sdx) > 0.5 || Math.abs(sdy) > 0.5) sendInput({ type: "wheel", dx: -sdx * sc, dy: -sdy * sc });
+          if (Math.abs(sdx) > 0.5 || Math.abs(sdy) > 0.5) sendWheel(gesture.scrollPoint, -sdx * sc, -sdy * sc);
         }
         return;
       }
@@ -3207,14 +3409,23 @@
     if (!drag.moved && movedDist > TOUCH_SLOP) drag.moved = true;
     if (drag.context || drag.remoteDrag || !drag.moved) return;
     if (view.zoom > 1.01 || view.overflow) {
-      // Zoomed in: one finger pans the picture. Use incremental deltas so the
-      // picture tracks the finger even after a pinch changed the zoom.
+      // Pan locally first. Only a deliberate vertical, single-touch swipe
+      // starting on the picture may scroll beyond its edge. Never turn the
+      // remaining finger after a pinch, or a sideways pan, into remote input.
       var pdx = clientX - drag.lastX, pdy = clientY - drag.lastY;
       drag.lastX = clientX; drag.lastY = clientY;
-      view.panX += pdx;
-      view.panY += pdy;
+      if (drag.vertical === undefined) drag.vertical = Math.abs(tdy) > Math.abs(tdx) * 1.25;
+      var scroll = drag.vertical && drag.touch && !drag.multi && drag.scrollPoint && drag.scrollPoint.inside && isUserControl();
+      var oldY = view.panY;
+      if (!scroll) view.panX += pdx;
+      if (!scroll || view.fitH * view.zoom > visibleStageHeight(clampRect)) view.panY += pdy;
       clampView();
-      applyTransform();
+      var restY = pdy - (view.panY - oldY);
+      if (scroll && Math.abs(restY) > 0.01) {
+        var paintedWidth = frameRect().width;
+        if (paintedWidth) sendWheel(drag.scrollPoint, 0, -restY * frameInfo.width / paintedWidth);
+      }
+      if (oldY !== view.panY || !scroll) applyTransform();
       return;
     }
     if (drag.moved && isUserControl()) {
@@ -3231,7 +3442,7 @@
         lastWheelAt = now;
         var r = frameRect();
         var scale = (r.width ? (frameInfo.width / r.width) : 1);
-        sendInput({ type: "wheel", dx: -dxm0 * scale, dy: -dym0 * scale });
+        sendWheel(drag.scrollPoint, -dxm0 * scale, -dym0 * scale);
       }
     }
   }
@@ -3276,7 +3487,7 @@
           var ff = frameRect();
           var fsc = ff.width ? frameInfo.width / ff.width : 1;
           lastWheelAt = Date.now();
-          sendInput({ type: "wheel", dx: -fsdx * fsc, dy: -fsdy * fsc });
+          sendWheel(gesture.scrollPoint, -fsdx * fsc, -fsdy * fsc);
         }
       }
     }
@@ -3294,7 +3505,7 @@
         if (d.moved && a && a.inside && b && b.inside) sendInput({ type:"drag", x:a.x, y:a.y, toX:b.x, toY:b.y });
         return;
       }
-      if (d.moved && d.vy !== undefined && Date.now() - d.lastT < 100) d.inertia = { vx: d.vx || 0, vy: d.vy || 0 };
+      if (d.moved && d.vy !== undefined && Date.now() - d.lastT < 100) d.inertia = { vx: d.vx || 0, vy: d.vy || 0, scrollPoint: d.scrollPoint };
       var dxEnd = (clientX === undefined ? d.startX : clientX) - d.startX;
       var dyEnd = (clientY === undefined ? d.startY : clientY) - d.startY;
       var endDist = Math.hypot(dxEnd, dyEnd);
@@ -3310,7 +3521,7 @@
             var rdy = (clientY === undefined ? d.lastY : clientY) - d.lastY;
             if (Math.abs(rdx) > 0.5 || Math.abs(rdy) > 0.5) {
               lastWheelAt = now;
-              sendInput({ type: "wheel", dx: -rdx * sc, dy: -rdy * sc });
+              sendWheel(d.scrollPoint, -rdx * sc, -rdy * sc);
             }
           }
         }
@@ -3346,7 +3557,8 @@
       // as the touchpad cursor — that jump is what made a two-finger scroll
       // and a rotated touchpad feel broken.
       var rest = Array.from(pointers.values())[0];
-      drag = { startX: rest.cx, startY: rest.cy, lastX: rest.cx, lastY: rest.cy, moved: true, multi: true, at: Date.now(), panX: view.panX, panY: view.panY, mouse: false, touch: true };
+      drag = { scrollPoint: mouseMode && cursorPos ? remotePoint(cursorPos.x, cursorPos.y) : remotePoint(rest.cx, rest.cy),
+        startX: rest.cx, startY: rest.cy, lastX: rest.cx, lastY: rest.cy, moved: true, multi: true, at: Date.now(), panX: view.panX, panY: view.panY, mouse: false, touch: true };
     }
     void wasSingle;
   }
@@ -3490,7 +3702,12 @@
     clearReconnectTimer();
     invalidateView();
   });
-  window.addEventListener("pageshow", function (e) { if (e.persisted) reconnect(); });
+  window.addEventListener("pageshow", function (e) {
+    if (!e.persisted) return;
+    // Returning from bfcache must not override an explicit "退出查看".
+    if (paused) refreshState();
+    else reconnect();
+  });
   window.addEventListener("blur", releaseAllPointers);
   // Safari's proprietary viewport pinch gesture.
   ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
@@ -3507,7 +3724,7 @@
     ev.preventDefault();
     var r = frameRect();
     var scale = r.width ? frameInfo.width / r.width : 1;
-    sendInput({ type: "wheel", dx: ev.deltaX * scale, dy: ev.deltaY * scale });
+    sendWheel(remotePoint(ev.clientX, ev.clientY), ev.deltaX * scale, ev.deltaY * scale);
   }, { passive: false });
 
   var inertiaToken = 0;
@@ -3526,7 +3743,7 @@
       if (!isUserControl() || view.zoom > 1.01) return;
       var r = frameRect();
       var scale = r.width ? frameInfo.width / r.width : 1;
-      sendInput({ type: "wheel", dx: -vx * dt * 0.9 * scale, dy: -vy * dt * 0.9 * scale });
+      sendWheel(v.scrollPoint, -vx * dt * 0.9 * scale, -vy * dt * 0.9 * scale);
       vx *= Math.pow(0.92, dt / 16);
       vy *= Math.pow(0.92, dt / 16);
       if (Math.abs(vx) > 0.01 || Math.abs(vy) > 0.01) setTimeout(step, 16);
@@ -3717,6 +3934,7 @@
   });
   ime.addEventListener("blur", function () {
     imeEpoch = null;
+    enterDown = false;
     committedText = null;
     composing = false;
     ime.value = "";
@@ -3757,15 +3975,14 @@
   function recentKey(key) {
     return Date.now() - (lastKeySentAt[key] || 0) < 120;
   }
-  var lastNonEmptyAt = 0;
-  function enterShouldSubmit() {
-    // On iOS the Return key of a plain text field produces only an input event with
-    // insertLineBreak; the character typed just before it must still be delivered,
-    // so give the pending text a moment to land first.
-    return Date.now() - lastNonEmptyAt < 400;
-  }
+  // Pair Enter by gesture, not elapsed time. Its keyup can arrive long after
+  // keydown, or *after* compositionend when Enter selected an IME candidate.
+  var enterDown = false;
   ime.addEventListener("keydown", function (ev) {
-    if (!typing() || ev.isComposing || composing) return;
+    if (!typing()) return;
+    if (ev.key === "Enter") enterDown = true;
+    if (ev.isComposing || composing) return;
+    if (ev.key === "Enter" && ev.repeat) { ev.preventDefault(); return; }
     if (ev.key === "Escape") {
       ev.preventDefault(); ime.blur();
       ($("kbdBtn").offsetHeight ? $("kbdBtn") : $("controlBtn")).focus();
@@ -3778,7 +3995,10 @@
   });
   // Some WebViews report the keyboard Return key only as keyup or as an input event.
   ime.addEventListener("keyup", function (ev) {
-    if (!typing() || ev.key !== "Enter" || ev.isComposing || composing || recentKey("Enter")) return;
+    if (ev.key !== "Enter") return;
+    var paired = enterDown;
+    enterDown = false;
+    if (paired || !typing() || ev.isComposing || composing || recentKey("Enter")) return;
     sendKey("Enter");
   });
   ime.addEventListener("input", function (ev) {
@@ -3792,12 +4012,9 @@
     }
     if (ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph") {
       ime.value = "";
-      if (!recentKey("Enter")) {
-        var epoch = inputEpoch;
-        setTimeout(function () {
-          if (epoch === inputEpoch && typing() && !recentKey("Enter")) sendKey("Enter");
-        }, enterShouldSubmit() ? 180 : 0);
-      }
+      // inputChain already orders the preceding text before Return. A delayed
+      // timer could outlive the keyboard or send a second Return after keyup.
+      if (!enterDown && !recentKey("Enter")) sendKey("Enter");
       return;
     }
     var text = ime.value;
@@ -3808,7 +4025,6 @@
       return;
     }
     ime.value = "";
-    lastNonEmptyAt = Date.now();
     sendInput({ type: "text", text: text });
   });
   function flash(btn) {

@@ -48,7 +48,7 @@ const INSTRUCTIONS = [
   "fn-agent-browser drives a real Chrome on the NAS (persistent logins, NAS network location).",
   "Recommended flow: create_task_space -> goto -> snapshot -> act by ref/selector -> screenshot to verify.",
   "A task space (space) and a page label (page, default \"p1\") carry state between calls; reuse the same space name for one task.",
-  "When a human takes over, tools fail with errorCode EGO_TASK_SPACE_USER_IN_CONTROL; call wait_for_agent_control to wait until control is handed back.",
+  "On EGO_TASK_SPACE_USER_IN_CONTROL, wait_for_agent_control. After hand-back, list_pages, confirm the intended label, and take a fresh snapshot before acting. Never blindly replay a submission.",
   "Screenshots come back as images; large text results are truncated (see truncated/totalLength).",
 ].join("\n");
 
@@ -66,7 +66,7 @@ function jsLiteral(value) {
 
 const PAGE_PROPS = {
   space: { type: "string", description: "Task space name (create_task_space or list_task_spaces)." },
-  page: { type: "string", description: "Page label inside the space. Default \"p1\"; if the label does not exist the space's first page is used (a page is created only when the space has none)." },
+  page: { type: "string", description: "Exact label from list_pages. A missing explicit label stops the operation. Omit for p1, then the first available page, or a new page if empty." },
 };
 
 function pageSchema(extra = {}, required = ["space"]) {
@@ -82,8 +82,9 @@ function pagePrelude() {
   return [
     "const __task = await useTaskSpace(__a.space);",
     "const __pages = await __task.pages();",
-    "const __want = __a.page || \"p1\";",
+    "const __want = __a.page ?? 'p1';",
     "let __page = __pages.find((p) => p.label === __want);",
+    "if (!__page && __a.page !== undefined) throw Object.assign(new Error('Page label not found. Call list_pages, confirm the intended page, then take a fresh snapshot.'), { code: 'EGO_PAGE_LABEL_NOT_FOUND' });",
     "if (!__page && __pages.length) __page = __pages[0];",
     "if (!__page) __page = await __task.newPage();",
     "const __label = __page.label;",
@@ -172,6 +173,14 @@ export const TOOLS = [
     description: "List the task spaces this token can see, with control state, recent tab titles, tab count and last activity.",
     inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
     build: () => "const __r = await listTaskSpaces();",
+  },
+  {
+    name: "list_pages",
+    level: "read",
+    description: "List usable page labels and active flags without navigating or creating a page. After hand-back, confirm the intended label with snapshot before acting.",
+    inputSchema: { type: "object", properties: { space: PAGE_PROPS.space }, required: ["space"], additionalProperties: false },
+    build: () => "const __task = await useTaskSpace(__a.space);\nconst __r = (await __task.tabs()).filter(t => t.label).map(t => ({ page: t.label, active: t.active }));",
+    render: json,
   },
   {
     name: "snapshot",
@@ -1015,7 +1024,12 @@ export async function callTool({ tool, args, client, sensitive }) {
   };
   if (!envelope.ok) {
     return withNotice({
-      content: [{ type: "text", text: JSON.stringify({ errorCode: envelope.errorCode || "EGO_OPERATION_FAILED", message: envelope.error }) }],
+      content: [{ type: "text", text: JSON.stringify({
+        errorCode: envelope.errorCode || "EGO_OPERATION_FAILED", message: envelope.error,
+        ...(envelope.errorCode === "EGO_TASK_SPACE_USER_IN_CONTROL" ? {
+          nextSteps: ["wait_for_agent_control", "list_pages", "snapshot"],
+        } : {}),
+      }) }],
       isError: true,
     });
   }

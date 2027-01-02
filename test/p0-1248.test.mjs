@@ -5,7 +5,7 @@ import net from "node:net";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -70,6 +70,9 @@ function startFixtureSite() {
       <p>服务端登录态：<span id="cookieOut">${hasLogin ? "已登录 (alice)" : "未登录"}</span></p>
       <input id="note" placeholder="输入笔记内容">
       <div id="agentMark">尚未由 AI 操作</div>
+      <aside style="position:fixed;inset:0 0 0 auto;width:26vw;overflow:auto;background:#edf4ff;overscroll-behavior:contain">
+        <h2>章节目录</h2><div style="height:500vh">单独滚动区域</div>
+      </aside>
       ${paragraphs}</body></html>`);
       return;
     }
@@ -256,8 +259,17 @@ test("gateway enforces per-user isolation, non-admin browse, control mutual excl
   assert.equal(state.getSpace(pId).revision, resumed.body.revision);
   failControlHook = false;
 
+  // The control revision alone cannot identify the tab being delegated.
+  const staleTab = await gateway.request({ method: "POST", path: `/api/space/${pId}/delegate`, headers: adminHdr,
+    body: { agentKey: "uid:1001", revision: resumed.body.revision, targetId: "previously-closed" } });
+  assert.equal(staleTab.status, 409);
+  assert.equal(staleTab.body.code, "TAB_CHANGED");
+  assert.equal(controlStateOf(state.getSpace(pId)), "user");
+  assert.equal(state.getSpace(pId).revision, resumed.body.revision);
+
   // Delegate personal space to authorized local agent uid:1001
-  const delegated = await gateway.request({ method: "POST", path: `/api/space/${pId}/delegate`, headers: adminHdr, body: { agentKey: "uid:1001", revision: resumed.body.revision } });
+  const delegated = await gateway.request({ method: "POST", path: `/api/space/${pId}/delegate`, headers: adminHdr,
+    body: { agentKey: "uid:1001", revision: resumed.body.revision, targetId: adminBrowse.body.targetId } });
   assert.equal(delegated.status, 200);
   assert.equal(delegated.body.controlState, "agent");
   assert.equal(delegated.body.connected, true);
@@ -305,7 +317,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
     FNAB_WWW_DIR: path.join(root, "web"),
   };
 
-  let uiBrowser = null;
+  let uiBrowser = null, uiProfile;
   t.after(async () => {
     if (uiBrowser && uiBrowser.exitCode === null && !uiBrowser.signalCode) {
       uiBrowser.kill("SIGTERM");
@@ -313,6 +325,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
     }
     await stopBridge(home);
     server.close();
+    if (uiProfile) await rm(uiProfile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
@@ -322,7 +335,8 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
     input: `console.log("BRIDGE_READY=" + (await bridgeInfo()).version);`,
   });
   assert.equal(warm.status, 0, warm.stdout + warm.stderr);
-  assert.match(warm.stdout, /BRIDGE_READY=1\.2\.50/);
+  const version = (await readFile(path.join(root, "fpk/manifest"), "utf8")).match(/^version\s*=\s*(\S+)/m)[1];
+  assert.equal(warm.stdout.match(/BRIDGE_READY=(\S+)/)?.[1], version);
 
   // 1. Open personal browsing space directly from gateway (no AI setup / no manual task)
   const opened = await req(port, "POST", "/api/browse", {}, { "x-fnab-browse": "1" });
@@ -422,7 +436,7 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
   assert.equal(offAgain.status, 200);
 
   // 4. Launch real Chromium viewer against live gateway and verify UI + refresh recovery + screenshots
-  const uiProfile = await mkdtemp(join(tmpdir(), "fnab-p0-ui-"));
+  uiProfile = await mkdtemp(join(tmpdir(), "fnab-p0-ui-"));
   uiBrowser = spawn(chromiumExe, [
     "--headless", "--disable-gpu", "--no-first-run", "--disable-sync", "--disable-extensions",
     "--remote-debugging-pipe", `--user-data-dir=${uiProfile}`, "about:blank",
@@ -520,8 +534,30 @@ test("E2E real Chromium + authorized CLI: independent browse -> AI handoff with 
   await until("document.getElementById('delegateSheet').classList.contains('open')");
   await shot("p0-mobile-delegate.png");
 
+  await ev("document.getElementById('delegateClose').click()");
+  await until("!stage.hidden && document.getElementById('frame').naturalWidth && !kbdBtn.disabled");
+  const touch = (type, ...touchPoints) => rpc("Input.dispatchTouchEvent", { type, touchPoints }, uiSid);
+  const box = await ev("window.beforeSwipe = document.getElementById('frame').src; document.getElementById('frame').getBoundingClientRect().toJSON()");
+  const at = y => ({ x: box.left + box.width * .86, y: box.top + box.height * y });
+  await touch("touchStart", at(.72));
+  for (const y of [.60, .48, .36]) await touch("touchMove", at(y));
+  await touch("touchEnd");
+  // Wait for the scrolled frame, not an arbitrary delay before handing back.
+  await until("document.getElementById('frame').src !== window.beforeSwipe");
+  const button = await ev("controlBtn.getBoundingClientRect().toJSON()");
+  await touch("touchStart", { x: button.left + button.width / 2, y: button.top + button.height / 2 });
+  await touch("touchEnd");
+  await until("modeBadge.innerText === 'Agent 操作中'");
+  const check = await runCli(["nodejs", "--sdk-path", SDK_PATH], { env, input: `
+    const task = await claimTaskSpace(${spaceId});
+    const pos = await task.page('p1').evaluate(() => [document.querySelector('aside').scrollTop, window.scrollY]);
+    console.log('SCROLL=' + JSON.stringify(pos));
+  ` });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  const [panel, article] = JSON.parse(check.stdout.match(/SCROLL=(\[.*\])/)[1]);
+  t.diagnostic(`scroll after hand-back: panel=${panel}, article=${article}, start=${posAfterRefresh.data.scrollY}`);
+  assert.ok(panel > 0 && article === posAfterRefresh.data.scrollY, `panel=${panel}, article=${article}, start=${posAfterRefresh.data.scrollY}`);
   assert.deepEqual(pageErrors, []);
-  await rm(uiProfile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function join(...parts) { return path.join(...parts); }

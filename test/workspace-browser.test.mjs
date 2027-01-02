@@ -22,6 +22,7 @@ async function launch(t, handle, live) {
   const home = await mkdtemp(join(tmpdir(), "fnab-workspace-"));
   const browser = spawn(executable, [
     "--headless", "--disable-gpu", "--no-first-run", "--disable-sync", "--disable-extensions",
+    ...(live?.hideScrollbars ? ["--hide-scrollbars"] : []), // same as bridge/chrome.mjs
     "--disable-component-update", "--disable-background-networking", "--disable-default-apps",
     "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:1",
     "--remote-debugging-pipe", `--user-data-dir=${home}/profile`, "about:blank",
@@ -72,7 +73,8 @@ async function launch(t, handle, live) {
           }).catch(e => { if (!/Invalid InterceptionId|Invalid requestId|Chromium exited/.test(e.message)) errors.push(e.message); });
         }
         if (request.url === url) send(page);
-        else if (request.url.startsWith(url + "api/")) handle(request.url.slice(url.length + 4), JSON.parse(request.postData || "{}"), send);
+        else if (request.url.startsWith(url + "api/")) handle(request.url.slice(url.length + 4), JSON.parse(request.postData || "{}"), send,
+          request.method, () => rpc("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" }));
         else send({}, 404);
       }
     }
@@ -152,7 +154,7 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
       s.activeTargetId = s.tabs[0].targetId;
       return send({ ok: true });
     }
-    if (["hand-off", "hand-back", "activate-tab"].includes(action)) {
+    if (["hand-off", "hand-back", "delegate", "activate-tab"].includes(action)) {
       changes.push([s.id, action]);
       const finish = (ok = true, status = 502) => {
         if (!ok) return send({ error: "请求失败" }, status);
@@ -195,7 +197,9 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     await wait(120);
   }
   async function load() {
-    await ev("try{sessionStorage.removeItem('fnab:session:v1');Object.defineProperty(sessionStorage,'setItem',{configurable:true,value:()=>{}})}catch{}").catch(() => {});
+    // Each synthetic case reuses space 1. Do not inherit another case's hold;
+    // persistence across a real reload is covered by handoff-recovery.test.mjs.
+    await ev("try{sessionStorage.removeItem('fnab:session:v1');sessionStorage.removeItem('fnab:input-review:v1');Object.defineProperty(sessionStorage,'setItem',{configurable:true,value:()=>{}})}catch{}").catch(() => {});
     await rpc("Page.navigate", { url });
     await wait(120);
     await until('document.readyState === "complete" && !!document.getElementById("stage")');
@@ -684,6 +688,101 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     const n = inputs.length; await tap("#frame"); await wait(220);
     assert.equal(inputs.length, n);
   });
+  await t.test("fnOS phone header leaves room for host controls and keeps task and handoff tappable", async () => {
+    await rpc("Emulation.setUserAgentOverride", {userAgent:"Mobile FNAppVer/1.34.0"});
+    try {
+      for (const width of [320, 360, 390]) {
+        spaces = [task(1,"agent")]; await size(width, 720); await load(); await ready("1-1");
+        for (const label of ["接管", "交还"]) {
+          await until(`controlLabel.innerText==='${label}' && !controlBtn.disabled && !controlBtn.classList.contains('pressed')`);
+          assert.ok(await ev(`document.body.classList.contains('fnapp') && [spaceSelect,controlBtn,pauseBtn].every(b=>{
+            const r=b.getBoundingClientRect(); return r.width>=44 && r.height>=44 && r.right<=innerWidth-88 &&
+              b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+          }) && spaceSelect.getBoundingClientRect().right<=modeBadge.getBoundingClientRect().left`), `${width} ${label}`);
+          if (width === 320) await shot(`fnapp-${label}`);
+          if (label === "接管") { await tap("#controlBtn"); await ready("1-1"); }
+        }
+        await tap("#moreBtn"); await tap("#authBtn"); await until("sheet.offsetHeight");
+      }
+    } finally { await rpc("Emulation.setUserAgentOverride", {userAgent:""}); }
+  });
+  await t.test("phone: a delegation confirmation belongs to the original tab and revision", async () => {
+    spaces = [{...task(1), isPersonal:true, canHandBack:false, revision:1}];
+    tokenFixture = { agents: [{kind:"remote", key:"example", name:"示例助手"}] };
+    try {
+      await size(390,844); await load(); await ready("1-1");
+      const before = changes.length;
+      await tap("#controlBtn"); await tap(".agent-opt"); await tap("#delegateConfirmLogin");
+      assert.ok(await ev("!delegateSubmit.disabled"));
+      spaces[0].activeTargetId = "1-2"; spaces[0].revision++;
+      await ready("1-2"); await tap("#delegateSubmit");
+      await until("!delegateSheet.offsetHeight && toast.textContent.includes('重新选择')");
+      assert.equal(changes.length, before);
+    } finally { tokenFixture = null; }
+  });
+  await t.test("phone: slow Enter release and IME confirmation never cause a second submit", async () => {
+    spaces = [task(1)]; await size(390,844); await load(); await ready("1-1");
+    await tap("#kbdBtn");
+    const first = inputs.length;
+    await rpc("Input.dispatchKeyEvent", { type:"keyDown", key:"Enter", code:"Enter", windowsVirtualKeyCode:13 });
+    await wait(180);
+    await rpc("Input.dispatchKeyEvent", { type:"keyUp", key:"Enter", code:"Enter", windowsVirtualKeyCode:13 });
+    await wait(150);
+    await ev(`ime.dispatchEvent(new CompositionEvent('compositionstart'));
+      ime.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true}));
+      ime.dispatchEvent(new CompositionEvent('compositionend',{data:'笔记'}));
+      ime.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter'}));
+      ime.value='结束'; ime.dispatchEvent(new InputEvent('input',{inputType:'insertText'}));`);
+    await until(() => inputs.at(-1)?.text === "结束");
+    assert.deepEqual(inputs.slice(first).map(e => e.key || e.text || e.type), ["Enter","compose","笔记","结束"]);
+  });
+  await t.test("phone: hand-back waits for queued text, cancels on failure or switching tasks", async () => {
+    for (const outcome of ["success", "failure", "switch"]) {
+      spaces = [task(1), task(2)]; await size(390,844); await load(); await ready("1-1");
+      const before = changes.length;
+      await tap("#kbdBtn"); await until(() => inputs.at(-1)?.type === "focusEditable");
+      holdInput = [];
+      try {
+        await rpc("Input.insertText", {text:"末尾"}); await until(() => holdInput.length === 1);
+        await key("Enter"); await tap("#controlBtn");
+        assert.equal(changes.length, before, "must not hand back before the text arrives");
+        assert.ok(await ev("controlBtn.disabled && controlBtn.getAttribute('aria-busy')==='true' && !pauseBtn.disabled"));
+        if (outcome === "switch") { await switchTo(2); await ready("2-1"); }
+        const [release] = holdInput; holdInput = null;
+        await release(outcome === "failure" ? {error:"未送达"} : {ok:true}, outcome === "failure" ? 502 : 200);
+        if (outcome === "success") {
+          await until("!controlBtn.disabled && controlLabel.innerText==='接管'");
+          assert.deepEqual(changes.slice(before), [[1,"hand-back"]]);
+          assert.equal(inputs.at(-1).key, "Enter");
+        } else {
+          if (outcome === "failure") {
+            await until("!stage.hidden && !inputReview.hidden && !reviewInputBtn.disabled");
+            assert.ok(await ev("controlBtn.disabled && kbdBtn.disabled && delegateMoreBtn.disabled"));
+            await tap("#reviewInputBtn");
+          }
+          await until("!controlBtn.disabled && controlLabel.innerText==='交还'");
+          await wait(140);
+          assert.equal(changes.length, before);
+          assert.equal(inputs.at(-1).text, "末尾", "Enter must not follow an unconfirmed text or switch");
+        }
+      } finally { holdInput = null; }
+    }
+  });
+  await t.test("phone: wheel bursts coalesce behind a slow request without losing distance or crossing a key", async () => {
+    spaces = [task(1)]; await size(390,844); await load(); await ready("1-1");
+    const first = inputs.length;
+    holdInput = [];
+    try {
+      const wheel = `stage.dispatchEvent(new WheelEvent('wheel',{clientX:85,clientY:400,deltaY:3}))`;
+      await ev(wheel); await until(() => holdInput.length === 1);
+      await ev(`for(let i=0;i<30;i++) ${wheel}; document.querySelector('[data-key=Enter]').click(); ${wheel}`);
+      const [release] = holdInput; holdInput = null; await release({ok:true});
+      await until(() => inputs.slice(first).some(e => e.key === "Enter") && inputs.at(-1).type === "wheel");
+      const sent = inputs.slice(first);
+      assert.deepEqual(sent.map(e => e.key || e.type), ["wheel", "wheel", "Enter", "wheel"]);
+      assert.ok(Math.abs(sent[1].dy - sent[0].dy * 30) < .01);
+    } finally { holdInput = null; }
+  });
   await t.test("local keyboard focus, nested cancellation, persisted folder error and successful retry", async () => {
     stateCode = frameCode = 200; spaces = [task(1)];
     await size(1280,800,false); await load(); await ready("1-1");
@@ -868,6 +967,401 @@ test("real workspace with offline API", { skip: !executable, timeout: 360000 }, 
     assert.equal(frames, before);
   });
 });
+
+// Offline state/transport, real desktop target, JPEG and viewer.input dispatch.
+// Check the actual DOM recipient rather than just round-tripping the UI's own coordinates.
+test("QA-052: phone reading zoom, pan, hit, scroll and reset", { skip: !executable, timeout: 45000 }, async t => {
+  const { createViewer } = await import("../src/bridge/viewer.mjs");
+  const live = { hideScrollbars: true }, { targetId, rpc: remote } = await launch(t, null, live);
+  const { sessionId } = await remote("Target.attachToTarget", { targetId, flatten: true });
+  const run = async expression => (await remote("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
+  const metrics = { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false };
+  await remote("Emulation.setDeviceMetricsOverride", metrics, sessionId);
+  const { frameTree } = await remote("Page.getFrameTree", {}, sessionId);
+  await remote("Page.setDocumentContent", { frameId: frameTree.frame.id,
+    html: await readFile(new URL("./fixtures/reading.html", import.meta.url), "utf8") }, sessionId);
+  const identity = "[navigator.userAgent, innerWidth, innerHeight, performance.timeOrigin, location.href]";
+  const original = await run(identity);
+  const layout = (await remote("Page.getLayoutMetrics", {}, sessionId)).cssLayoutViewport;
+  t.diagnostic(`remote width=${original[1]}, client=${layout.clientWidth}, mark centre=${await run("mark.getBoundingClientRect().x + mark.offsetWidth/2")}`);
+  assert.deepEqual([layout.clientWidth, layout.clientHeight], [1280, 720]);
+  const { data: jpeg } = await remote("Page.captureScreenshot", { format: "jpeg" }, sessionId);
+  const { targetId: spare } = await remote("Target.createTarget", { url: "about:blank", background: true });
+  const spareSession = (await remote("Target.attachToTarget", { targetId: spare, flatten: true })).sessionId;
+  await remote("Emulation.setDeviceMetricsOverride", metrics, spareSession);
+  const { data: blank } = await remote("Page.captureScreenshot", { format: "jpeg" }, spareSession);
+  const space = { id: 1, control: "user", tabs: [targetId, spare], activeTargetId: targetId };
+  const viewer = createViewer({ cdp: { send: remote, onEvent(fn) { live.event = fn; } }, state: { getSpace: () => space } });
+  const inputs = [], changes = [], failed = [];
+  const rpc = await launch(t, (route, body, send) => {
+    const [path, query] = route.split("?");
+    if (path === "state") return send({ spaces: [{ ...space, name: "观测手册", tabs: space.tabs.map((id, i) =>
+      ({ targetId: id, title: i ? "附录" : "河口的候鸟" })) }] });
+    if (path === "space/1/frame") {
+      if (new URLSearchParams(query).get("since") !== "1") send({ targetId: space.activeTargetId,
+        jpeg: space.activeTargetId === targetId ? jpeg : blank, seq: 1, width: 1280, height: 720 });
+      return;
+    }
+    if (path === "space/1/input") {
+      inputs.push(body.type);
+      return viewer.input(1, body).then(result => {
+        if (!result.ok) failed.push(body.type);
+        send(result, result.status || 200);
+      });
+    }
+    if (/\/(activate-tab|hand-back|hand-off|delegate|nav|layout|ua)$/.test(path) && body.action !== "status") changes.push(path);
+    if (path === "space/1/activate-tab") return viewer.activateTab(1, body.targetId).then(result => send(result, result.status || 200));
+    if (path === "space/1/hand-back") space.control = "agent";
+    send({ ok: true });
+  });
+  const ev = async expression => {
+    const result = await rpc("Runtime.evaluate", { expression, returnByValue: true });
+    assert.ok(!result.exceptionDetails, result.exceptionDetails?.text);
+    return result.result.value;
+  };
+  async function until(check) {
+    const end = Date.now() + 5000;
+    while (!await check()) { assert.ok(Date.now() < end, String(check)); await wait(25); }
+  }
+  const size = (width, height) => rpc("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+  const touch = (type, ...points) => rpc("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x,y], id) => ({ x, y, id })) });
+  const box = sel => ev(`document.querySelector('${sel}').getBoundingClientRect().toJSON()`);
+  const frame = () => box("#frame");
+  const tap = async sel => {
+    const b = await box(sel);
+    assert.ok(b.width && b.height, sel);
+    await touch("touchStart", [b.x + b.width/2, b.y + b.height/2]); await touch("touchEnd");
+    await wait(80);
+  };
+  const writes = () => inputs.filter(x => x !== "hitEditable");
+  await size(320, 680);
+  await rpc("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  await rpc("Page.navigate", { url });
+  await until(() => ev("!!document.querySelector('#frame')?.naturalWidth && !stage.hidden"));
+  const fit = await frame();
+  const y = fit.y + fit.height / 2;
+  await t.test("existing pinch, then vertical swipe over an enlarged page", async () => {
+    await touch("touchStart", [120,y], [200,y]); await touch("touchMove", [80,y], [240,y]); await touch("touchEnd");
+    const enlarged = await frame();
+    assert.ok(Math.abs(enlarged.width - 2 * fit.width) < 2);
+    assert.ok(Math.abs(enlarged.x + enlarged.width/2 - 160) < 2);
+    assert.deepEqual(writes(), []);
+    await touch("touchStart", [90,y]); await touch("touchMove", [90,y-72]); await touch("touchEnd");
+    await wait(220);
+    t.diagnostic(`pinch=${enlarged.width/fit.width}, body=${await run("scrollY")}, wheel=${writes().length}`);
+    assert.ok(await run("scrollY > 0"), "zoomed swipe should scroll the article, not move into the letterbox");
+    assert.ok(writes().every(x => x === "wheel"));
+  });
+  await t.test("one dock action, off-centre pane, rotation, tab change and hand-back", async () => {
+    assert.equal(await ev("document.querySelectorAll('#keys #zoomBtn').length"), 1, "missing one-tap reading control");
+    await tap("#zoomBtn"); // reset the preceding pinch
+    await until(async () => Math.abs((await frame()).width - fit.width) < 1);
+    for (const w of [320, 360, 390]) {
+      await size(w, 844); await until(() => ev(`innerWidth === ${w} && stage.clientWidth === ${w}`));
+      await wait(180);
+      const min = await ev(`Math.min(...Array.from(document.querySelectorAll('#keys button'), b => {
+        const r = b.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) ? Math.min(r.width,r.height) : 0;
+      }))`);
+      t.diagnostic(`width=${w}, min dock hit=${min}`);
+      assert.ok(min >= 44);
+    }
+    const before = await frame(), cy = before.y + before.height/2;
+    await tap("#zoomBtn");
+    const zoomed = await frame();
+    assert.ok(zoomed.width >= before.width*1.9 && zoomed.width <= before.width*4+1);
+    assert.equal(await ev("zoomBtn.innerText.trim()"), "复位");
+    assert.ok(Math.abs(zoomed.left + zoomed.width/2 - 195) < 1);
+    const baseline = writes();
+    await touch("touchStart", [325,cy]); await touch("touchMove", [95,cy+4]); await touch("touchEnd");
+    const moved = await frame();
+    assert.ok(moved.left < zoomed.left - 150);
+    assert.deepEqual(writes(), baseline);
+    const mark = await run("mark.getBoundingClientRect().toJSON()");
+    const x = moved.x + (mark.x+mark.width/2) * moved.width/1280;
+    const y = moved.y + (mark.y+mark.height/2) * moved.height/720;
+    assert.ok(await ev(`document.elementFromPoint(${x},${y}) === stage`));
+    if (shots) await writeFile(join(shots,"phone-reading.png"), Buffer.from((await rpc("Page.captureScreenshot")).data,"base64"));
+    await touch("touchStart", [x,y]); await touch("touchEnd");
+    await until(() => run("hits.length > 0"));
+    const article = await run("scrollY");
+    await touch("touchStart", [x,y+75]);
+    for (const dy of [40,0,-45,-100]) await touch("touchMove", [x,y+dy]);
+    await touch("touchEnd");
+    await until(() => run("document.querySelector('aside').scrollTop > 0"));
+    assert.equal(await run("scrollY"), article);
+    assert.deepEqual(writes().filter(x => x !== "wheel"), ["click"]);
+    // A shorter portrait window crops the picture vertically. Pan to its
+    // bottom first; only leftover motion should reach the remote document.
+    await size(390,580); await wait(450);
+    await tap("#zoomBtn"); await tap("#zoomBtn");
+    const tall = await frame(), short = await box("#stage");
+    const edge = tall.bottom - short.bottom, start = short.bottom - 85;
+    const wheelsBefore = writes();
+    assert.ok(edge > 30 && start - edge - 50 > short.top);
+    await touch("touchStart", [90,start]); await touch("touchMove", [90,start-25]);
+    assert.ok(Math.abs((await frame()).y - tall.y + 25) < 2);
+    assert.deepEqual(writes(), wheelsBefore);
+    await touch("touchMove", [90,start-edge-50]); await touch("touchEnd");
+    await until(async () => await run("scrollY") > article);
+    const residual = await run("scrollY") - article;
+    assert.ok(Math.abs(residual - 50 * 1280 / tall.width) < 3, `edge residual=${residual}`);
+    assert.ok(Math.abs((await frame()).bottom - short.bottom) < 1);
+    t.diagnostic(`local edge=${edge}, remote residual=${residual}`);
+    const after = inputs.slice();
+    await size(844,390); await until(() => ev("innerWidth===844 && document.body.classList.contains('chrome-hidden')"));
+    await wait(450);
+    const landscape = await frame(), stageBox = await box("#stage");
+    assert.ok(landscape.left <= stageBox.left+1 && landscape.right >= stageBox.right-1);
+    assert.ok(landscape.top <= stageBox.top+1 && landscape.bottom >= stageBox.bottom-1);
+    await tap("#chromeToggleBtn");
+    assert.equal(await ev("zoomBtn.innerText.trim()"), "复位");
+    await tap("#zoomBtn");
+    assert.ok((await frame()).width < landscape.width / 2);
+    await tap("#zoomBtn");
+    await size(390,844); await until(() => ev("innerWidth===390 && zoomBtn.offsetWidth > 0")); await wait(450);
+    await tap("#zoomBtn");
+    assert.deepEqual(await frame(), before);
+    assert.equal(await ev("zoomBtn.innerText.trim()"), "放大");
+    await tap("#zoomBtn"); await tap(".tab:not(.active)");
+    await until(() => ev("!stage.hidden && !kbdBtn.disabled && zoomBtn.innerText.trim()==='放大'"));
+    assert.equal(space.activeTargetId, spare);
+    assert.ok(await ev(`document.querySelector('#frame').src.endsWith('${blank.slice(-120)}')`));
+    await tap("#zoomBtn"); await tap("#controlBtn");
+    await until(() => ev("!stage.hidden && controlLabel.innerText==='接管'"));
+    assert.equal(await ev("zoomBtn.innerText.trim()"), "放大");
+    await tap("#zoomBtn");
+    assert.ok((await frame()).width > before.width * 1.9);
+    await touch("touchStart", [155,cy]); await touch("touchMove", [155,cy-100]); await touch("touchEnd");
+    await tap("#zoomBtn"); await wait(200);
+    assert.equal(space.control, "agent");
+    assert.deepEqual(changes, ["space/1/activate-tab", "space/1/hand-back"]);
+    assert.deepEqual(inputs, after); assert.deepEqual(failed, []);
+    assert.deepEqual(await run(identity), original);
+    const hits = await run("hits");
+    t.diagnostic(`zoom=${zoomed.width/before.width}, pan=${moved.left-zoomed.left}, hits=${JSON.stringify(hits)}, pane=${await run("document.querySelector('aside').scrollTop")}, article=${article}`);
+    assert.equal(hits.length, 1); assert.equal(hits[0][0], "mark");
+    assert.ok(Math.abs(hits[0][1] - mark.x - mark.width/2) <= 2 && Math.abs(hits[0][2] - mark.y - mark.height/2) <= 2);
+  });
+});
+
+// P0-4: keep the form alive in a second, offline browser across actual viewer
+// reloads. Count attempts before fault injection AND DOM effects after dispatch.
+for (const scenario of ["lost request", "lost receipt", "closed on reload", "expired alone", "expired with survivor", "zoomed lost receipt"]) {
+  const reading = scenario === "zoomed lost receipt";
+  test(reading ? `QA-052 + P0-4: ${scenario}` : `P0-4 recovery: ${scenario}`, { skip: !executable, timeout: 35000 }, async t => {
+    const { createViewer } = await import("../src/bridge/viewer.mjs");
+    const live = { hideScrollbars: reading }, { targetId, rpc: remote } = await launch(t, null, live);
+    const sid = (await remote("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+    await remote("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, sid);
+    const evalIn = async (rpc, session, expression) => {
+      const x = await rpc("Runtime.evaluate", { expression, returnByValue: true }, session);
+      assert.ok(!x.exceptionDetails, x.exceptionDetails?.text);
+      return x.result.value;
+    };
+    const form = expr => evalIn(remote, sid, expr);
+    await remote("Page.setDocumentContent", { frameId: (await remote("Page.getFrameTree", {}, sid)).frameTree.frame.id,
+      html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; form-action 'none'; style-src 'unsafe-inline'">
+        <style>body{height:1900px}button{position:fixed;left:40%;width:20%;top:40%;height:20%}</style>
+        <form><textarea id="draft"></textarea><button>提交一次</button></form>` }, sid);
+    await form(`window.submits=0; window.clicks=0; document.onclick=()=>clicks++;
+      document.forms[0].onsubmit=e=>{e.preventDefault();submits++}; draft.focus(); true`);
+    if (reading) await form(`document.querySelector('button').style.cssText='left:928px;top:282px;width:64px;height:48px';
+      window.hits=[]; document.addEventListener('click', e=>hits.push([e.target.tagName,e.clientX,e.clientY])); true`);
+    await remote("Input.insertText", { text: "未保存的本地草稿" }, sid);
+    await form("scrollTo(0,340)");
+    const readDraft = () => form("[draft.value, scrollY, performance.timeOrigin]");
+    const draft = await readDraft();
+    assert.deepEqual(draft.slice(0, 2), ["未保存的本地草稿", 340]);
+    const jpeg = (await remote("Page.captureScreenshot", { format: "jpeg" }, sid)).data;
+    const space = { id: 2, control: "user", activeTargetId: targetId, tabs: [targetId] };
+    const viewer = createViewer({ cdp: { send: remote, onEvent(fn) { live.event = fn; } }, state: { getSpace: () => space } });
+    const current = task(2), other = task(1);
+    current.tabs[0].targetId = current.activeTargetId = targetId;
+    current.tabs[0].title = "草稿页";
+    const writes = [], effects = [], activations = [], historyVisits = [];
+    let spaces = [other, current], offline = false, polls = 0, frames = 0;
+    const rpc = await launch(t, async (route, body, send, method, disconnect) => {
+      const [path, query] = route.split("?");
+      const [, id, action] = path.split("/");
+      // A library visit updates the viewer's history, not the remote page.
+      if (path === "library" && body.action === "visit" && body.list === "history") historyVisits.push(body.spaceId);
+      else if (method !== "GET" && !(path === "library" && body.action === "read") &&
+          !(action === "input" && body.type === "hitEditable") && action !== "focus" &&
+          !(action === "nav" && body.action === "status")) {
+        if (action === "activate-tab") activations.push([id, body.targetId]);
+        else writes.push([path, body.type, body.targetId === targetId]);
+      }
+      if (offline) return disconnect();
+      if (path === "state") { polls++; return send({ spaces, isAdmin: true }); }
+      if (action === "frame") {
+        frames++;
+        if (new URLSearchParams(query).get("since") === "1") return;
+        const active = spaces.find(s => s.id === Number(id)).activeTargetId;
+        return send({ targetId: active, jpeg: active === targetId ? jpeg : blank, width: 1280, height: 720, seq: 1 });
+      }
+      if (action === "activate-tab") current.activeTargetId = body.targetId;
+      if (action === "input" && body.type === "click" && writes.length === 1) {
+        if (scenario === "lost receipt" || reading) effects.push((await viewer.input(Number(id), body)).ok);
+        offline = true;
+        return disconnect();
+      }
+      send({ ok: true });
+    });
+    const ev = expr => evalIn(rpc, undefined, expr);
+    const blank = await ev(`(()=>{const c=document.createElement('canvas');c.width=1280;c.height=720;return c.toDataURL('image/jpeg').split(',')[1]})()`);
+    async function until(expr) {
+      const end = Date.now()+6000;
+      while (!await (typeof expr === "string" ? ev(expr) : expr())) { assert.ok(Date.now()<end, String(expr)); await wait(25); }
+    }
+    async function tap(selector) {
+      const point = await ev(`(()=>{const b=document.querySelector('${selector}').getBoundingClientRect();
+        return b.width && b.height && {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
+      assert.ok(point, selector);
+      await rpc("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      await rpc("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    async function reload() {
+      await ev("window.oldViewer=true");
+      await rpc("Page.reload", { ignoreCache: true });
+      await until("!window.oldViewer && document.readyState==='complete' && !!document.getElementById('stage')");
+    }
+    const choose = id => ev(`spaceSelect.value='${id}';spaceSelect.dispatchEvent(new Event('change'))`);
+    const ready = id => until(`!stage.hidden && spaceSelect.value==='${id}' && document.querySelector('#frame').naturalWidth`);
+    const pointer = "JSON.parse(sessionStorage.getItem('fnab:session:v1'))";
+    const hold = "JSON.parse(sessionStorage.getItem('fnab:input-review:v1'))";
+    await rpc("Emulation.setDeviceMetricsOverride", { width:390, height:844, deviceScaleFactor:1, mobile:true });
+    await rpc("Emulation.setTouchEmulationEnabled", { enabled:true });
+    await rpc("Page.navigate", { url });
+    await until("!!document.querySelector('#frame')?.naturalWidth");
+    await choose(2); await ready(2);
+    assert.deepEqual(await ev(`(()=>{const p=${pointer};return [p.spaceId,p.targetId]})()`), [2,targetId]);
+    assert.deepEqual(writes, []);
+    const unchanged = async count => {
+      assert.deepEqual(await readDraft(), draft);
+      assert.deepEqual(await form("[clicks,submits]"), [count,count]);
+      assert.ok(historyVisits.every(id => id === 1 || id === 2));
+      t.diagnostic(`recovery: ${scenario}, attempts=${writes.length}, submissions=${count}, manualTab=${activations.length}, historyVisits=${historyVisits.length}, draftIntact=true`);
+    };
+    if (scenario === "closed on reload") {
+      current.tabs.shift(); current.activeTargetId = "2-2";
+      await reload(); await ready(2);
+      assert.ok(await ev("document.body.innerText.includes('原标签页已关闭，已切换到当前标签页')"));
+      assert.equal(await ev(`${pointer}.targetId`), "2-2");
+      const last = polls; await until(() => polls > last);
+      assert.deepEqual([writes,activations], [[],[]]);
+      await unchanged(0);
+      return;
+    }
+    if (scenario.startsWith("expired")) {
+      spaces = scenario === "expired alone" ? [] : [other];
+      await reload();
+      if (spaces.length) await ready(1); else await until("!empty.hidden");
+      assert.equal(await ev(`${pointer}?.spaceId ?? null`), spaces.length ? 1 : null);
+      const visible = await ev("document.body.innerText.includes('原会话已失效或已关闭')");
+      const checkTarget = await ev("document.body.innerText.includes('请核对当前任务')");
+      const last = polls; await until(() => polls > last);
+      assert.deepEqual([writes,activations], [[],[]]);
+      await unchanged(0);
+      t.diagnostic(`recovery: ${scenario}, visible=${visible}, checkTarget=${checkTarget}`);
+      assert.ok(visible, "expired previous space must be explained on screen");
+      if (spaces.length) assert.ok(checkTarget, "explain the switch to a different task");
+      return;
+    }
+    const rect = () => ev("document.querySelector('#frame').getBoundingClientRect().toJSON()");
+    const touch = (type, x, y) => rpc("Input.dispatchTouchEvent", { type, touchPoints: x == null ? [] : [{x,y}] });
+    async function tapZoomedSubmit() {
+      const fit = await rect();
+      assert.equal(await ev("zoomBtn.innerText.trim()"), "放大");
+      await tap("#zoomBtn");
+      const large = await rect(), cy = large.y + large.height/2;
+      assert.ok(large.width >= fit.width*1.9);
+      assert.ok(large.x + large.width*928/1280 > 390, "submit starts offscreen");
+      await touch("touchStart", 325, cy); await touch("touchMove", 95, cy); await touch("touchEnd");
+      const moved = await rect();
+      assert.ok(moved.left < large.left - 150);
+      const x = moved.x + moved.width*960/1280, y = moved.y + moved.height*306/720;
+      assert.ok(await ev(`document.elementFromPoint(${x},${y}) === stage`));
+      t.diagnostic(`reading: zoom=${large.width/fit.width}, pan=${moved.left-large.left}, attemptsBeforeTap=${writes.length}`);
+      await touch("touchStart", x, y); await touch("touchEnd");
+    }
+    if (reading) await tapZoomedSubmit(); else await tap("#frame");
+    await until("!connection.hidden && connectionDetail.innerText.includes('控制权未知') && kbdBtn.disabled && !leaveBtn.hidden");
+    if (reading) {
+      const hits = await form("hits");
+      t.diagnostic(`reading: hits=${JSON.stringify(hits)}`);
+      assert.equal(hits.length, 1);
+      const [[tag,x,y]] = hits;
+      assert.ok(tag === "BUTTON" && Math.abs(x-960)<=2 && Math.abs(y-306)<=2);
+      assert.equal(await form("submits"), 1);
+    }
+    await tap("#leaveBtn"); await until("connectionTitle.innerText==='已退出查看' && stage.hidden");
+    assert.deepEqual(await ev(hold), [[2,targetId]]);
+    current.activeTargetId = "2-2";
+    const closed = scenario === "lost request";
+    if (closed) current.tabs.shift();
+    const snapshot = { polls, frames };
+    offline = false;
+    await until(() => polls > snapshot.polls);
+    assert.ok(await ev("stage.hidden && connectionTitle.innerText==='已退出查看' && !retryBtn.hidden"));
+    assert.equal(frames, snapshot.frames, "cancel must not restart the frame stream");
+    assert.deepEqual(writes, [["space/2/input","click",true]]);
+    if (closed) {
+      await choose(1); await ready(1);
+      assert.deepEqual(await ev(hold), [[2,targetId]]);
+      await choose(2);
+    } else await tap("#retryBtn");
+    await ready(2);
+    await until("!inputReview.hidden && reviewInputText.innerText.includes('勿重复提交')");
+    assert.deepEqual(activations, []);
+    await reload(); await ready(2);
+    assert.deepEqual(await ev(hold), [[2,targetId]]);
+    assert.ok(await ev("!inputReview.hidden && reviewInputText.innerText.includes('原标签的提交结果未知') && kbdBtn.disabled && controlBtn.disabled"));
+    assert.equal(await ev("reviewInputBtn.disabled"), !closed);
+    await tap("#frame"); // blocked while the receipt is uncertain
+    await choose(1); await ready(1);
+    if (reading) {
+      assert.deepEqual(await ev(hold), [[2,targetId]]);
+      const switched = polls; await until(() => polls > switched);
+      assert.equal(await ev("spaceSelect.value==='1' && document.querySelector('#frame').src.split(',')[1]"), blank, "other task frame");
+      assert.deepEqual(writes, [["space/2/input","click",true]]);
+    }
+    await choose(2); await ready(2);
+    assert.deepEqual(activations, []);
+    if (!closed) {
+      assert.ok(await ev("reviewInputText.innerText.includes('请切回原标签')"));
+      await tap(".tab:not(.active)");
+      await until("!stage.hidden && !reviewInputBtn.disabled && !inputReview.hidden && document.querySelector('.tab.active').innerText.includes('草稿页')");
+    }
+    if (reading) {
+      // Switching targets resets local scale. Inspect again before acknowledging;
+      // the same touch must not submit even on the original, now visible tab.
+      assert.equal(await ev("document.querySelector('#frame').src.split(',')[1]"), jpeg, "original form frame");
+      await tapZoomedSubmit();
+      assert.ok(await ev("document.elementFromPoint(195,420)===stage"));
+      await touch("touchStart", 195, 420); await touch("touchMove", 195, 330); await touch("touchEnd");
+      const beforeReview = polls; await until(() => polls > beforeReview);
+      assert.deepEqual(await ev(hold), [[2,targetId]]);
+      assert.ok(await ev("!inputReview.hidden && kbdBtn.disabled && controlBtn.disabled && zoomBtn.innerText.trim()==='复位'"));
+      assert.deepEqual(writes, [["space/2/input","click",true]]);
+      assert.deepEqual(await form("[clicks,submits]"), [1,1]);
+    }
+    await tap("#reviewInputBtn"); await until("inputReview.hidden && !kbdBtn.disabled");
+    if (reading) {
+      await tap("#zoomBtn");
+      const fit = await rect();
+      assert.ok(Math.abs(fit.width-390)<1 && Math.abs(fit.left)<1);
+      assert.deepEqual(await ev(`(()=>{const p=${pointer};return [p.spaceId,p.targetId,p.zoom,p.panX,p.panY]})()`), [2,targetId,1,0,0]);
+      t.diagnostic(`reading: review blocked tap/swipe, resetWidth=${fit.width}, otherTaskWrites=${writes.filter(([path])=>path.startsWith('space/1/')).length}`);
+    }
+    const last = polls; await until(() => polls > last);
+    assert.equal(await ev(hold), null);
+    assert.deepEqual(activations, closed ? [] : [["2",targetId]]);
+    assert.deepEqual(writes, [["space/2/input","click",true]]);
+    assert.deepEqual(effects, closed ? [] : [true]);
+    await unchanged(closed ? 0 : 1);
+  });
+}
 
 test("live CDP viewer streams, mouse, history and owned tabs", { skip: !executable }, async t => {
   const { createViewer } = await import("../src/bridge/viewer.mjs");

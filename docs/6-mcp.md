@@ -1,4 +1,4 @@
-# MCP 接入说明（fn-agent-browser 1.2.50）
+# MCP 接入说明（fn-agent-browser 1.2.53）
 
 MCP 让 Claude Code、Codex、Cursor 等 MCP 客户端用**类型化工具**驱动 NAS 上的浏览器，
 而不是让远程 Agent 执行任意 JS 脚本。协议与 `fnab_` 令牌鉴权、调用方隔离、审计、沙箱
@@ -58,8 +58,7 @@ claude mcp add --transport http fn-agent-browser http://<NAS-IP>:18771/mcp \
 
 ## 2. 工具清单
 
-页面级工具都需要 `space`（任务空间名，先 `create_task_space`），`page` 默认 `"p1"`
-（标签不存在时会复用该空间的第一页，并在结果里返回实际标签；仅当空间没有任何页面时才 `newPage()`）。
+页面级工具都需要 `space`（任务空间名）。省略 `page` 时先找 `p1`，再复用第一页，空间为空才新建。自 1.2.51 起，**显式指定的标签必须存在**；否则返回 `EGO_PAGE_LABEL_NOT_FOUND`，不跳到其他页面。
 
 **只读（默认开）**
 
@@ -67,6 +66,7 @@ claude mcp add --transport http fn-agent-browser http://<NAS-IP>:18771/mcp \
 |---|---|---|
 | `bridge_info` | — | 版本 / 运行时长 / Chrome 版本 / 调用方 / 空间数 |
 | `list_task_spaces` | — | 可见任务空间（控制状态、最近标签、最后活动时间） |
+| `list_pages` | `space` | 列出可用标签及是否处于活动状态，如 `[{"page":"p2","active":true}]`；不返回网址、标题和内部标识，不导航 |
 | `snapshot` | `space,page?,maxLength?` | 可访问性快照（ref 用于 click/fill；默认截断 20000 字符） |
 | `readable_text` | `space,page?,maxLength?` | 页面正文 innerText |
 | `screenshot` | `space,page?,fullPage?,clip?` | 返回 PNG image 内容 |
@@ -99,7 +99,7 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 - **接入类型**：MCP 连接在 bridge 认证时标记 `client: "mcp"`（CLI 远程为 `cli`，`remote-client.mjs` 为 `script`）。`bridge_info` 的 `caller.client` 返回该值；手机端空间条与操作日志（`/api/state`、`/api/audit`）显示为「令牌名 · MCP / CLI / 脚本」。
 - **接管提示**：用户在手机端「接管」或交还空间时，bridge 向该调用方推送 `[fn-agent-browser] ... user took control ...` 通知。MCP 调用期间的通知随该次工具结果以额外 text 内容返回；MCP 空闲期间的通知会在下一次工具结果里补发（bridge 按调用方排队，最多 20 条）。`wait_for_agent_control` 每秒轮询，交还后返回成功并附带交还通知。
 - **日志**：页面 `console_logs` / `network_log` 工具返回页面控制台与网络请求日志；bridge 审计（操作日志）记录每轮与 egoCall 方法名、调用方与接入类型。
-- **页面标签**：`page` 默认 `p1`；若请求的标签不存在，会使用该空间的第一页并在结果里附 `[page] ... using page "p1"` 说明（不再每次新建页）。
+- **交还后再定位**：操作返回 `EGO_TASK_SPACE_USER_IN_CONTROL` 时按 `nextSteps` 先等待 `wait_for_agent_control`，再 `list_pages`，最后对目标 `page` 执行 `snapshot`。活动页可能已改变，不要沿用旧 ref 或重复提交。注意同步更新其他机器上单独复制的 `fnab-mcp.mjs`。
 - **参数校验**：按 `inputSchema` 预校验必填与类型，错误统一返回 `EGO_INVALID_ARGUMENT`。
 - **令牌校验**：所有 HTTP 方法（含 `initialize` / `tools/list`）都先校验令牌；已吊销令牌即使连接仍存活，下一次调用也会被拒（401）。
 
@@ -117,7 +117,7 @@ NAS 的面太大，留给 Skill + 管理员开关）、浏览器级 CDP、令牌
 
 1. `node --test test/mcp.test.mjs` 全绿（脚本注入、信封解析、JSON-RPC、stdio/HTTP、真 bridge 端到端）。
 2. 安装版打开「设置 → 安全 → MCP 服务」：开关 + 端口 + 局域网 + 敏感工具；
-   `curl -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` 返回 20 个工具（开敏感后 31 个）。
+   `curl -H "Authorization: Bearer <令牌>" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18771/mcp` 返回 21 个工具（开敏感后 32 个）。
 3. Claude Code（stdio 或 HTTP）：`create_task_space → goto → snapshot → click → screenshot` 全链路。
 4. 接管中调用返回 `EGO_TASK_SPACE_USER_IN_CONTROL`；`wait_for_agent_control` 交还后恢复。
 5. 吊销令牌后 HTTP 立即 401；关闭 MCP 开关后端口不再监听。

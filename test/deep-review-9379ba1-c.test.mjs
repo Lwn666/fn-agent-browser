@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -319,6 +320,33 @@ test("A-I5: visibilitychange aborts on hide and re-checks state/actions on retur
   assert.deepEqual(order, ["refresh", "check"]);
 });
 
+test("A-I5: bfcache pageshow keeps an explicit leave-view pause and only refreshes state", () => {
+  const snippet = sliceBetween(
+    html,
+    'window.addEventListener("pageshow"',
+    'window.addEventListener("blur"',
+  );
+  let handler = null;
+  const calls = [];
+  const ctx = {
+    window: { addEventListener: (type, fn) => { assert.equal(type, "pageshow"); handler = fn; } },
+    paused: true,
+    refreshState: async () => { calls.push("refresh"); },
+    reconnect: () => { calls.push("reconnect"); },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(snippet, ctx);
+  assert.equal(typeof handler, "function");
+
+  handler({ persisted: false });
+  assert.deepEqual(calls, [], "normal load must not reconnect");
+  handler({ persisted: true });
+  assert.deepEqual(calls, ["refresh"], "bfcache restore must not clear an explicit leave-view pause");
+  ctx.paused = false;
+  handler({ persisted: true });
+  assert.deepEqual(calls, ["refresh", "reconnect"], "ordinary bfcache return still resumes viewing");
+});
+
 test("A-I5: mobile morePanel nav wiring, status fetch while menu open, loading label flips back to 刷新", async () => {
   // The more panel carries the mobile nav controls with their labels.
   const panel = sliceBetween(html, '<div id="morePanel"', '<div id="sheet"');
@@ -421,10 +449,18 @@ test("docs: PRIVACY staging quotas and cli-staging degradation wording", () => {
   assert.match(privacy, /不会因暂存目录异常整桥拒绝启动/);
 });
 
-test("docs: TERMS/PRIVACY effective date and consent gate, version bumped to 1.2.50", () => {
-  for (const rel of ["docs/TERMS.md", "docs/PRIVACY.md"]) {
+test("docs: TERMS/PRIVACY effective date, consent gate and manifest version", () => {
+  const version = read("fpk/manifest").match(/^version\s*=\s*(\S+)/m)[1];
+  // This release retains the 1.2.52 consent texts byte for byte.
+  assert.equal(version, "1.2.53");
+  const texts = {
+    "docs/TERMS.md": "d5a06d599fd2f4967a64e0e8827e877237c5d8122954b173cce2f809faba4a3b",
+    "docs/PRIVACY.md": "51057879bc7a30b9414163b473ee470901eafd1e57202bd1473ae80148a8de18",
+  };
+  for (const [rel, digest] of Object.entries(texts)) {
+    assert.equal(createHash("sha256").update(readFileSync(path.join(root, rel))).digest("hex"), digest, rel);
     const doc = read(rel);
-    assert.match(doc, /^版本：1\.2\.50$/m, `${rel} version`);
+    assert.equal(doc.match(/^版本：(\S+)$/m)?.[1], "1.2.52", `${rel} version`);
     assert.ok(doc.includes("生效日期：2026-12-30（待维护方确认）"), `${rel} effective date`);
     assert.match(doc, /安装或升级向导[\s\S]*需(?:阅读并)?同意/, `${rel} wizard consent`);
     assert.match(doc, /处理目的变化时，升级向导会重新请你确认/, `${rel} re-consent on purpose change`);
@@ -442,22 +478,28 @@ test("docs: manifest candidate label and changelog gate shape", () => {
     assert.ok(match, `manifest field ${name}`);
     return match[1];
   };
-  assert.equal(field("version"), "1.2.50");
+  assert.equal(field("version"), "1.2.53");
   assert.match(field("desc"), /候选版，尚待 fnOS 真机验收/);
   const changelog = field("changelog");
-  assert.ok(changelog.startsWith("1.2.50："), "changelog must start with 1.2.50：");
+  assert.ok(changelog.startsWith(`${field("version")}：`));
   const parts = changelog.split(/(?=\d+\.\d+\.\d+：)/);
   const versions = parts
     .map((part) => (part.match(/^(\d+\.\d+\.\d+)：/) || [])[1])
     .filter(Boolean);
-  assert.equal(versions[0], "1.2.50");
-  assert.equal(versions[1], "1.2.49");
-  assert.equal(versions[2], "1.2.48");
-  assert.equal(versions[3], "1.2.47");
+  assert.deepEqual(versions.slice(0, 7), [field("version"), "1.2.52", "1.2.51", "1.2.50", "1.2.49", "1.2.48", "1.2.47"]);
   assert.equal(new Set(versions).size, versions.length, "changelog must not repeat a version");
   assert.match(parts[0] || "", /候选版，尚待 fnOS 真机验收/);
-  assert.match(parts[2] || "", /20 件/);
-  assert.match(parts[2] || "", /流式哈希/);
+  assert.match(parts[0], /提交结果未知.*不重放输入/);
+  // fnpack treats an inline hash as the beginning of a comment, silently
+  // moving the remaining history out of the packaged changelog value.
+  assert.doesNotMatch(changelog, /#/, "fnpack truncates changelog at a comment marker");
+  assert.match(parts[versions.indexOf("1.2.48")], /PR 11/);
+  assert.ok(read("docs/RELEASE.md").startsWith(`# Agent 浏览器 ${field("version")}\n`));
+  for (const doc of ["BUILD.md", "docs/QA.md", "docs/BETA.md"]) {
+    assert.ok(read(doc).includes(`fn-agent-browser-${field("version")}-signed-local.fpk`), doc);
+  }
+  assert.match(parts[versions.indexOf("1.2.48")] || "", /20 件/);
+  assert.match(parts[versions.indexOf("1.2.48")] || "", /流式哈希/);
 });
 
 test("docs: RELEASE baseline, historical wording and store-risk tail", () => {
@@ -491,7 +533,12 @@ test("docs: QA/BETA UI v1 visual acceptance and this round's real-device items",
 
 test("docs: STATUS current instructions precede history, header and tail wording", () => {
   const status = read("docs/STATUS.md");
-  assert.ok(status.includes("更新时间：2026-12-30"));
+  assert.match(status, /^更新于 \d{4}-\d{2}-\d{2}。/m);
+  const current = status.split("## 历史记录")[0];
+  assert.match(current, /从 `1\.2\.47` 覆盖升级至 \*\*1\.2\.50\*\*/);
+  assert.match(current, /应用中心「手动安装」/);
+  assert.match(current, /target\/version\.txt/);
+  assert.doesNotMatch(current, /^\s*(?:sudo\s+(?:-n\s+)?)?(?:\S+\/)?appcenter-cli\s+install-(?:fpk|local)\b/m);
   assert.ok(status.includes("复审基线为 9379ba1"));
   const historyAt = status.indexOf("## 历史记录");
   assert.ok(historyAt > 0);

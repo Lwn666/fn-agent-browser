@@ -187,7 +187,7 @@ test("imageRect and remotePoint exclude object-fit contain letterboxing", () => 
 });
 
 test("touchpad tap wobble within MOUSE_SLOP restores starting cursor point", () => {
-  const names = ["gestureStart", "gestureMove", "gestureEnd", "stagePointXY", "releaseAllPointers"];
+  const names = ["sendWheel", "gestureStart", "gestureMove", "gestureEnd", "stagePointXY", "releaseAllPointers"];
   const src = names.map((n) => extractFunction(indexHtml, n)).join("\n");
   const rect = { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 844 };
   const placed = [];

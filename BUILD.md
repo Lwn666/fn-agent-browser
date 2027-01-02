@@ -31,6 +31,10 @@ npm test                 # 单元/集成测试（需要本机有 Chrome 二进�
 - `fpk/`：应用包结构（manifest、cmd、config、app/ui、图标）
 - `src/`、`web/`、`fnab-mcp.mjs`、`remote-client.mjs`：应用代码（bridge / 手机端页面 / MCP 服务器 / 远程客户端）
 
+### 已备依赖的本地复验
+
+可直接使用经核对的 `vendor/chromium` 和 `vendor/ego-sdk`，不要求额外保留 ego-lite 检出目录。`build-fpk` 根据 SDK 随附的 `PATCHES.txt` 检查上游提交、补丁名称、顺序和逐项摘要，并检查 Acorn 版本、许可摘要与作者文件。校验不等于从上游独立重建；依赖来源和 SDK 入口摘要仍须记录。变更任何补丁后重新运行 `build-sdk`，不可手改清单。打包会复制 Chromium 再调整权限，不更改依赖目录；预留足够的暂存空间。
+
 ## 与发布包核对
 
 对同一个提交执行 `npm run build-fpk` 后，对比 `dist/debug/fn-agent-browser-<版本>-unsigned-debug.fpk` 的 SHA-256 与发布方给出的值。
@@ -40,7 +44,11 @@ npm test                 # 单元/集成测试（需要本机有 Chrome 二进�
 
 执行 `FNAB_STORE_CHECK=1 npm run build-fpk` 或 `node scripts/build-fpk.mjs store` 时，脚本会输出 Google Chrome for Testing 与 `@trimjs/web-app` 的未确认再分发风险提示。默认拒绝继续；若维护者决定保留现有内核与 SDK 并自行承担残留风险，需显式传入 `--accept-redistribution-risk`（或环境变量 `FNAB_ACCEPT_REDISTRIBUTION_RISK=1`）才可继续构建，且其余签名、密钥排除、哈希与完整性校验全部保持启用。详见 `docs/DISTRIBUTION.md`。
 
-## 1.2.50 本机签名与验收
+## 1.2.53 本机签名与验收
+
+打包前确认目标文件不存在，保留所有旧候选。构建根目录和 `TMPDIR` 应放在私有父目录（0700）内，且其文件系统应能按 `umask 022` 生成 0755 目录和 0644 文件。某些 NAS 路径即使设置该掩码也会把新目录建成 0700。若发生此情况，应在权限行为正常的本机临时盘上复制已校验的源码和依赖、独立构建，不能就地改签名包。以归档内实际权限为准，不仅看暂存副本。
+
+清单更新说明中的 PR 号用 `PR 11` 这类格式。`fnpack` 会把井号后的内容当作注释。验包时解析最终 `manifest` 的有效字段，除工具生成的 `checksum` 与等号周围空白外，所有字段（包括完整更新记录）都应与 `fpk/manifest` 相同。
 
 > **版本号提示**：`1.2.43`（`v1.2.43-rc.1`）与 `1.2.44`（`v1.2.44-rc.1`）均已作为未签名预发布包发布至 GitHub Pre-release 与 FnDepot 外部源。按 FnDepot V2 规范已发布版本不可同版本替换，正式签名版自 `1.2.45` 起编号。
 
@@ -73,7 +81,7 @@ Linux 构建需 Python 3.9+、tar、OpenSSL 和支持 cert 的 fnpack。本次�
   fnpack cert status
   openssl x509 -in "$dir/developer.crt" -noout -fingerprint -sha256 -dates
   npm run build-fpk -- signed
-  pkg=dist/signed/fn-agent-browser-1.2.50-signed-local.fpk
+  pkg=dist/signed/fn-agent-browser-1.2.53-signed-local.fpk
   node scripts/check-fpk.mjs signed "$pkg"
   tar -xOzf "$pkg" META-INF/developer.crt | openssl x509 -noout -fingerprint -sha256 -dates
   git rev-parse HEAD

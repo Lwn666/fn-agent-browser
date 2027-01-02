@@ -24,12 +24,8 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
 }
 
-function copyDir(src, dst, { hardlink = false, filter = null } = {}) {
-  if (hardlink) {
-    run("cp", ["-al", src, dst]);
-  } else {
-    cpSync(src, dst, filter ? { recursive: true, filter } : { recursive: true });
-  }
+function copyDir(src, dst, { filter = null } = {}) {
+  cpSync(src, dst, filter ? { recursive: true, filter } : { recursive: true });
 }
 
 // Keep the package small: only the UI locales fnOS users need, and drop
@@ -110,10 +106,8 @@ export function isSigningMaterialName(name) {
 }
 
 // allowHardlinksIn lists relative subtrees exempt from the hardlink ban
-// ("" exempts the whole tree). vendor/chromium is staged with cp -al, so
-// its files legitimately have nlink > 1; everywhere else a hardlink could
-// smuggle host file contents into the package. Signing-material and link
-// checks still cover exempt subtrees.
+// ("" exempts the whole tree). The build requires independent files throughout;
+// signing-material and symlink checks also apply to any explicit exemptions.
 export function checkInputs(dir, { allowHardlinksIn = [] } = {}) {
   if (!lstatSync(dir).isDirectory()) throw new Error("Unsafe package directory");
   const exempt = allowHardlinksIn.map(p => p.replace(/\/+$/, ""));
@@ -184,7 +178,7 @@ export function normalizeStagePermissions(stageDir) {
         walk(fullPath, childRel);
       } else if (st.isFile()) {
         const targetMode = isExecutableStagePath(childRel) ? 0o755 : 0o644;
-        // Skip redundant chmod on already-normalized files (avoids touching hardlinked vendor/chromium inodes).
+        // Skip redundant chmod on already-normalized files.
         if ((st.mode & 0o777) !== targetMode) chmodSync(fullPath, targetMode);
       } else {
         throw new Error("Unsafe entry in package stage: " + childRel);
@@ -194,19 +188,39 @@ export function normalizeStagePermissions(stageDir) {
   walk(stageDir, "");
 }
 
+// build-sdk writes the bundled dependency notices beside index.js. Check the
+// actual bundle's notices instead of a potentially unrelated npm checkout.
+export function checkSdkNotices(dir) {
+  const sdk = path.join(dir, "vendor/ego-sdk");
+  const notices = readFileSync(path.join(sdk, "PATCHES.txt"), "utf8").split(/\r?\n/);
+  if (!notices.some(line => line.startsWith(`Pinned commit: ${EGO_LITE_COMMIT} `)))
+    throw new Error("SDK upstream commit mismatch; rebuild with build-sdk");
+  const acornVersion = "8.17.0"; // Matches the reviewed npm integrity in THIRD-PARTY.md.
+  const license = readFileSync(path.join(sdk, "acorn-LICENSE"));
+  if (!notices.some(line => line.startsWith(`Bundled runtime dependency: acorn ${acornVersion} —`)) ||
+      createHash("sha256").update(license).digest("hex") !== "76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7" ||
+      !readFileSync(path.join(sdk, "acorn-AUTHORS")).equals(readFileSync(path.join(dir, "licenses/acorn-AUTHORS"))))
+    throw new Error("Review Acorn version, integrity and license before packaging");
+  const patches = readdirSync(path.join(dir, "patches")).filter(f => f.endsWith(".patch")).sort();
+  const listed = notices.filter(line => line.startsWith("- patches/"));
+  if (!patches.length || listed.length !== patches.length || patches.some((name, i) => {
+    const digest = createHash("sha256").update(readFileSync(path.join(dir, "patches", name))).digest("hex");
+    return listed[i] !== `- patches/${name} (sha256: ${digest})`;
+  })) throw new Error("SDK patches differ from PATCHES.txt; rebuild with build-sdk");
+  return { acornVersion, patchCount: patches.length };
+}
+
 function main() {
   const mode = parseBuild(process.argv.slice(2), process.env);
   for (const name of ["src", "web", "fpk", "vendor", "vendor/ego-sdk", "vendor/chromium", "skill",
-    "fnab-mcp.mjs", "docs", "licenses", "LICENSE", "BUILD.md", "README.md", ".build", "vendor/ego-lite",
-    "vendor/ego-lite/package", "vendor/ego-lite/package/ego-browser", "vendor/ego-lite/package/ego-browser/node_modules",
-    "vendor/ego-lite/package/ego-browser/node_modules/acorn"]) {
+    "fnab-mcp.mjs", "docs", "licenses", "LICENSE", "BUILD.md", "README.md", ".build", "patches"]) {
     if (lstatSync(path.join(root, name), { throwIfNoEntry:false })?.isSymbolicLink())
       throw new Error("Linked package input: " + name);
   }
   checkRootInputFiles(root);
-  for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium", "skill", "docs", "licenses",
-    "vendor/ego-lite/package/ego-browser/node_modules/acorn"])
-    checkInputs(path.join(root, dir), dir === "vendor/chromium" ? { allowHardlinksIn: [""] } : undefined);
+  for (const dir of ["src", "web", "fpk", "vendor/ego-sdk", "vendor/chromium", "skill", "docs", "licenses", "patches"])
+    checkInputs(path.join(root, dir));
+  const { acornVersion, patchCount } = checkSdkNotices(root);
   if (lstatSync(path.join(root, ".build/credits.html"), { throwIfNoEntry:false })?.isSymbolicLink())
     throw new Error("Linked credits file");
   const manifest = readFileSync(path.join(root, "fpk/manifest"), "utf8");
@@ -255,7 +269,8 @@ function main() {
   if (sourceChromeSha !== CHROME_SHA256) {
     throw new Error(`Unreviewed vendor/chromium/chrome sha256: ${sourceChromeSha}, expected ${CHROME_SHA256}`);
   }
-  copyDir(path.join(root, "vendor/chromium"), path.join(app, "vendor/chromium"), { hardlink: true });
+  // Staging normalizes permissions; hard links would chmod the source too.
+  copyDir(path.join(root, "vendor/chromium"), path.join(app, "vendor/chromium"));
   trimChromium(path.join(app, "vendor/chromium"));
   if (existsSync(path.join(app, "vendor/chromium/WidevineCdm"))) {
     throw new Error("WidevineCdm must not be packaged in FPK (proprietary non-redistributable module)");
@@ -284,11 +299,8 @@ function main() {
   if (createHash("sha256").update(readFileSync(credits)).digest("hex") !== "891f6d36f91ee8930767d1b8f49cf580c44162c593cbf4c73928097996253235")
     throw new Error("Review Chrome credits before packaging");
   cpSync(credits, path.join(licensesDir, "CHROME-CREDITS.html"));
-  const acorn = path.join(root, "vendor/ego-lite/package/ego-browser/node_modules/acorn");
-  copyRequired(path.join(acorn, "LICENSE"), path.join(licensesDir, "acorn-LICENSE"), "Acorn LICENSE");
+  copyRequired(path.join(root, "vendor/ego-sdk/acorn-LICENSE"), path.join(licensesDir, "acorn-LICENSE"), "Acorn LICENSE");
   copyRequired(path.join(root, "licenses/acorn-AUTHORS"), path.join(licensesDir, "acorn-AUTHORS"), "Acorn AUTHORS");
-  const acornVersion = JSON.parse(readFileSync(path.join(acorn, "package.json"), "utf8")).version;
-  const patchCount = readdirSync(path.join(root, "patches")).filter((f) => f.endsWith(".patch")).length;
   const sha = (file) => createHash("sha256").update(readFileSync(path.join(app, file))).digest("hex");
   const chromeSha = sha("vendor/chromium/chrome");
   const sdkSha = sha("vendor/ego-sdk/index.js");
@@ -331,7 +343,7 @@ function main() {
 
   normalizeStagePermissions(stage);
 
-  checkInputs(stage, { allowHardlinksIn: ["app/vendor/chromium"] });
+  checkInputs(stage);
   const outputDir = path.join(dist, mode);
   mkdirSync(outputDir, { recursive: true });
   const out = path.join(root, ".build/fn-agent-browser.fpk");
