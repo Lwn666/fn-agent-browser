@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>观测手册</title>
+<style>
+  body { margin: 0; height: 2000px; background: #f7f8f5; color: #173949; font: 18px/1.8 sans-serif; }
+  article { margin-left: 110px; width: 580px; padding-top: 146px; }
+  aside { position: fixed; inset: 0 80px 0 auto; overflow-y: auto; width: 460px; background: white; }
+  h2, p { margin: 32px; }
+  button { position: absolute; left: 182px; top: 286px; width: 76px; height: 40px; background: #17645e; color: white; border: none; }
+</style>
+<article>野外观测手册<h1>河口的候鸟</h1>沿着步道向北，在潮水退去时，观察浅滩上觅食的鸟群。</article>
+<aside><h2>观察记录</h2><p>选择一个观测点，向下翻阅各时段的记录。</p><button id="mark">标记</button><div style="margin-top:260px" id="rows"></div></aside>
+<script>
+  rows.innerHTML = Array.from({length: 30}, (_, i) => `<p>第 ${i + 1} 站 · 潮汐与鸟群记录</p>`).join('');
+  window.hits = [];
+  document.addEventListener('click', e => hits.push([e.target.id, e.clientX, e.clientY]));
+</script>

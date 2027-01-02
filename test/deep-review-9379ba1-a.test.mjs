@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -373,7 +373,9 @@ test("I-A5: disabled staging explains the outage; unsafe staging points at docs/
   const home = await mkdtemp(path.join(os.tmpdir(), "fnb-stage-unsafe-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const bad = path.join(home, "cli-staging");
-  await mkdir(bad, { mode: 0o755 });
+  await mkdir(bad);
+  // A restrictive umask would otherwise turn the unsafe fixture into a private directory.
+  await chmod(bad, 0o755);
   await assert.rejects(createStaging(bad, () => true), /unsafe CLI staging directory.*docs\/QA\.md/);
 });
 

@@ -1,4 +1,4 @@
-import { parseBuild, checkInputs } from "../scripts/build-fpk.mjs";
+import { parseBuild, checkInputs, checkSdkNotices } from "../scripts/build-fpk.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { symlinkSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
@@ -21,6 +21,23 @@ function setup(t) {
   };
   return { dir, root, hook, stateFile: join(dir, "state.json") };
 }
+
+test("offline packaging uses the bundled SDK notices and rejects stale patches or licenses", t => {
+  const { root } = setup(t);
+  for (const dir of ["patches", "licenses", "vendor/ego-sdk"]) mkdirSync(join(root, dir), { recursive: true });
+  const patches = readdirSync("patches").filter(name => name.endsWith(".patch"));
+  for (const file of [...patches.map(name => `patches/${name}`), "licenses/acorn-AUTHORS",
+    "vendor/ego-sdk/PATCHES.txt", "vendor/ego-sdk/acorn-LICENSE", "vendor/ego-sdk/acorn-AUTHORS"]) {
+    writeFileSync(join(root, file), readFileSync(file));
+  }
+  assert.deepEqual(checkSdkNotices(root), { acornVersion: "8.17.0", patchCount: patches.length });
+  const patch = join(root, "patches", patches[0]);
+  writeFileSync(patch, "changed");
+  assert.throws(() => checkSdkNotices(root), /patches differ/);
+  writeFileSync(patch, readFileSync(join("patches", patches[0])));
+  writeFileSync(join(root, "vendor/ego-sdk/acorn-LICENSE"), "");
+  assert.throws(() => checkSdkNotices(root), /Acorn/);
+});
 
 test("fresh install and upgrade preserve state, token and authorization and restrictive defaults", async t => {
   const { dir, hook, stateFile } = setup(t);

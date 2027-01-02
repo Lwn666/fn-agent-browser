@@ -267,7 +267,7 @@ test("MCP end to end: stdio server drives the real bridge (create space, goto, s
   const pageServer = http.createServer((req, res) => {
     if (req.url === "/") observedUa.push(req.headers["user-agent"]);
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end('<!doctype html><title>MCP E2E</title><h1>Hello MCP</h1><button id="b">Press</button>');
+    res.end(req.url === "/wrong-tab" ? '<h1>wrong-tab</h1>' : '<!doctype html><title>MCP E2E</title><h1>Hello MCP</h1><button id="b">Press</button>');
   });
   await new Promise((r) => pageServer.listen(0, "127.0.0.1", r));
   const pageUrl = `http://127.0.0.1:${pageServer.address().port}/`;
@@ -358,6 +358,17 @@ test("MCP end to end: stdio server drives the real bridge (create space, goto, s
   const missing = await tool("goto", { space: "no-such-space", url: pageUrl });
   assert.equal(missing.isError, true);
   assert.match(missing.content[0].text, /EGO_TASK_SPACE_NOT_FOUND/);
+  // A tab can disappear while a human has control. Never navigate a surviving
+  // page on the agent's behalf and then merely warn about the substitution.
+  const stale = await tool("goto", { space, page: "p99", url: pageUrl + "wrong-tab" });
+  assert.equal(stale.isError, true, JSON.stringify(stale));
+  assert.match(stale.content[0].text, /EGO_PAGE_LABEL_NOT_FOUND/);
+  assert.match(stale.content[0].text, /list_pages/);
+  const pages = await tool("list_pages", { space });
+  assert.deepEqual(JSON.parse(pages.content[0].text), [{ page: "p1", active: true }]);
+  const original = await tool("snapshot", { space, page: "p1" });
+  assert.match(original.content[0].text, /Hello MCP/);
+  assert.doesNotMatch(original.content[0].text, /wrong-tab/);
   const done = await tool("complete_task_space", { space: "mcp-e2e-space", keep: false });
   assert.equal(done.isError, false, JSON.stringify(done));
   child.stdin.end();
@@ -441,6 +452,7 @@ test("MCP: caller type is visible (bridge_info + audit/state) and takeover notic
   assert.equal(during.isError, true);
   assert.match(allText(during), /EGO_TASK_SPACE_USER_IN_CONTROL/);
   assert.match(allText(during), /user took control/);
+  assert.deepEqual(JSON.parse(during.content[0].text).nextSteps, ["wait_for_agent_control", "list_pages", "snapshot"]);
   const listed = await tool("list_task_spaces", {});
   assert.equal(listed.isError, false);
 
@@ -480,14 +492,12 @@ test("MCP fixes A1-A4: token checked on every HTTP method, version, page label, 
   assert.match(extra.result.content[0].text, /unknown argument: extra/);
   assert.equal(runs.length, 0, "invalid arguments must not run a script");
 
-  // A3: a requested label that resolved to another page is reported.
-  const other = { run: async () => ({ code: 0, stdout: `__FNAB_MCP__${JSON.stringify({ ok: true, result: { url: "https://example.com/", title: "T", status: 200 }, page: "p1" })}\n`, stderr: "" }) };
-  const p9 = await handleRpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "goto", arguments: { space: "s", page: "p9", url: "https://example.com/" } } }, { getClient: async () => other });
-  assert.equal(p9.result.isError, false);
-  const texts = p9.result.content.map((c) => c.text || "").join("\n");
-  assert.match(texts, /\[page\] requested page label "p9" does not exist; using page "p1"/);
-  const script = buildScript(TOOLS.find((x) => x.name === "goto"), { space: "s", page: "p9", url: "https://example.com/" });
-  assert.match(script, /if \(!__page && __pages\.length\) __page = __pages\[0\];/);
+  // A3: only an omitted label can use the legacy p1 -> first-page fallback.
+  const other = { run: async () => ({ code: 0, stdout: `__FNAB_MCP__${JSON.stringify({ ok: true, result: { url: "https://example.com/", title: "T", status: 200 }, page: "p2" })}\n`, stderr: "" }) };
+  const fallback = await handleRpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "goto", arguments: { space: "s", url: "https://example.com/" } } }, { getClient: async () => other });
+  assert.equal(fallback.result.isError, false);
+  const texts = fallback.result.content.map((c) => c.text || "").join("\n");
+  assert.match(texts, /\[page\] requested page label "p1" does not exist; using page "p2"/);
 
   // A2: version comes from version.txt / fpk/manifest, not a stale constant.
   const { execFileSync } = await import("node:child_process");

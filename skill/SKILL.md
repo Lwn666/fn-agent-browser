@@ -31,7 +31,7 @@ JS
 
 An MCP server is provided as a single file (`fnab-mcp.mjs`, repo root; also runnable as
 `fn-agent-browser mcp`). It exposes typed tools (bridge_info, list_task_spaces,
-create_task_space, goto, snapshot, click, fill, screenshot, ...) instead of arbitrary
+create_task_space, list_pages, goto, snapshot, click, fill, screenshot, ...) instead of arbitrary
 scripts; sensitive tools (evaluate, cdp, cookies, storage, route, pdf, viewport) stay off
 unless enabled.
 
@@ -43,6 +43,11 @@ unless enabled.
   or `docs/6-mcp.md` (shipped in the app package's `docs/` directory alongside `README.md`,
   `PRIVACY.md`, `TERMS.md`, `BUILD.md` and the other docs). There is no `skill --mcp`
   subcommand.
+
+After a human takes over, use `wait_for_agent_control` rather than retrying an action.
+Call `list_pages({space})`, check the intended label and get a fresh `snapshot` with
+that explicit `page`. A missing explicit page returns `EGO_PAGE_LABEL_NOT_FOUND`.
+Do not drop the label to force a fallback or replay a submission without checking.
 
 ### From a remote machine (token)
 

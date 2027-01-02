@@ -336,6 +336,11 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
     if (event.targetId !== undefined && event.targetId !== targetId) {
       return { error: "active tab changed; wait for the new frame", status: 409 };
     }
+    // A hand-back followed by a new takeover can have the same tab and owner.
+    const revision = space.revision || 0;
+    if (event.revision !== undefined && event.revision !== revision) {
+      return { error: "接管状态已变化，未执行旧操作", status: 409 };
+    }
     try {
       const entry = await attach(targetId, space.profileId);
       const layout = await layoutFor(targetId, entry);
@@ -352,7 +357,7 @@ export function createViewer({ castIdleMs = 60000, cdp, state, isLoopbackAllowed
       };
       const badCoords = { error: "invalid coordinates", status: 400 };
       const valid = () => state.getSpace(spaceId) === space && space.control === "user" && !space.paused &&
-        activeTarget(space) === targetId && space.tabs.includes(targetId);
+        (space.revision || 0) === revision && activeTarget(space) === targetId && space.tabs.includes(targetId);
       if (!valid()) return { error: "控制权或页面已变化", status: 409 };
       switch (event.type) {
         case "context":

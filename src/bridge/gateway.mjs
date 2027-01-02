@@ -1020,6 +1020,14 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
     }
 
     if (["hand-off", "hand-back", "pause", "resume", "delegate"].includes(action)) {
+      // Switching a tab does not change the control revision. A delayed
+      // hand-back must still refer to the page the user was looking at.
+      const tabChanged = () => body.targetId !== undefined &&
+        (!body.targetId || body.targetId !== space.activeTargetId || !space.tabs.includes(body.targetId));
+      const rejectChangedTab = () => sendJson(res, 409, {
+        code: "TAB_CHANGED", error: "标签页已变化，未交接。请核对当前网页。",
+      });
+      if ((action === "hand-back" || action === "delegate") && tabChanged()) return rejectChangedTab();
       if (space.controlChanging) {
         return sendJson(res, 409, {
           error: "正在切换控制权，请稍候",
@@ -1204,6 +1212,8 @@ export function createGateway({ localAgents = () => [], authorizeLocalUid = null
           const tokenName = new Map((isAdmin(req) ? state.tokens() : []).map((t) => [t.id, t.name]));
           const agents = buildAgents(req, passwd);
           const picked = agents.find((a) => a.key === agentKey);
+          // The passwd lookup yielded to other tab operations.
+          if (tabChanged()) return rejectChangedTab();
           const oldCaller = space.caller;
           transfers?.release(space);
           bindings.cancelPendingForSpace?.(space);
